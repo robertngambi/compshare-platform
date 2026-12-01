@@ -17,8 +17,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   currentUser,
   gateReason = 'manual',
 }) => {
-  if (!isOpen) return null;
-
   const [mode, setMode] = useState<'signin' | 'signup'>(
     gateReason === 'first_time' ? 'signup' : 'signin'
   );
@@ -36,6 +34,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setMode('signin');
     }
   }, [gateReason]);
+
+  if (!isOpen) return null;
 
   const handleOAuthLogin = (provider: 'google' | 'apple') => {
     const newUser: UserProfile = {

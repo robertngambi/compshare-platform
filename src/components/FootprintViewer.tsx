@@ -30,30 +30,97 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
   const onWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.85;
-    setScale(prev => Math.max(0.4, Math.min(prev * factor, 3.5)));
+    setScale(prev => Math.max(0.4, Math.min(prev * factor, 4.0)));
   };
 
   const pkg = component.packageType || 'SOIC-8';
-  const isDip = pkg === 'DIP-8';
-  const isSot = pkg === 'SOT-23-6';
+  const pkgUpper = pkg.toUpperCase();
+  const fam = component.packageSpec?.family;
+  const isDip = pkgUpper.includes('DIP') || pkgUpper.includes('TO-');
+  const isSot = pkgUpper.includes('SOT');
+  const isQfn = pkgUpper.includes('QFN') || pkgUpper.includes('MLF') || fam === 'QFN' || fam === 'MLF';
+  const isQfp = pkgUpper.includes('QFP') || pkgUpper.includes('PLCC') || pkgUpper.includes('LCC') || fam === 'QFP' || fam === 'PLCC';
+  const isBga =
+    pkgUpper.includes('BGA') ||
+    pkgUpper.includes('PGA') ||
+    fam === 'BGA' ||
+    fam === 'BGA-ZIGZAG' ||
+    fam === 'PGA';
+  const isPga = pkgUpper.includes('PGA') || fam === 'PGA';
 
-  const pads = component.pads && component.pads.length > 0 ? component.pads : [
-    { number: 1, x: -2.7, y: -1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 2, x: -2.7, y: -0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 3, x: -2.7, y: 0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 4, x: -2.7, y: 1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 5, x: 2.7, y: 1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 6, x: 2.7, y: 0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 7, x: 2.7, y: -0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-    { number: 8, x: 2.7, y: -1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
-  ];
+  const pads =
+    component.pads && component.pads.length > 0
+      ? component.pads
+      : [
+          { number: 1, x: -2.7, y: -1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 2, x: -2.7, y: -0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 3, x: -2.7, y: 0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 4, x: -2.7, y: 1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 5, x: 2.7, y: 1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 6, x: 2.7, y: 0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 7, x: 2.7, y: -0.635, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+          { number: 8, x: 2.7, y: -1.905, width: 1.55, height: 0.65, shape: 'rect' as const, type: 'smd' as const },
+        ];
 
-  // Scale factor mm to SVG coordinate units
-  const mmToPx = isDip ? 20 : (isSot ? 42 : 28);
+  // Auto-calculate mmToPx from overall footprint bounding box so any chip size fits crisply in view
+  const maxAbsX = Math.max(
+    component.packageSpec?.dimensions.D ? component.packageSpec.dimensions.D / 2 : 2,
+    ...pads.map(p => Math.abs(p.x) + p.width / 2),
+    1.5
+  );
+  const maxAbsY = Math.max(
+    component.packageSpec?.dimensions.E ? component.packageSpec.dimensions.E / 2 : 2,
+    ...pads.map(p => Math.abs(p.y) + p.height / 2),
+    1.5
+  );
+  const maxExtentMm = Math.max(maxAbsX, maxAbsY);
+  const mmToPx = Math.min(44, Math.max(8, 80 / maxExtentMm));
 
-  // Silkscreen dimensions calculated to match the 3D model body outline
-  const bodyHalfW = isDip ? 3.0 * mmToPx : (isSot ? 0.9 * mmToPx : 2.0 * mmToPx);
-  const bodyHalfH = isDip ? 4.8 * mmToPx : (isSot ? 1.5 * mmToPx : 2.6 * mmToPx);
+  const bodyHalfW =
+    (component.packageSpec?.dimensions.D
+      ? component.packageSpec.dimensions.D / 2
+      : isDip
+      ? 3.0
+      : isSot
+      ? 0.9
+      : 2.0) * mmToPx;
+  const bodyHalfH =
+    (component.packageSpec?.dimensions.E
+      ? component.packageSpec.dimensions.E / 2
+      : isDip
+      ? 4.8
+      : isSot
+      ? 1.5
+      : 2.6) * mmToPx;
+
+  // Silkscreen corner L-brackets sit directly along the D x E chip outline (where the faint dotted line sits)
+  // across QFN, QFP, BGA, PGA, PLCC/LCC, and MLF packages.
+  const bracketHalfW = bodyHalfW;
+  const bracketHalfH = bodyHalfH;
+
+  // Calculate safe arm length so L-brackets trace D x E corners cleanly without crossing copper pads
+  const outerNonThermalPads = pads.filter(p => !p.isThermalPad);
+  const topBottomPads = outerNonThermalPads.filter(p => Math.abs(p.y) >= Math.abs(p.x));
+  const leftRightPads = outerNonThermalPads.filter(p => Math.abs(p.x) > Math.abs(p.y));
+
+  const maxSpanXOnTopBot =
+    topBottomPads.length > 0
+      ? Math.max(...topBottomPads.map(p => (Math.abs(p.x) + p.width / 2) * mmToPx))
+      : 0;
+  const maxSpanYOnLeftRight =
+    leftRightPads.length > 0
+      ? Math.max(...leftRightPads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx))
+      : 0;
+
+  const freeCornerX = isBga ? bracketHalfW * 0.28 : Math.max(4, bracketHalfW - maxSpanXOnTopBot - 2);
+  const freeCornerY = isBga ? bracketHalfH * 0.28 : Math.max(4, bracketHalfH - maxSpanYOnLeftRight - 2);
+  const bracketArm = Math.min(18, Math.max(4.5, Math.min(freeCornerX, freeCornerY)));
+
+  // Pin 1 coordinates for placing the Pin 1 Index Dot accurately
+  const firstPad = pads.find(p => !p.isThermalPad) || pads[0];
+  const pin1X = firstPad ? firstPad.x * mmToPx : -bodyHalfW;
+  const pin1Y = firstPad ? firstPad.y * mmToPx : -bodyHalfH;
+  const hasDrcCollision = Boolean(component.drcReport && !component.drcReport.passed);
 
   return (
     <div
@@ -64,8 +131,8 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
       onMouseLeave={onMouseUp}
       onWheel={onWheel}
     >
-      {/* CAD Coordinate Grid */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-25">
+      {/* Subtle CAD Coordinate Grid */}
+      <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-20">
         <defs>
           <pattern id="footprintGrid" width="20" height="20" patternUnits="userSpaceOnUse">
             <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#00e5ff" strokeWidth="0.4" />
@@ -82,8 +149,52 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
         }}
       >
         <svg width="260" height="220" viewBox="-130 -110 260 220" className="overflow-visible">
-          {/* Silkscreen Layer (Cyan) matching 3D Model Body dimensions & Polarity Notch */}
-          {isDip ? (
+          {/* Chip D x E Outline Reference Line (faint dotted guide underneath D x E corner silkscreen) */}
+          {(isQfn || isQfp || isBga) && (
+            <rect
+              x={-bodyHalfW}
+              y={-bodyHalfH}
+              width={bodyHalfW * 2}
+              height={bodyHalfH * 2}
+              fill="none"
+              stroke="#0ea5e9"
+              strokeWidth="0.7"
+              strokeDasharray="2.5 2.5"
+              opacity="0.45"
+            />
+          )}
+
+          {/* BGA / PGA Systematic Coordinate Row & Column Axis Labels */}
+          {isBga && (() => {
+            const xCols = Array.from(new Set(pads.map(p => Number(p.x.toFixed(3))))).sort((a, b) => a - b);
+            const yRows = Array.from(new Set(pads.map(p => Number(p.y.toFixed(3))))).sort((a, b) => a - b);
+            const colLabelY = Math.min(-bodyHalfH - 5, (yRows[0] ?? 0) * mmToPx - 10);
+            const rowLabelX = Math.min(-bodyHalfW - 6, (xCols[0] ?? 0) * mmToPx - 10);
+            const axisFont = Math.max(3.4, Math.min(6.2, 62 / Math.max(xCols.length, yRows.length, 4)));
+            const rowAlphabet = 'ABCDEFGHJKLMNPRTUVWY';
+            const getRowChar = (idx: number) =>
+              idx < rowAlphabet.length
+                ? rowAlphabet[idx]
+                : `${rowAlphabet[Math.floor((idx - rowAlphabet.length) / rowAlphabet.length)] || 'A'}${rowAlphabet[(idx - rowAlphabet.length) % rowAlphabet.length]}`;
+
+            return (
+              <g fontFamily="monospace" fontSize={axisFont} fill="#38bdf8" fontWeight="bold" opacity="0.88">
+                {xCols.map((cxMm, cIdx) => (
+                  <text key={`col-hdr-${cIdx}`} x={cxMm * mmToPx} y={colLabelY} textAnchor="middle">
+                    {cIdx + 1}
+                  </text>
+                ))}
+                {yRows.map((ryMm, rIdx) => (
+                  <text key={`row-hdr-${rIdx}`} x={rowLabelX} y={ryMm * mmToPx + axisFont * 0.35} textAnchor="end">
+                    {getRowChar(rIdx)}
+                  </text>
+                ))}
+              </g>
+            );
+          })()}
+
+          {/* Silkscreen Layer matching Image 4 & 5 */}
+          {isDip && !isPga ? (
             /* DIP-8 Silkscreen with Top U-Notch */
             <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
               <path
@@ -94,70 +205,212 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                    L ${bodyHalfW} ${bodyHalfH} 
                    L -${bodyHalfW} ${bodyHalfH} Z`}
               />
-              {/* Pin 1 Polarity Marker Dot */}
               <circle cx={-bodyHalfW - 12} cy={-bodyHalfH + 12} r="4.5" fill="#00e5ff" stroke="none" />
-              {/* Reference Text */}
-              <text x="0" y="4" fill="#00e5ff" fontSize="11" fontFamily="monospace" textAnchor="middle" stroke="none">
+              <text x="0" y="4" fill="#00e5ff" fontSize="10" fontFamily="monospace" textAnchor="middle" stroke="none">
                 U1 ({pkg})
               </text>
             </g>
+          ) : isQfn || isQfp || isBga ? (
+            /* White L-Shaped Corner Silkscreen Brackets placed right along D x E + Solid White Pin 1 Index Dot */
+            <g stroke="#ffffff" strokeWidth="2.3" fill="none" strokeLinecap="round" strokeLinejoin="round">
+              {/* Top-Left Corner Bracket */}
+              <path
+                d={`M ${-bracketHalfW} ${-bracketHalfH + bracketArm} L ${-bracketHalfW} ${-bracketHalfH} L ${
+                  -bracketHalfW + bracketArm
+                } ${-bracketHalfH}`}
+              />
+              {/* Top-Right Corner Bracket */}
+              <path
+                d={`M ${bracketHalfW - bracketArm} ${-bracketHalfH} L ${bracketHalfW} ${-bracketHalfH} L ${bracketHalfW} ${
+                  -bracketHalfH + bracketArm
+                }`}
+              />
+              {/* Bottom-Left Corner Bracket */}
+              <path
+                d={`M ${-bracketHalfW} ${bracketHalfH - bracketArm} L ${-bracketHalfW} ${bracketHalfH} L ${
+                  -bracketHalfW + bracketArm
+                } ${bracketHalfH}`}
+              />
+              {/* Bottom-Right Corner Bracket */}
+              <path
+                d={`M ${bracketHalfW - bracketArm} ${bracketHalfH} L ${bracketHalfW} ${bracketHalfH} L ${bracketHalfW} ${
+                  bracketHalfH - bracketArm
+                }`}
+              />
+
+              {/* Solid White Pin 1 / A1 Index Dot (Top-Left outside Pin 1) */}
+              <circle
+                cx={isBga ? -bracketHalfW - 7 : pin1X - (firstPad.width * mmToPx) / 2 - 7}
+                cy={isBga ? -bracketHalfH + 4 : pin1Y}
+                r="4"
+                fill="#ffffff"
+                stroke="none"
+              />
+            </g>
           ) : (
-            /* SMT Silkscreen (SOIC / SOT) */
+            /* SMT Silkscreen (SOIC / SOT / TSSOP) */
             <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              {/* Horizontal Boundary Guides */}
               <line x1={-bodyHalfW} y1={-bodyHalfH} x2={bodyHalfW} y2={-bodyHalfH} />
               <line x1={-bodyHalfW} y1={bodyHalfH} x2={bodyHalfW} y2={bodyHalfH} />
-              {/* Chamfer notch at top-left pin 1 corner */}
               <line x1={-bodyHalfW} y1={-bodyHalfH} x2={-bodyHalfW} y2={-bodyHalfH + 14} />
               <line x1={bodyHalfW} y1={-bodyHalfH} x2={bodyHalfW} y2={-bodyHalfH + 14} />
               <line x1={-bodyHalfW} y1={bodyHalfH} x2={-bodyHalfW} y2={bodyHalfH - 14} />
               <line x1={bodyHalfW} y1={bodyHalfH} x2={bodyHalfW} y2={bodyHalfH - 14} />
 
-              {/* Pin 1 Polarity Dot */}
               <circle cx={-bodyHalfW - 14} cy={-bodyHalfH + 10} r="4.5" fill="#00e5ff" stroke="none" />
 
-              {/* Reference Designator Text */}
               <text x="0" y="3.5" fill="#00e5ff" fontSize="10" fontFamily="monospace" textAnchor="middle" stroke="none">
                 {pkg}
               </text>
             </g>
           )}
 
-          {/* Copper Pads with Pad Numbers - matching through-hole or SMD */}
-          {pads.map(pad => {
+          {/* Copper Pads */}
+          {pads.map((pad, idx) => {
             const px = pad.x * mmToPx;
             const py = pad.y * mmToPx;
 
-            if (pad.type === 'tht' || pad.shape === 'round') {
-              // Plated Through-Hole (THT) pad with copper annular ring and drill hole
-              const radius = (pad.width * mmToPx) / 2;
-              const drillRadius = radius * 0.52;
+            // Center Exposed Thermal / GND Pad with Top-Left Chamfer pointing to Index (Image 2 C & Image 5)
+            if (pad.isThermalPad || pad.shape === 'chamfer_rect') {
+              const tw = pad.width * mmToPx;
+              const th = pad.height * mmToPx;
+              const chamfer = Math.min(tw, th) * 0.2;
+              const r = (pad.cornerRadius ? pad.cornerRadius * mmToPx : Math.min(tw, th) * 0.08);
+              const left = px - tw / 2;
+              const right = px + tw / 2;
+              const top = py - th / 2;
+              const bottom = py + th / 2;
+
+              // Path with top-left chamfer and subtle rounded other corners
+              const d = `
+                M ${left + chamfer} ${top}
+                L ${right - r} ${top}
+                Q ${right} ${top} ${right} ${top + r}
+                L ${right} ${bottom - r}
+                Q ${right} ${bottom} ${right - r} ${bottom}
+                L ${left + r} ${bottom}
+                Q ${left} ${bottom} ${left} ${bottom - r}
+                L ${left} ${top + chamfer}
+                Z
+              `;
 
               return (
-                <g key={`pad-${pad.number}`}>
-                  {/* Outer copper pad */}
+                <g key={`thermal-${idx}`}>
+                  <path d={d} fill="#ff0000" stroke="#ef4444" strokeWidth="1" />
+                  <text
+                    x={px}
+                    y={py + 3}
+                    fontSize="8.5"
+                    fontFamily="monospace"
+                    fill="#ffffff"
+                    textAnchor="middle"
+                    fontWeight="bold"
+                    opacity="0.85"
+                  >
+                    GND
+                  </text>
+                </g>
+              );
+            }
+
+            // Plated Through-Hole (THT) pad with copper annular ring and dark drill aperture
+            if (pad.type === 'tht') {
+              const radius = Math.max(2.0, (pad.width * mmToPx) / 2);
+              const drillRadius = radius * 0.56;
+              const labelStr = String(pad.number);
+              const thtFont = isPga
+                ? Math.max(1.9, Math.min(5.8, radius * (labelStr.length >= 3 ? 0.62 : 0.85)))
+                : 9;
+
+              return (
+                <g key={`pad-${pad.number}-${idx}`}>
+                  <circle cx={px} cy={py} r={radius} fill="#b91c1c" stroke="#f87171" strokeWidth={isPga ? '0.6' : '1.2'} />
+                  <circle cx={px} cy={py} r={drillRadius + (isPga ? 0.45 : 1)} fill="none" stroke="#fecaca" strokeWidth={isPga ? '0.45' : '0.8'} />
+                  <circle cx={px} cy={py} r={drillRadius} fill="#020617" stroke="#0f172a" strokeWidth="0.8" />
+                  <path
+                    d={`M ${px - drillRadius * 0.75} ${py - drillRadius * 0.4} 
+                       A ${drillRadius} ${drillRadius} 0 0 1 ${px + drillRadius * 0.75} ${py - drillRadius * 0.4} 
+                       A ${drillRadius * 0.75} ${drillRadius * 0.75} 0 0 0 ${px - drillRadius * 0.75} ${py - drillRadius * 0.4}`}
+                    fill="#1e293b"
+                  />
+                  {!isPga && (
+                    <>
+                      <line x1={px - 2} y1={py} x2={px + 2} y2={py} stroke="#475569" strokeWidth="0.6" />
+                      <line x1={px} y1={py - 2} x2={px} y2={py + 2} stroke="#475569" strokeWidth="0.6" />
+                    </>
+                  )}
+                  <text
+                    x={px}
+                    y={isPga ? py + thtFont * 0.35 : py + radius + 10}
+                    fontSize={thtFont}
+                    fontFamily="monospace"
+                    fill={isPga ? '#ffffff' : '#ef4444'}
+                    textAnchor="middle"
+                    fontWeight="bold"
+                  >
+                    {isPga ? labelStr : `#${labelStr}`}
+                  </text>
+                </g>
+              );
+            }
+
+            // Round SMD Pad (e.g. BGA / Zigzag BGA ball array) — always numbered cleanly for zoom inspection
+            if (pad.shape === 'round') {
+              const radius = Math.max(2.0, (pad.width * mmToPx) / 2);
+              const labelStr = String(pad.number);
+              const ballFont = Math.max(1.75, Math.min(6.0, radius * (labelStr.length >= 3 ? 0.62 : 0.88)));
+              return (
+                <g key={`bga-${pad.number}-${idx}`}>
                   <circle
                     cx={px}
                     cy={py}
                     r={radius}
-                    fill="#b91c1c"
-                    stroke="#ef4444"
-                    strokeWidth="1.2"
+                    fill="#ff2e00"
+                    stroke="#ff6b4a"
+                    strokeWidth="0.45"
                   />
-                  {/* Inner drill hole (black) */}
-                  <circle
-                    cx={px}
-                    cy={py}
-                    r={drillRadius}
-                    fill="#000000"
-                    stroke="#fca5a5"
-                    strokeWidth="0.8"
-                  />
-                  {/* Pad Number in white */}
                   <text
                     x={px}
-                    y={py + 3.5}
-                    fontSize="10"
+                    y={py + ballFont * 0.35}
+                    fontSize={ballFont}
+                    fontFamily="monospace"
+                    fill="#ffffff"
+                    textAnchor="middle"
+                    fontWeight="bold"
+                  >
+                    {labelStr}
+                  </text>
+                </g>
+              );
+            }
+
+            // Rectangular / Oblong / Rounded-Corner SMD Copper Pad
+            const padW = pad.width * mmToPx;
+            const padH = pad.height * mmToPx;
+            const cornerR =
+              pad.shape === 'oblong'
+                ? Math.max(1.5, Math.min(padW, padH) * 0.42)
+                : pad.cornerRadius
+                ? Math.max(1, pad.cornerRadius * mmToPx)
+                : Math.max(1.2, Math.min(padW, padH) * 0.1);
+
+            return (
+              <g key={`pad-${pad.number}-${idx}`}>
+                <rect
+                  x={px - padW / 2}
+                  y={py - padH / 2}
+                  width={padW}
+                  height={padH}
+                  rx={cornerR}
+                  fill={isQfn || isQfp ? '#ff0000' : '#b91c1c'}
+                  stroke="#ef4444"
+                  strokeWidth="0.9"
+                />
+                {pads.length <= 40 && (
+                  <text
+                    x={px}
+                    y={py + 2.8}
+                    fontSize={pads.length > 14 ? '6.5' : '9.5'}
                     fontFamily="monospace"
                     fill="#ffffff"
                     textAnchor="middle"
@@ -165,51 +418,21 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                   >
                     {pad.number}
                   </text>
-                </g>
-              );
-            }
-
-            // SMT Rectangular Copper Pad
-            const padW = pad.width * mmToPx;
-            const padH = pad.height * mmToPx;
-
-            return (
-              <g key={`pad-${pad.number}`}>
-                <rect
-                  x={px - padW / 2}
-                  y={py - padH / 2}
-                  width={padW}
-                  height={padH}
-                  rx="2"
-                  fill="#b91c1c"
-                  stroke="#ef4444"
-                  strokeWidth="1.2"
-                />
-                <text
-                  x={px}
-                  y={py + 3.5}
-                  fontSize="11"
-                  fontFamily="monospace"
-                  fill="#ffffff"
-                  textAnchor="middle"
-                  fontWeight="bold"
-                >
-                  {pad.number}
-                </text>
+                )}
               </g>
             );
           })}
 
-          {/* Crosshair origin */}
-          <line x1="-8" y1="0" x2="8" y2="0" stroke="#475569" strokeWidth="0.8" />
-          <line x1="0" y1="-8" x2="0" y2="8" stroke="#475569" strokeWidth="0.8" />
+          {/* Subtle center origin crosshair */}
+          <line x1="-6" y1="0" x2="6" y2="0" stroke="#475569" strokeWidth="0.7" opacity="0.5" />
+          <line x1="0" y1="-6" x2="0" y2="6" stroke="#475569" strokeWidth="0.7" opacity="0.5" />
         </svg>
       </div>
 
       {/* Floating Zoom & Reset Toolbar */}
       <div className="absolute bottom-2 right-2 flex items-center gap-1 bg-black/60 backdrop-blur-xs p-1 rounded-md text-white/90 text-xs shadow-md">
         <button
-          onClick={() => setScale(s => Math.min(s * 1.25, 3.5))}
+          onClick={() => setScale(s => Math.min(s * 1.25, 4.0))}
           title="Zoom In"
           className="p-1 hover:bg-white/20 rounded transition cursor-pointer"
         >
@@ -235,8 +458,15 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
         <span className="px-1 text-[10px] text-gray-300 font-mono">{(scale * 100).toFixed(0)}%</span>
       </div>
 
-      <div className="absolute top-2 left-2 pointer-events-none text-[10px] font-mono text-cyan-400 bg-black/70 px-1.5 py-0.5 rounded">
-        {pkg} Footprint • Drag to pan • Scroll to zoom
+      <div className="absolute top-2 left-2 pointer-events-none flex items-center gap-1.5">
+        <span className="text-[10px] font-mono text-cyan-400 bg-black/75 px-1.5 py-0.5 rounded">
+          {pkg} Footprint ({pads.filter(p => !p.isThermalPad).length} pads) • Drag/Zoom
+        </span>
+        {hasDrcCollision && (
+          <span className="text-[10px] font-bold text-white bg-red-600/90 px-1.5 py-0.5 rounded">
+            DRC TOUCH ERROR
+          </span>
+        )}
       </div>
     </div>
   );

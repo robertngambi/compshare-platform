@@ -34,7 +34,14 @@ import {
   downloadBlob,
   generatePinsForPackage,
   generatePadsForPackage,
+  getComponentVariantsByName,
 } from './utils/converterEngine';
+import {
+  findPackageInLibrary,
+  registerPackageFromComponent,
+  runFootprintDRC,
+} from './utils/packageLibrary';
+import { resolveComponentTaxonomy } from './utils/componentClassifier';
 import { Sidebar, NavTab } from './components/Sidebar';
 import { TopConvertBar } from './components/TopConvertBar';
 import { NewConvertView } from './components/NewConvertView';
@@ -49,6 +56,8 @@ import { AuthModal } from './components/AuthModal';
 import { RecentsView } from './components/RecentsView';
 import { LandingPageView } from './components/LandingPageView';
 import { WebsiteFooter } from './components/WebsiteFooter';
+import { AiBotModal } from './components/AiBotModal';
+import { ManualCreateComponentModal } from './components/ManualCreateComponentModal';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -68,7 +77,19 @@ export default function App() {
   const [components, setComponents] = useState<ElectronicComponent[]>(() => {
     try {
       const saved = localStorage.getItem('compshare_components');
-      return saved ? JSON.parse(saved) : INITIAL_COMPONENTS;
+      if (!saved) return INITIAL_COMPONENTS;
+      const parsed: ElectronicComponent[] = JSON.parse(saved);
+      return parsed.map(c => ({
+        ...c,
+        sourceSoftware:
+          c.sourceSoftware === 'Neutral Standard (STEP/Gerber)'
+            ? 'CompShare Format (.csf)'
+            : c.sourceSoftware,
+        destinationSoftware:
+          c.destinationSoftware === 'Neutral Standard (STEP/Gerber)'
+            ? 'CompShare Format (.csf)'
+            : c.destinationSoftware,
+      }));
     } catch {
       return INITIAL_COMPONENTS;
     }
@@ -107,6 +128,8 @@ export default function App() {
   // Left Sidebar State for mobile & desktop
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isAiBotOpen, setIsAiBotOpen] = useState(false);
+  const [isManualCreateOpen, setIsManualCreateOpen] = useState(false);
 
   // Secret Admin passcode toast notification
   const [adminToast, setAdminToast] = useState<{ message: string; isSuccess: boolean } | null>(null);
@@ -357,17 +380,45 @@ export default function App() {
 
       const newConvertedList: ElectronicComponent[] = queuedFiles.map((q, idx) => {
         const cleanName = q.name.replace(/\.[^/.]+$/, '');
-        const pkg = cleanName.toUpperCase().includes('555')
+        const upper = cleanName.toUpperCase();
+        const pkg = upper.includes('QFN20') || upper.includes('QFN-20')
+          ? 'QFN-20'
+          : upper.includes('BGA')
+          ? 'BGA-120'
+          : upper.includes('555')
           ? 'DIP-8'
-          : cleanName.toUpperCase().includes('SOT')
+          : upper.includes('SOT')
           ? 'SOT-23-6'
+          : upper.includes('QFP')
+          ? 'QFP-32'
           : 'SOIC-8';
-        return {
+        const savedPkg = findPackageInLibrary(pkg);
+        const pins = generatePinsForPackage(pkg, cleanName);
+        const pads = savedPkg ? savedPkg.pads : generatePadsForPackage(pkg);
+        const drcReport = savedPkg
+          ? savedPkg.drc
+          : runFootprintDRC(
+              'SOIC',
+              { D: 4, E: 5, H: 1.5, L: 1.5, b: 0.6, e: 1.27, gap: 0.67, C: 5.4, cornerRadiusRatio: 0.1 },
+              pads
+            );
+
+        const taxConv = resolveComponentTaxonomy({ name: cleanName, packageType: pkg });
+        const targetExt =
+          selectedTargetFormat === 'CompShare Format (.csf)'
+            ? 'csf'
+            : selectedTargetFormat.toLowerCase().slice(0, 3);
+        const compObj: ElectronicComponent = {
           id: `comp_conv_${Date.now()}_${idx}`,
           name: cleanName,
           folderName: `${cleanName}_Converted`,
-          fileName: `${cleanName}.${selectedTargetFormat.toLowerCase().slice(0, 3)}`,
+          fileName: `${cleanName}.${targetExt}`,
           origin: `${q.name} file`,
+          manufacturer: taxConv.manufacturer,
+          category: taxConv.category,
+          subCategory: taxConv.subCategory,
+          formFactor: taxConv.formFactor,
+          isCpuOrX64: taxConv.isCpuOrX64,
           sourceSoftware: q.detectedFormat,
           destinationSoftware: selectedTargetFormat,
           size: q.size,
@@ -377,27 +428,50 @@ export default function App() {
           conversionTimestamp: now,
           ownerId: currentUser.id,
           ownerName: currentUser.fullName,
-          description: `Automatically parsed and translated from ${q.detectedFormat} to ${selectedTargetFormat} with neutral schema intermediate.`,
+          description: `Automatically parsed via CompShare Format (.csf) from ${q.detectedFormat} to ${selectedTargetFormat}.`,
           packageType: pkg,
-          pins: generatePinsForPackage(pkg, cleanName),
-          pads: generatePadsForPackage(pkg),
+          mountType: savedPkg?.mountType || (pkg.includes('DIP') ? 'Through-Hole' : pkg.includes('BGA') ? 'BGA' : 'SMT'),
+          pins,
+          pads,
+          packageSpec: savedPkg,
+          drcReport,
           ercVerified: checkComponents,
         };
+        const persistedPkg = registerPackageFromComponent(compObj);
+        compObj.packageSpec = persistedPkg;
+        compObj.drcReport = persistedPkg.drc;
+        return compObj;
       });
 
       const newImportedList: ElectronicComponent[] = queuedFiles.map((q, idx) => {
         const cleanName = q.name.replace(/\.[^/.]+$/, '');
-        const pkg = cleanName.toUpperCase().includes('555')
+        const upper = cleanName.toUpperCase();
+        const pkg = upper.includes('QFN20') || upper.includes('QFN-20')
+          ? 'QFN-20'
+          : upper.includes('BGA')
+          ? 'BGA-120'
+          : upper.includes('555')
           ? 'DIP-8'
-          : cleanName.toUpperCase().includes('SOT')
+          : upper.includes('SOT')
           ? 'SOT-23-6'
+          : upper.includes('QFP')
+          ? 'QFP-32'
           : 'SOIC-8';
-        return {
+        const savedPkg = findPackageInLibrary(pkg);
+        const pins = generatePinsForPackage(pkg, cleanName);
+        const pads = savedPkg ? savedPkg.pads : generatePadsForPackage(pkg);
+        const taxImp = resolveComponentTaxonomy({ name: cleanName, packageType: pkg });
+        const compObj: ElectronicComponent = {
           id: `comp_imp_${Date.now()}_${idx}`,
           name: cleanName,
           folderName: `${cleanName}_Imported`,
           fileName: q.name,
           origin: `${q.name} original file`,
+          manufacturer: taxImp.manufacturer,
+          category: taxImp.category,
+          subCategory: taxImp.subCategory,
+          formFactor: taxImp.formFactor,
+          isCpuOrX64: taxImp.isCpuOrX64,
           sourceSoftware: q.detectedFormat,
           destinationSoftware: q.detectedFormat,
           size: q.size,
@@ -409,10 +483,17 @@ export default function App() {
           ownerName: currentUser.fullName,
           description: `Raw uploaded component package before target compilation.`,
           packageType: pkg,
-          pins: generatePinsForPackage(pkg, cleanName),
-          pads: generatePadsForPackage(pkg),
+          mountType: savedPkg?.mountType || (pkg.includes('DIP') ? 'Through-Hole' : pkg.includes('BGA') ? 'BGA' : 'SMT'),
+          pins,
+          pads,
+          packageSpec: savedPkg,
+          drcReport: savedPkg?.drc,
           ercVerified: checkComponents,
         };
+        const persistedPkg = registerPackageFromComponent(compObj);
+        compObj.packageSpec = persistedPkg;
+        compObj.drcReport = persistedPkg.drc;
+        return compObj;
       });
 
       setComponents(prev => [...newConvertedList, ...newImportedList, ...prev]);
@@ -447,17 +528,33 @@ export default function App() {
 
     const newImportedList: ElectronicComponent[] = queuedFiles.map((q, idx) => {
       const cleanName = q.name.replace(/\.[^/.]+$/, '');
-      const pkg = cleanName.toUpperCase().includes('555')
+      const upper = cleanName.toUpperCase();
+      const pkg = upper.includes('QFN20') || upper.includes('QFN-20')
+        ? 'QFN-20'
+        : upper.includes('BGA')
+        ? 'BGA-120'
+        : upper.includes('555')
         ? 'DIP-8'
-        : cleanName.toUpperCase().includes('SOT')
+        : upper.includes('SOT')
         ? 'SOT-23-6'
+        : upper.includes('QFP')
+        ? 'QFP-32'
         : 'SOIC-8';
-      return {
+      const savedPkg = findPackageInLibrary(pkg);
+      const pins = generatePinsForPackage(pkg, cleanName);
+      const pads = savedPkg ? savedPkg.pads : generatePadsForPackage(pkg);
+      const taxDirect = resolveComponentTaxonomy({ name: cleanName, packageType: pkg });
+      const compObj: ElectronicComponent = {
         id: `comp_imp_${Date.now()}_${idx}`,
         name: cleanName,
         folderName: `${cleanName}_Imported`,
         fileName: q.name,
         origin: `${q.name} original file`,
+        manufacturer: taxDirect.manufacturer,
+        category: taxDirect.category,
+        subCategory: taxDirect.subCategory,
+        formFactor: taxDirect.formFactor,
+        isCpuOrX64: taxDirect.isCpuOrX64,
         sourceSoftware: q.detectedFormat,
         destinationSoftware: q.detectedFormat,
         size: q.size,
@@ -469,10 +566,17 @@ export default function App() {
         ownerName: currentUser.fullName,
         description: `Raw uploaded component package added directly to library without conversion.`,
         packageType: pkg,
-        pins: generatePinsForPackage(pkg, cleanName),
-        pads: generatePadsForPackage(pkg),
+        mountType: savedPkg?.mountType || (pkg.includes('DIP') ? 'Through-Hole' : pkg.includes('BGA') ? 'BGA' : 'SMT'),
+        pins,
+        pads,
+        packageSpec: savedPkg,
+        drcReport: savedPkg?.drc,
         ercVerified: checkComponents,
       };
+      const persistedPkg = registerPackageFromComponent(compObj);
+      compObj.packageSpec = persistedPkg;
+      compObj.drcReport = persistedPkg.drc;
+      return compObj;
     });
 
     setComponents(prev => [...newImportedList, ...prev]);
@@ -493,6 +597,9 @@ export default function App() {
 
   const handleSaveManagedComponent = (updated: ElectronicComponent) => {
     setComponents(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+    if (viewingComponent && viewingComponent.id === updated.id) {
+      setViewingComponent(updated);
+    }
   };
 
   // Chat message handlers
@@ -824,30 +931,34 @@ export default function App() {
           {/* 4. Ready-Made Converting Platform - 100% full width with Left Sidebar */}
           {currentSection === 'platform' && (
             <div className="w-full flex-1 flex overflow-hidden relative">
-              {/* Left Sidebar Pane with Option List (Docked on desktop, slide-out overlay on mobile) */}
+              {/* Desktop Left Sidebar: ALWAYS PRESENT on the left side on desktop reaching bottom */}
+              <div className="hidden lg:flex shrink-0 h-full">
+                <Sidebar
+                  currentTab={currentTab}
+                  onSelectTab={setCurrentTab}
+                  currentUser={currentUser}
+                />
+              </div>
+
+              {/* Mobile Left Sidebar: Opens as an overlay drawer when the '<' button is clicked */}
               {isSidebarOpen && (
-                <>
-                  {/* Mobile backdrop */}
+                <div className="lg:hidden fixed inset-0 z-40 flex">
                   <div
-                    className="lg:hidden fixed inset-0 z-30 bg-black/40 backdrop-blur-2xs transition-opacity"
+                    className="fixed inset-0 bg-black/40 backdrop-blur-2xs transition-opacity"
                     onClick={() => setIsSidebarOpen(false)}
                   />
-                  <div className="z-40 fixed lg:static inset-y-0 left-0 h-full shadow-xl lg:shadow-none animate-fadeIn flex shrink-0">
+                  <div className="relative z-50 h-full shadow-2xl animate-fadeIn flex shrink-0">
                     <Sidebar
                       currentTab={currentTab}
                       onSelectTab={tab => {
                         setCurrentTab(tab);
-                        if (window.innerWidth < 1024) setIsSidebarOpen(false);
+                        setIsSidebarOpen(false);
                       }}
                       currentUser={currentUser}
-                      checkComponents={checkComponents}
-                      onToggleCheckComponents={() => setCheckComponents(!checkComponents)}
-                      currentTheme={currentTheme}
-                      onChangeTheme={setCurrentTheme}
                       onCloseMobile={() => setIsSidebarOpen(false)}
                     />
                   </div>
-                </>
+                </div>
               )}
 
               {/* Main Middle Screen Workspace (Fills 100% remaining width side-to-side) */}
@@ -859,7 +970,7 @@ export default function App() {
                       type="text"
                       value={searchQuery}
                       onChange={e => handleSearchChange(e.target.value)}
-                      placeholder="Search components, packages, or formats... (type 'compshare.admin' to unlock admin)"
+                      placeholder="Search components, packages, or formats..."
                       className="w-full pl-4 pr-16 py-2 bg-white border border-gray-400 rounded-full text-xs sm:text-sm text-gray-800 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-none placeholder-gray-500"
                     />
 
@@ -898,6 +1009,7 @@ export default function App() {
                     isConverting={isConverting}
                     onTriggerConvert={handleTriggerConvert}
                     onAddToLibrary={handleAddToLibraryDirectly}
+                    onOpenAiBot={() => setIsAiBotOpen(true)}
                     hasQueuedFiles={queuedFiles.length > 0}
                   />
                 )}
@@ -968,6 +1080,8 @@ export default function App() {
                       onChangeDefaultCad={setSelectedTargetFormat}
                       checkComponents={checkComponents}
                       onToggleCheckComponents={() => setCheckComponents(!checkComponents)}
+                      currentTheme={currentTheme}
+                      onChangeTheme={setCurrentTheme}
                       isOnline={isOnline}
                       onToggleOnline={() => setIsOnline(!isOnline)}
                       onExportBackup={() => {
@@ -986,31 +1100,99 @@ export default function App() {
                     />
                   )}
                 </div>
+
+                {/* Footer inside workspace so desktop sidebar reaches all the way to the bottom */}
+                <WebsiteFooter onNavigate={setCurrentSection} isOnline={isOnline} />
               </main>
             </div>
           )}
         </div>
 
-        {/* Full-Time Website Footer on the Bottom - 100% width */}
-        <WebsiteFooter onNavigate={setCurrentSection} isOnline={isOnline} />
+        {/* Full-Time Website Footer for non-platform sections (landing, about, chat) */}
+        {currentSection !== 'platform' && (
+          <WebsiteFooter onNavigate={setCurrentSection} isOnline={isOnline} />
+        )}
       </div>
 
-      {/* 3-Panel View Component Modal (Schematic, Footprints, 3D Model, Details, View/Download Datasheet, Part Download) */}
+      {/* 3-Panel View Component Modal (Schematic, Footprints, 3D Model, Details, Datasheet, Available Formats, Part Download) */}
       {viewingComponent && (
         <ViewComponentModal
+          key={viewingComponent.id}
           component={viewingComponent}
+          availableVariants={getComponentVariantsByName(components, viewingComponent.name)}
           onClose={() => setViewingComponent(null)}
+          onEdit={comp => setManagingComponent(comp)}
+          onUpdateComponentDetails={(compId, details) => {
+            setComponents(prev =>
+              prev.map(c => (c.id === compId ? { ...c, ...details } : c))
+            );
+            setViewingComponent(prev => (prev && prev.id === compId ? { ...prev, ...details } : prev));
+          }}
+          canEdit={currentUser.role === 'admin' || viewingComponent.ownerId === currentUser.id || currentTab === 'myLibrary'}
         />
       )}
 
       {/* Manage Component Modal for editing component details, thumbnail, datasheet, and AI Bot */}
       {managingComponent && (
         <ManageComponentModal
+          key={managingComponent.id}
           component={managingComponent}
           isOpen={Boolean(managingComponent)}
           onClose={() => setManagingComponent(null)}
           onSave={handleSaveManagedComponent}
           isAdmin={currentUser.role === 'admin'}
+        />
+      )}
+
+      {/* EDA AI Bot Assistant Modal */}
+      {isAiBotOpen && (
+        <AiBotModal
+          isOpen={isAiBotOpen}
+          onClose={() => setIsAiBotOpen(false)}
+          components={components}
+          selectedComponent={
+            selectedComponentId ? components.find(c => c.id === selectedComponentId) || null : null
+          }
+          onSelectComponent={comp => setSelectedComponentId(comp.id)}
+          onUpdateComponentDetails={(compId, details) => {
+            setComponents(prev =>
+              prev.map(c => (c.id === compId ? { ...c, ...details } : c))
+            );
+            if (viewingComponent && viewingComponent.id === compId) {
+              setViewingComponent(prev => (prev ? { ...prev, ...details } : null));
+            }
+          }}
+          onCreateComponent={newComp => {
+            const persistedPkg = registerPackageFromComponent(newComp);
+            const enrichedComp = {
+              ...newComp,
+              packageSpec: newComp.packageSpec || persistedPkg,
+              drcReport: newComp.drcReport || persistedPkg.drc,
+            };
+            setComponents(prev => [enrichedComp, ...prev]);
+            setSelectedComponentId(enrichedComp.id);
+          }}
+          onOpenManualCreate={() => setIsManualCreateOpen(true)}
+        />
+      )}
+
+      {/* Separate Manual Component Creation Modal */}
+      {isManualCreateOpen && (
+        <ManualCreateComponentModal
+          isOpen={isManualCreateOpen}
+          onClose={() => setIsManualCreateOpen(false)}
+          ownerId={currentUser.id}
+          ownerName={currentUser.fullName}
+          onCreateComponent={newComp => {
+            const persistedPkg = registerPackageFromComponent(newComp);
+            const enrichedComp = {
+              ...newComp,
+              packageSpec: newComp.packageSpec || persistedPkg,
+              drcReport: newComp.drcReport || persistedPkg.drc,
+            };
+            setComponents(prev => [enrichedComp, ...prev]);
+            setSelectedComponentId(enrichedComp.id);
+          }}
         />
       )}
 

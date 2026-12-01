@@ -1,6 +1,7 @@
 import React from 'react';
-import { Folder, Search } from 'lucide-react';
+import { Folder } from 'lucide-react';
 import { ElectronicComponent } from '../types';
+import { deduplicateComponentsByName } from '../utils/converterEngine';
 
 interface LibraryViewProps {
   title: string;
@@ -18,31 +19,31 @@ interface LibraryViewProps {
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
   title,
-  isMyLibrary,
-  isAdmin = false,
   components,
   selectedComponentId,
   onSelectComponent,
   onOpenViewModal,
-  onOpenManageModal,
-  onDownloadComponent,
   filterType,
   searchQuery,
 }) => {
-  // Filter by imported / converted and search query
-  const filtered = components.filter(c => {
-    if (filterType !== 'all' && c.type !== filterType) return false;
+  // Search first, then deduplicate by exact name so components with same name in multiple formats count as 1 original part
+  const searchMatched = components.filter(c => {
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const match =
+      return (
         c.name.toLowerCase().includes(q) ||
         c.sourceSoftware.toLowerCase().includes(q) ||
         c.destinationSoftware.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
-        c.packageType.toLowerCase().includes(q);
-      if (!match) return false;
+        c.packageType.toLowerCase().includes(q)
+      );
     }
     return true;
+  });
+
+  const groupedUnique = deduplicateComponentsByName(searchMatched).filter(group => {
+    if (filterType === 'all') return true;
+    return group.variants.some(v => v.type === filterType);
   });
 
   return (
@@ -54,7 +55,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             {title}
           </h3>
           <span className="text-xs bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full font-mono">
-            {filtered.length} files
+            {groupedUnique.length} {groupedUnique.length === 1 ? 'part' : 'parts'}
           </span>
         </div>
 
@@ -65,19 +66,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         )}
       </div>
 
-      {/* Components List matching UI._02_19a93593.PNG */}
-      {filtered.length === 0 ? (
+      {/* Components List */}
+      {groupedUnique.length === 0 ? (
         <div className="text-center py-12 text-gray-500 text-xs italic bg-white/30 rounded-lg border border-dashed border-gray-300">
           No components match the current filter or search criteria.
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map(comp => {
-            const isSelected = selectedComponentId === comp.id;
+          {groupedUnique.map(({ original: comp, variants }) => {
+            const isSelected = variants.some(v => v.id === selectedComponentId);
 
             return (
               <div
-                key={comp.id}
+                key={comp.name.trim().toLowerCase()}
                 onClick={() => onSelectComponent(comp)}
                 className={`flex items-center justify-between p-2.5 rounded-2xl transition cursor-pointer border ${
                   isSelected
@@ -104,7 +105,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {comp.name}
                     </span>
                     <span className="text-[10px] text-gray-500 block truncate">
-                      {comp.packageType} • {comp.sourceSoftware} → {comp.destinationSoftware}
+                      {comp.packageType} • {comp.sourceSoftware} ({variants.length} {variants.length === 1 ? 'format' : 'formats'})
                     </span>
                   </div>
                 </div>
@@ -116,20 +117,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </span>
                 </div>
 
-                {/* Right side: Edit & View buttons */}
+                {/* Right side: View button */}
                 <div
                   className="flex items-center gap-2 shrink-0"
                   onClick={e => e.stopPropagation()}
                 >
-                  {(isMyLibrary || isAdmin) && onOpenManageModal && (
-                    <button
-                      onClick={() => onOpenManageModal(comp)}
-                      className="px-3.5 py-1 bg-white hover:bg-blue-50 active:bg-blue-100 border border-blue-400 text-blue-700 text-xs font-semibold rounded-full shadow-xs transition cursor-pointer flex items-center gap-1"
-                      title={isAdmin && !isMyLibrary ? "Admin Edit Access" : "Edit Component Details"}
-                    >
-                      Edit
-                    </button>
-                  )}
                   <button
                     onClick={() => onOpenViewModal(comp)}
                     className="px-5 py-1 bg-[#eed3be] hover:bg-[#e6c4ab] active:bg-[#dbb599] border border-gray-400 text-gray-800 text-xs font-semibold rounded-full shadow-xs transition cursor-pointer"
@@ -145,3 +137,4 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     </div>
   );
 };
+

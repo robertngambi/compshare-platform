@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, FolderPlus } from 'lucide-react';
+import { Play, FolderPlus, Bot } from 'lucide-react';
 import { CADSoftware } from '../types';
 import { CAD_SOFTWARE_LIST } from '../utils/converterEngine';
 
@@ -12,6 +12,7 @@ interface TopConvertBarProps {
   isConverting: boolean;
   onTriggerConvert: () => void;
   onAddToLibrary?: () => void;
+  onOpenAiBot?: () => void;
   hasQueuedFiles: boolean;
 }
 
@@ -24,6 +25,7 @@ export const TopConvertBar: React.FC<TopConvertBarProps> = ({
   isConverting,
   onTriggerConvert,
   onAddToLibrary,
+  onOpenAiBot,
   hasQueuedFiles,
 }) => {
   return (
@@ -66,6 +68,18 @@ export const TopConvertBar: React.FC<TopConvertBarProps> = ({
           >
             <FolderPlus className="w-3.5 h-3.5 text-emerald-600" />
             <span>Add to library</span>
+          </button>
+        )}
+
+        {/* AI Bot button just after add to library */}
+        {onOpenAiBot && (
+          <button
+            onClick={onOpenAiBot}
+            title="Open EDA AI Bot Assistant for component analysis, datasheet queries & pinout extraction"
+            className="px-3 sm:px-3.5 py-1 sm:py-1.5 rounded-full text-xs font-semibold border transition cursor-pointer flex items-center gap-1.5 shadow-xs bg-gradient-to-r from-indigo-50 to-purple-50 hover:from-indigo-100 hover:to-purple-100 text-indigo-900 border-indigo-300 hover:border-indigo-400 group"
+          >
+            <Bot className="w-3.5 h-3.5 text-indigo-600 group-hover:scale-110 transition-transform" />
+            <span>Ai bot</span>
           </button>
         )}
       </div>

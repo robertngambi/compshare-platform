@@ -7,22 +7,15 @@ import {
   Folder,
   Check,
   Trash2,
-  Sparkles,
   Bot,
-  MessageSquare,
-  Send,
   Shield,
   ShieldCheck,
   Loader2,
   FileText,
-  AlertCircle
 } from 'lucide-react';
 import { ElectronicComponent } from '../types';
-import {
-  generateDetailsFromDatasheet,
-  askDatasheetBot,
-  DatasheetChatMessage
-} from '../utils/aiDatasheetBot';
+import { generateDetailsFromDatasheet } from '../utils/aiDatasheetBot';
+import { resolveComponentTaxonomy } from '../utils/componentClassifier';
 
 interface ManageComponentModalProps {
   component: ElectronicComponent | null;
@@ -39,34 +32,25 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
   onClose,
   onSave,
   isAdmin = false,
-  onActivateAdmin,
 }) => {
-  if (!isOpen || !component) return null;
-
-  const [details, setDetails] = useState(component.description || '');
-  const [appNotes, setAppNotes] = useState(component.applicationNotes || '');
-  const [customImage, setCustomImage] = useState<string | undefined>(component.customImage);
-  const [datasheetName, setDatasheetName] = useState(component.datasheetName || '');
+  const initialTax = component ? resolveComponentTaxonomy(component) : null;
+  const [manufacturerInput, setManufacturerInput] = useState(initialTax?.manufacturer || '');
+  const [categoryInput, setCategoryInput] = useState(initialTax?.category || '');
+  const [subCategoryInput, setSubCategoryInput] = useState(initialTax?.subCategory || '');
+  const [details, setDetails] = useState(component?.description || '');
+  const [appNotes, setAppNotes] = useState(component?.applicationNotes || '');
+  const [customImage, setCustomImage] = useState<string | undefined>(component?.customImage);
+  const [datasheetName, setDatasheetName] = useState(component?.datasheetName || '');
   const [isSaved, setIsSaved] = useState(false);
 
   // AI Bot state
   const [isExtracting, setIsExtracting] = useState(false);
   const [extractionSuccess, setExtractionSuccess] = useState(false);
-  const [showChatBot, setShowChatBot] = useState(false);
-  const [chatMessages, setChatMessages] = useState<DatasheetChatMessage[]>([
-    {
-      id: 'welcome',
-      sender: 'bot',
-      text: `Hello! I am the CompShare Datasheet AI Assistant. Ask me anything about ${component.name}'s pinout, absolute ratings, or application circuits.`,
-      timestamp: Date.now(),
-    },
-  ]);
-  const [chatInput, setChatInput] = useState('');
-  const [isBotResponding, setIsBotResponding] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement>(null);
   const datasheetInputRef = useRef<HTMLInputElement>(null);
-  const chatBottomRef = useRef<HTMLDivElement>(null);
+
+  if (!isOpen || !component) return null;
 
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -86,16 +70,30 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
     }
   };
 
-  // Admin AI Bot Extraction
+  // AI Bot Details Generation (Full details: working voltage, application notes, ratings)
   const handleGenerateDetailsWithBot = async () => {
-    if (!isAdmin) return;
     setIsExtracting(true);
     setExtractionSuccess(false);
 
     try {
-      const result = await generateDetailsFromDatasheet(component, datasheetName || `${component.name}_datasheet.pdf`);
-      setDetails(result.description);
-      setAppNotes(result.applicationNotes);
+      const result = await generateDetailsFromDatasheet(
+        component,
+        datasheetName || `${component.name}_datasheet.pdf`
+      );
+
+      const fullDescription = `${result.description}\n\n• Working Voltage: ${
+        result.voltageRange || '3.0V - 5.5V DC'
+      }\n• Max Current: ${result.maxCurrent || 'Nominal 500mA'}\n• Operating Temperature: ${
+        result.operatingTemp || '-40°C to +125°C'
+      }${result.keyFeatures ? `\n• Key Features: ${result.keyFeatures.join(', ')}` : ''}`;
+
+      const fullAppNotes = `${result.applicationNotes}\n\nTarget Applications & Topologies:\n- Precision Embedded Microcontroller & Sensor Interfacing\n- Power Rail Conditioning, Step-Up/Step-Down & Decoupling Networks\n- Multi-Layer PCB Integration in KiCad, Proteus, and Altium Designer`;
+
+      setDetails(fullDescription);
+      setAppNotes(fullAppNotes);
+      if (result.manufacturer) setManufacturerInput(result.manufacturer);
+      if (result.category) setCategoryInput(result.category);
+      if (result.subCategory) setSubCategoryInput(result.subCategory);
       setExtractionSuccess(true);
       setTimeout(() => setExtractionSuccess(false), 4000);
     } catch (err) {
@@ -105,52 +103,12 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
     }
   };
 
-  const handleSendChatMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim() || isBotResponding) return;
-
-    const userMsg: DatasheetChatMessage = {
-      id: `msg_${Date.now()}`,
-      sender: 'user',
-      text: chatInput.trim(),
-      timestamp: Date.now(),
-    };
-
-    setChatMessages(prev => [...prev, userMsg]);
-    setChatInput('');
-    setIsBotResponding(true);
-
-    try {
-      const answer = await askDatasheetBot(userMsg.text, component, datasheetName);
-      const botMsg: DatasheetChatMessage = {
-        id: `bot_${Date.now()}`,
-        sender: 'bot',
-        text: answer,
-        timestamp: Date.now(),
-      };
-      setChatMessages(prev => [...prev, botMsg]);
-    } catch (err) {
-      // fallback message
-      setChatMessages(prev => [
-        ...prev,
-        {
-          id: `bot_err_${Date.now()}`,
-          sender: 'bot',
-          text: `Error retrieving response from datasheet service. Please verify your connection or Gemini API key.`,
-          timestamp: Date.now(),
-        },
-      ]);
-    } finally {
-      setIsBotResponding(false);
-      setTimeout(() => {
-        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 100);
-    }
-  };
-
   const handleSave = () => {
     const updated: ElectronicComponent = {
       ...component,
+      manufacturer: manufacturerInput.trim() || initialTax?.manufacturer,
+      category: categoryInput.trim() || initialTax?.category,
+      subCategory: subCategoryInput.trim() || initialTax?.subCategory,
       description: details,
       applicationNotes: appNotes,
       customImage: customImage,
@@ -181,8 +139,8 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
                     Admin Mode Active
                   </span>
                 ) : (
-                  <span className="text-[10px] bg-gray-200 text-gray-700 px-2 py-0.5 rounded-full">
-                    Standard User
+                  <span className="text-[10px] bg-blue-100 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-full font-semibold">
+                    My Library Editor
                   </span>
                 )}
               </div>
@@ -248,7 +206,7 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
             </div>
           </div>
 
-          {/* Upload Datasheet Section with AI Bot Generator Button */}
+          {/* Upload Datasheet Section with Single "Generate Details with Bot" Button */}
           <div className="p-3.5 bg-neutral-50 border border-gray-300 rounded-xl space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-bold text-gray-800 uppercase tracking-wide flex items-center gap-1.5">
@@ -256,7 +214,7 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
                 <span>Component Datasheet</span>
               </label>
 
-              {/* Datasheet Upload Input */}
+              {/* Datasheet File Button: 'Add datasheet' if missing, 'Replace datasheet' if added */}
               <div className="flex items-center gap-2">
                 <input
                   type="file"
@@ -271,7 +229,7 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
                   className="px-3 py-1 bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition shadow-2xs cursor-pointer"
                 >
                   <FileUp className="w-3.5 h-3.5 text-gray-600" />
-                  <span>{datasheetName ? 'Replace Datasheet' : 'Upload Datasheet'}</span>
+                  <span>{datasheetName ? 'Replace datasheet' : 'Add datasheet'}</span>
                 </button>
               </div>
             </div>
@@ -280,120 +238,92 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
               {datasheetName || 'No datasheet uploaded yet (Standard template available)'}
             </div>
 
-            {/* AI Bot "Generate Details" Action - Restricted to Admin */}
+            {/* Only the clean 'Generate Details with Bot' Button Remains */}
             <div className="pt-2 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2">
-              {isAdmin ? (
-                <div className="flex flex-wrap items-center gap-2 w-full justify-between">
-                  <button
-                    type="button"
-                    onClick={handleGenerateDetailsWithBot}
-                    disabled={isExtracting}
-                    className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    title="Extract specifications and auto-fill details from datasheet using AI Bot"
-                  >
-                    {isExtracting ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>AI Bot Extracting Specifications...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Bot className="w-4 h-4 text-amber-300" />
-                        <span>🤖 Generate Details (AI Bot)</span>
-                      </>
-                    )}
-                  </button>
+              <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+                <button
+                  type="button"
+                  onClick={handleGenerateDetailsWithBot}
+                  disabled={isExtracting}
+                  className="px-3.5 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Generate full component details, working voltage, applications and ratings from datasheet"
+                >
+                  {isExtracting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Extracting Specifications...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Bot className="w-4 h-4 text-amber-300" />
+                      <span>Generate Details with Bot</span>
+                    </>
+                  )}
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowChatBot(!showChatBot)}
-                    className="px-3 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>{showChatBot ? 'Close Datasheet Bot' : 'Ask Datasheet Bot'}</span>
-                  </button>
-                </div>
-              ) : (
-                /* Non-admin notice - no public button */
-                <div className="flex items-center gap-1.5 w-full p-2 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-600">
-                  <Shield className="w-4 h-4 text-gray-400 shrink-0" />
-                  <span>Generate Details AI Bot is restricted to Administrator access.</span>
-                </div>
-              )}
+                <span className="text-[11px] text-gray-500 italic">
+                  Extracts full voltage, applications &amp; specs
+                </span>
+              </div>
 
               {extractionSuccess && (
                 <div className="w-full text-xs text-emerald-700 font-semibold bg-emerald-50 p-2 rounded border border-emerald-200 flex items-center gap-1.5 animate-fadeIn">
                   <Check className="w-4 h-4 text-emerald-600" />
-                  <span>Component details &amp; application notes automatically written and filled from datasheet!</span>
+                  <span>Full component details, working voltage &amp; applications automatically generated from datasheet!</span>
                 </div>
               )}
             </div>
-
-            {/* Interactive Datasheet Chat Bot Assistant when opened */}
-            {isAdmin && showChatBot && (
-              <div className="mt-3 bg-white border border-purple-200 rounded-xl p-3 shadow-inner space-y-2 animate-fadeIn">
-                <div className="flex items-center justify-between pb-1 border-b border-purple-100 text-xs font-bold text-purple-900">
-                  <span className="flex items-center gap-1.5">
-                    <Bot className="w-4 h-4 text-purple-600" />
-                    Datasheet Assistant Chat
-                  </span>
-                  <span className="text-[10px] text-gray-500 font-normal">Real-time Technical Q&amp;A</span>
-                </div>
-
-                <div className="max-h-40 overflow-y-auto space-y-1.5 text-xs p-1">
-                  {chatMessages.map(msg => (
-                    <div
-                      key={msg.id}
-                      className={`p-2 rounded-lg max-w-[88%] text-[11px] leading-relaxed ${
-                        msg.sender === 'user'
-                          ? 'ml-auto bg-blue-600 text-white'
-                          : 'mr-auto bg-gray-100 text-gray-900 border border-gray-200'
-                      }`}
-                    >
-                      {msg.text}
-                    </div>
-                  ))}
-                  {isBotResponding && (
-                    <div className="mr-auto bg-gray-100 text-gray-600 p-2 rounded-lg text-xs flex items-center gap-1.5">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" />
-                      <span>Reading datasheet...</span>
-                    </div>
-                  )}
-                  <div ref={chatBottomRef} />
-                </div>
-
-                <form onSubmit={handleSendChatMessage} className="flex gap-1.5 pt-1">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={e => setChatInput(e.target.value)}
-                    placeholder="Ask about voltage, pinout, ratings..."
-                    className="flex-1 px-3 py-1.5 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isBotResponding || !chatInput.trim()}
-                    className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              </div>
-            )}
           </div>
 
-          {/* Add Component Details */}
+          {/* Manufacturer, Category & Sub-Category */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-200">
+            <div>
+              <label className="block text-[10px] font-bold text-gray-700 uppercase mb-1">
+                Manufacturer:
+              </label>
+              <input
+                type="text"
+                value={manufacturerInput}
+                onChange={e => setManufacturerInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-lg font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-gray-700 uppercase mb-1">
+                Category:
+              </label>
+              <input
+                type="text"
+                value={categoryInput}
+                onChange={e => setCategoryInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-lg font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold text-gray-700 uppercase mb-1">
+                Sub-Category:
+              </label>
+              <input
+                type="text"
+                value={subCategoryInput}
+                onChange={e => setSubCategoryInput(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-gray-300 rounded-lg font-semibold"
+              />
+            </div>
+          </div>
+
+          {/* Component Details */}
           <div>
             <label className="block text-xs font-bold text-gray-800 uppercase tracking-wide mb-1">
               Component Details / Description:
             </label>
             <p className="text-[11px] text-gray-500 mb-1.5">
-              Add details or description about the component, its function and electrical architecture:
+              Add details or description about the component, working voltage, its function and electrical architecture:
             </p>
             <textarea
               value={details}
               onChange={e => setDetails(e.target.value)}
-              rows={3}
+              rows={4}
               placeholder="e.g. Synchronous step-up converter for single-cell Li-ion batteries..."
               className="w-full p-2.5 text-xs sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition font-sans"
             />
@@ -402,12 +332,12 @@ export const ManageComponentModal: React.FC<ManageComponentModalProps> = ({
           {/* Application Notes */}
           <div>
             <label className="block text-xs font-bold text-gray-800 uppercase tracking-wide mb-1">
-              Work &amp; Application Notes:
+              Work &amp; Component Applications:
             </label>
             <textarea
               value={appNotes}
               onChange={e => setAppNotes(e.target.value)}
-              rows={2}
+              rows={3}
               placeholder="e.g. Used in wearable sensors, smart meters, Bluetooth low energy nodes..."
               className="w-full p-2.5 text-xs sm:text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition font-sans"
             />

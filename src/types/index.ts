@@ -3,7 +3,6 @@ export type CADSoftware =
   | 'Proteus professional'
   | 'Altium Designer'
   | 'Autodesk EAGLE'
-  | 'EasyEDA Pro'
   | 'Cadence OrCAD'
   | 'Siemens PADS'
   | 'DesignSpark PCB'
@@ -16,7 +15,13 @@ export type CADSoftware =
   | 'Siemens Xpedition'
   | 'Zuken CR-8000'
   | 'Sprint-Layout'
-  | 'Neutral Standard (STEP/Gerber)';
+  | 'CompShare Format (.csf)';
+
+export type ChipFormFactor =
+  | 'standard_ic'
+  | 'module_shielded'
+  | 'bga_bare_die'
+  | 'bga_cpu_x64';
 
 export interface PinDefinition {
   number: string | number;
@@ -31,8 +36,85 @@ export interface PadDefinition {
   y: number;
   width: number;
   height: number;
-  shape: 'rect' | 'round' | 'oval';
+  shape: 'rect' | 'round' | 'oval' | 'chamfer_rect' | 'oblong';
   type: 'smd' | 'tht';
+  cornerRadius?: number;
+  isThermalPad?: boolean;
+}
+
+export interface PackageDimensions {
+  /** Chip body width in mm (D) */
+  D: number;
+  /** Chip body length in mm (E) */
+  E: number;
+  /** Chip thickness / height in mm (A / H) - 0.8 to 1.0mm for QFN/QFP/BGA */
+  H: number;
+  /** Pad/pin length in mm (L) */
+  L: number;
+  /** Pad/pin breadth in mm (b) */
+  b: number;
+  /** Pad pitch center-to-center in mm (e) */
+  e: number;
+  /** Inter-pad edge gap in mm */
+  gap: number;
+  /** Outer span width across opposing pad centers in mm (C) */
+  C: number;
+  /** Center thermal pad width/height in mm (E2 / W) */
+  E2?: number;
+  W?: number;
+  /** Other optional datasheet dimension (Z) */
+  Z?: number;
+  /** Corner radius ratio (default 0.10 = 10% of breadth) */
+  cornerRadiusRatio: number;
+  /** Whether dimensions came from actual flipped chip drawing (triggers +35% missing length restoration) */
+  derivedFromChipDimensions?: boolean;
+  /** Visual origin indicator: flipped_chip (cut pads + right-side index) vs real_footprint (top-left index, no scaling) */
+  datasheetViewType?: 'flipped_chip' | 'real_footprint';
+}
+
+export interface DRCReport {
+  passed: boolean;
+  minPadGapMm: number;
+  thermalClearanceMm?: number;
+  silkscreenClearanceMm: number;
+  warnings: string[];
+  errors: string[];
+  touchingPairs?: Array<{ a: string | number; b: string | number; clearanceMm: number }>;
+  summary: string;
+  irregularPadWarning?: string;
+  estimatedFromPartialData?: boolean;
+}
+
+export interface StoredPackageDefinition {
+  id: string;
+  packageName: string;
+  family:
+    | 'QFN'
+    | 'QFP'
+    | 'BGA'
+    | 'BGA-ZIGZAG'
+    | 'PGA'
+    | 'PLCC'
+    | 'MLF'
+    | 'SOIC'
+    | 'SOT'
+    | 'DIP'
+    | 'TSSOP'
+    | 'TO';
+  mountType: 'SMT' | 'Through-Hole' | 'BGA';
+  totalPins: number;
+  pinsPerSide?: number;
+  bgaRows?: number;
+  bgaCols?: number;
+  zigzagPattern?: boolean;
+  hasIrregularPads?: boolean;
+  irregularPadWarning?: string;
+  formFactor?: ChipFormFactor;
+  dimensions: PackageDimensions;
+  pads: PadDefinition[];
+  drc: DRCReport;
+  createdAt: number;
+  sourceComponent?: string;
 }
 
 export interface ElectronicComponent {
@@ -41,6 +123,13 @@ export interface ElectronicComponent {
   folderName: string;
   fileName: string;
   origin: string;
+  manufacturer?: string;
+  category?: string;
+  subCategory?: string;
+  formFactor?: ChipFormFactor;
+  isCpuOrX64?: boolean;
+  createdBySoftware?: boolean;
+  mountType?: 'SMT' | 'Through-Hole' | 'BGA';
   sourceSoftware: CADSoftware | string;
   destinationSoftware: CADSoftware | string;
   size: string; // e.g. "504.7K"
@@ -55,11 +144,15 @@ export interface ElectronicComponent {
   applicationNotes?: string;
   datasheetName?: string;
   datasheetUrl?: string;
-  packageType: 'SOT-23-6' | 'SOIC-8' | 'QFN-16' | 'DIP-8' | 'TSSOP-14' | 'TO-220';
+  packageType: string;
+  packageSpec?: StoredPackageDefinition;
+  availablePackages?: StoredPackageDefinition[];
+  appearance3d?: string;
   pins: PinDefinition[];
   pads: PadDefinition[];
   filesIncluded?: string[];
   ercVerified?: boolean;
+  drcReport?: DRCReport;
 }
 
 export interface UserProfile {
@@ -74,7 +167,6 @@ export interface UserProfile {
   provider: 'email' | 'google' | 'apple';
   role?: 'admin' | 'user';
 }
-
 
 export interface ChatReaction {
   type: 'heart' | 'reply' | 'thumbs';

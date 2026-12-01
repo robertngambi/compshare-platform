@@ -1,6 +1,6 @@
 import React from 'react';
-import { User, ShieldCheck, X } from 'lucide-react';
-import { UserProfile, ThemeBottomColor } from '../types';
+import { User, X, Cpu } from 'lucide-react';
+import { UserProfile } from '../types';
 
 export type NavTab = 'profile' | 'myLibrary' | 'recents' | 'new' | 'allLibraries' | 'settings' | 'chat';
 
@@ -8,10 +8,6 @@ interface SidebarProps {
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   currentUser: UserProfile;
-  checkComponents: boolean;
-  onToggleCheckComponents: () => void;
-  currentTheme: ThemeBottomColor;
-  onChangeTheme: (theme: ThemeBottomColor) => void;
   onCloseMobile?: () => void;
 }
 
@@ -19,10 +15,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentTab,
   onSelectTab,
   currentUser,
-  checkComponents,
-  onToggleCheckComponents,
-  currentTheme,
-  onChangeTheme,
   onCloseMobile,
 }) => {
   const navItems: { id: NavTab; label: string }[] = [
@@ -32,15 +24,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'new', label: 'New' },
     { id: 'allLibraries', label: 'All libraries' },
     { id: 'settings', label: 'Settings' },
-  ];
-
-
-  const themes: { id: ThemeBottomColor; name: string; bgClass: string; hex: string }[] = [
-    { id: 'blue', name: 'Light Blue', bgClass: 'bg-sky-400', hex: '#7fb7e8' },
-    { id: 'black', name: 'Light Black', bgClass: 'bg-zinc-700', hex: '#4b5563' },
-    { id: 'orange', name: 'Orange', bgClass: 'bg-amber-500', hex: '#f97316' },
-    { id: 'green', name: 'Green', bgClass: 'bg-emerald-600', hex: '#16a34a' },
-    { id: 'brown', name: 'Brown', bgClass: 'bg-amber-800', hex: '#92400e' },
   ];
 
   const handleNavClick = (tab: NavTab) => {
@@ -84,7 +67,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-
           {onCloseMobile && (
             <button
               onClick={onCloseMobile}
@@ -99,7 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Horizontal Divider */}
         <div className="w-full h-[1px] bg-gray-400 my-3" />
 
-        {/* Main Navigation Buttons matching screenshots */}
+        {/* Main Navigation Buttons */}
         <nav className="space-y-2">
           {navItems.map(item => {
             const isActive = currentTab === item.id;
@@ -117,45 +99,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             );
           })}
-
         </nav>
       </div>
 
-      {/* Bottom Controls: Check components checkbox & Bottom Theme color buttons */}
-      <div className="pt-4 border-t border-gray-400/60 space-y-3 mt-4">
-        {/* Check components checkbox matching screenshot */}
-        <label className="flex items-center gap-2 cursor-pointer group select-none">
-          <input
-            type="checkbox"
-            checked={checkComponents}
-            onChange={onToggleCheckComponents}
-            className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 border-gray-400 cursor-pointer"
-          />
-          <span className="text-xs font-semibold text-gray-800 group-hover:text-black flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-            Check components
+      {/* Bottom Footer Area of Sidebar reaching the bottom */}
+      <div className="pt-3 border-t border-gray-300/80 mt-auto">
+        <div className="flex items-center justify-between text-[10px] text-gray-500 font-medium px-1">
+          <span className="flex items-center gap-1">
+            <Cpu className="w-3 h-3 text-blue-600" />
+            CompShare Core
           </span>
-        </label>
-
-        {/* Gradient Bottom Color Changer Buttons */}
-        <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600 block mb-1.5">
-            Bottom Theme:
-          </span>
-          <div className="flex items-center gap-1.5">
-            {themes.map(t => (
-              <button
-                key={t.id}
-                onClick={() => onChangeTheme(t.id)}
-                title={`Set bottom background to ${t.name}`}
-                className={`w-6 h-6 rounded-full border-2 transition-all ${t.bgClass} ${
-                  currentTheme === t.id
-                    ? 'border-gray-900 scale-110 shadow-md ring-2 ring-white'
-                    : 'border-white/80 hover:scale-105 opacity-80 hover:opacity-100'
-                }`}
-              />
-            ))}
-          </div>
+          <span className="text-gray-400">v1.0 Ready</span>
         </div>
       </div>
     </aside>

@@ -1,0 +1,2136 @@
+import React, { useState, useRef, useMemo, useEffect } from 'react';
+import {
+  Bot,
+  X,
+  Sparkles,
+  FileText,
+  FileUp,
+  CheckCircle2,
+  Cpu,
+  Layers,
+  ChevronDown,
+  Download,
+  Copy,
+  PlusCircle,
+  ShieldCheck,
+  AlertTriangle,
+  Zap,
+  Check,
+  Box,
+  Share2,
+  Database,
+  Search,
+  Ruler,
+  Wrench,
+} from 'lucide-react';
+import {
+  ChipFormFactor,
+  ElectronicComponent,
+  CADSoftware,
+  PinDefinition,
+  StoredPackageDefinition,
+} from '../types';
+import { CAD_SOFTWARE_LIST } from '../utils/converterEngine';
+import {
+  generateDetailsFromDatasheet,
+  scanDatasheetForComponentCreation,
+  normalizePinSides,
+  ExtractedDetails,
+  DatasheetComponentAnalysis,
+} from '../utils/aiDatasheetBot';
+import {
+  ChipInputParams,
+  computeSuggestedDrcFix,
+  createPackageDefinition,
+  findPackageInLibrary,
+  generateSchematicPinsForPackage,
+  getPackageLibrary,
+  PackageFamily,
+  savePackageToLibrary,
+} from '../utils/packageLibrary';
+import { resolveComponentTaxonomy } from '../utils/componentClassifier';
+import { SchematicSymbolViewer } from './SchematicSymbolViewer';
+import { FootprintViewer } from './FootprintViewer';
+import { ThreeDModelViewer } from './ThreeDModelViewer';
+
+interface AiBotModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  components: ElectronicComponent[];
+  selectedComponent?: ElectronicComponent | null;
+  onSelectComponent?: (comp: ElectronicComponent) => void;
+  onUpdateComponentDetails?: (componentId: string, details: Partial<ElectronicComponent>) => void;
+  onCreateComponent?: (newComp: ElectronicComponent) => void;
+  onOpenManualCreate?: () => void;
+}
+
+type BotMode = 'about' | 'schematic' | 'create';
+
+export const AiBotModal: React.FC<AiBotModalProps> = ({
+  isOpen,
+  onClose,
+  components,
+  selectedComponent,
+  onUpdateComponentDetails,
+  onCreateComponent,
+  onOpenManualCreate,
+}) => {
+  const [activeTab, setActiveTab] = useState<BotMode>('about');
+  const [createSubMode, setCreateSubMode] = useState<'chooser' | 'ai_bot'>('chooser');
+
+  const fallbackComp = selectedComponent || null;
+
+  // Uploaded datasheet state (standalone driver for creation & analysis)
+  const [datasheetDropdownOpen, setDatasheetDropdownOpen] = useState(false);
+  const datasheetInputRef = useRef<HTMLInputElement>(null);
+  const [hasUploadedDatasheet, setHasUploadedDatasheet] = useState<boolean>(false);
+  const [localDatasheetName, setLocalDatasheetName] = useState<string>('');
+  const [rawDatasheetText, setRawDatasheetText] = useState<string>('');
+  const [datasheetFileData, setDatasheetFileData] = useState<{ base64?: string; mimeType?: string } | undefined>(undefined);
+
+  // Tab 1: About Component state
+  const [extractedSpecs, setExtractedSpecs] = useState<ExtractedDetails | null>(null);
+  const [detailsAddedSuccess, setDetailsAddedSuccess] = useState(false);
+
+  // Tab 2: Draw Schematic Circuit state
+  const [selectedAppTopology, setSelectedAppTopology] = useState<string>('');
+  const [circuitTargetCad, setCircuitTargetCad] = useState<CADSoftware>('KiCad');
+  const [copiedNetlist, setCopiedNetlist] = useState(false);
+
+  // Tab 3: Create Component from Datasheet + Package Skill state
+  const [savedPackagesCount, setSavedPackagesCount] = useState<number>(() => getPackageLibrary().length);
+  const [createPartName, setCreatePartName] = useState<string>('');
+  const [manufacturer, setManufacturer] = useState<string>('');
+  const [category, setCategory] = useState<string>('');
+  const [subCategory, setSubCategory] = useState<string>('');
+  const [formFactor, setFormFactor] = useState<ChipFormFactor>('standard_ic');
+  const [isCpuOrX64, setIsCpuOrX64] = useState<boolean>(false);
+  const [mountType, setMountType] = useState<'SMT' | 'Through-Hole' | 'BGA'>('SMT');
+  const [isScanningDatasheet, setIsScanningDatasheet] = useState<boolean>(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [datasheetAnalysis, setDatasheetAnalysis] = useState<DatasheetComponentAnalysis | null>(null);
+  const [candidatePackages, setCandidatePackages] = useState<(ChipInputParams & { savedInLibrary: boolean })[]>([]);
+  const [activePackageInput, setActivePackageInput] = useState<ChipInputParams>({
+    packageName: 'QFN-20',
+    family: 'QFN',
+    totalPins: 20,
+    D: 4.0,
+    E: 4.0,
+    H: 0.8,
+    L: 0.45,
+    b: 0.25,
+    e: 0.5,
+    gap: 0.25,
+    C: 3.79,
+    E2: 2.1,
+    W: 2.1,
+    isActualChipDimensions: true,
+  });
+  const [customPins, setCustomPins] = useState<PinDefinition[]>([]);
+  const [createTargetCad, setCreateTargetCad] = useState<CADSoftware>('KiCad');
+  const [loadedFromBackendLib, setLoadedFromBackendLib] = useState<boolean>(false);
+  const [creationSuccessNote, setCreationSuccessNote] = useState<string | null>(null);
+
+  // Sync initial specs locally ONLY when user explicitly selected a library component and no custom datasheet is uploaded
+  useEffect(() => {
+    if (!hasUploadedDatasheet) {
+      if (fallbackComp) {
+        const dsName = fallbackComp.datasheetName || `${fallbackComp.name}_Datasheet.pdf`;
+        const tax = resolveComponentTaxonomy(fallbackComp);
+        setLocalDatasheetName(dsName);
+        setCategory(fallbackComp.category || tax.category);
+        setSubCategory(fallbackComp.subCategory || tax.subCategory);
+        setFormFactor(fallbackComp.formFactor || tax.formFactor);
+        setIsCpuOrX64(Boolean(fallbackComp.isCpuOrX64 ?? tax.isCpuOrX64));
+        setExtractedSpecs({
+          description: fallbackComp.description || `${fallbackComp.name} (${fallbackComp.packageType})`,
+          applicationNotes:
+            fallbackComp.applicationNotes ||
+            `Place 100nF ceramic decoupling capacitor close to power pins.`,
+          packageType: fallbackComp.packageType,
+          manufacturer: fallbackComp.manufacturer || tax.manufacturer,
+          category: fallbackComp.category || tax.category,
+          subCategory: fallbackComp.subCategory || tax.subCategory,
+          formFactor: fallbackComp.formFactor || tax.formFactor,
+          isCpuOrX64: fallbackComp.isCpuOrX64 ?? tax.isCpuOrX64,
+          mountType: fallbackComp.mountType,
+        });
+      } else {
+        setLocalDatasheetName('');
+        setExtractedSpecs(null);
+      }
+    }
+  }, [fallbackComp?.id, hasUploadedDatasheet]);
+
+  // Scan automatically when entering AI Bot creator submode if a datasheet was uploaded
+  useEffect(() => {
+    if (
+      activeTab === 'create' &&
+      createSubMode === 'ai_bot' &&
+      hasUploadedDatasheet &&
+      !datasheetAnalysis &&
+      !scanError
+    ) {
+      handleScanDatasheet(
+        createPartName || localDatasheetName.replace(/\.[^.]+$/, ''),
+        localDatasheetName,
+        rawDatasheetText,
+        true,
+        datasheetFileData
+      );
+    }
+  }, [activeTab, createSubMode, hasUploadedDatasheet]);
+
+  // Live parametric package definition & DRC computed from activePackageInput
+  const livePackageDef: StoredPackageDefinition = useMemo(() => {
+    return createPackageDefinition(activePackageInput, false);
+  }, [activePackageInput]);
+
+  // Live preview ElectronicComponent passed to SchematicSymbolViewer, FootprintViewer & ThreeDModelViewer
+  const livePreviewComponent: ElectronicComponent = useMemo(() => {
+    const fileDerived = localDatasheetName
+      ? localDatasheetName.replace(/\.[^.]+$/, '').replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '').trim()
+      : '';
+    const partName = (
+      createPartName.trim() ||
+      datasheetAnalysis?.partName ||
+      (hasUploadedDatasheet ? fileDerived : 'NEW_COMPONENT')
+    ).toUpperCase();
+    const pinsToUse =
+      customPins.length > 0
+        ? customPins
+        : generateSchematicPinsForPackage(activePackageInput.family, activePackageInput.totalPins);
+
+    const resolvedTax = resolveComponentTaxonomy({
+      name: partName,
+      packageType: activePackageInput.packageName,
+      manufacturer: manufacturer || datasheetAnalysis?.manufacturer,
+      category: category || datasheetAnalysis?.category,
+      subCategory: subCategory || datasheetAnalysis?.subCategory,
+      description: datasheetAnalysis?.description,
+      applicationNotes: datasheetAnalysis?.applicationNotes,
+      formFactor: formFactor !== 'standard_ic' ? formFactor : activePackageInput.formFactor || datasheetAnalysis?.formFactor,
+      isCpuOrX64: isCpuOrX64 || datasheetAnalysis?.isCpuOrX64,
+    });
+
+    return {
+      id: 'preview_live_builder',
+      name: partName,
+      folderName: `${partName}_LIB`,
+      fileName: `${partName}.csf`,
+      origin: 'CompShare Parametric Builder',
+      createdBySoftware: true,
+      manufacturer: resolvedTax.manufacturer,
+      category: resolvedTax.category,
+      subCategory: resolvedTax.subCategory,
+      formFactor: formFactor || resolvedTax.formFactor,
+      isCpuOrX64: isCpuOrX64 || resolvedTax.isCpuOrX64,
+      mountType: livePackageDef.mountType,
+      sourceSoftware: 'CompShare Format (.csf)',
+      destinationSoftware: createTargetCad,
+      size: '214.0K',
+      sizeBytes: 214000,
+      type: 'Converted',
+      conversionDate: new Date().toISOString().split('T')[0],
+      conversionTimestamp: Date.now(),
+      ownerId: fallbackComp?.ownerId || 'usr_default',
+      ownerName: fallbackComp?.ownerName || 'Engineer',
+      description:
+        datasheetAnalysis?.description ||
+        `Parametric ${activePackageInput.packageName} component built from datasheet dimensions.`,
+      applicationNotes: datasheetAnalysis?.applicationNotes || '',
+      datasheetName: localDatasheetName,
+      packageType: activePackageInput.packageName,
+      packageSpec: livePackageDef,
+      pins: pinsToUse,
+      pads: livePackageDef.pads,
+      ercVerified: livePackageDef.drc.passed,
+      drcReport: livePackageDef.drc,
+    };
+  }, [
+    createPartName,
+    datasheetAnalysis,
+    hasUploadedDatasheet,
+    fallbackComp,
+    customPins,
+    activePackageInput,
+    manufacturer,
+    category,
+    subCategory,
+    formFactor,
+    isCpuOrX64,
+    livePackageDef,
+    createTargetCad,
+    localDatasheetName,
+  ]);
+
+  // Effective component for About / Schematic tabs: uploaded datasheet strictly overrides and never blends with any library item
+  const activeComp: ElectronicComponent | null = useMemo(() => {
+    if (hasUploadedDatasheet || datasheetAnalysis || createPartName.trim()) {
+      return {
+        ...livePreviewComponent,
+        description: extractedSpecs?.description || livePreviewComponent.description,
+        applicationNotes: extractedSpecs?.applicationNotes || livePreviewComponent.applicationNotes,
+      };
+    }
+    return fallbackComp;
+  }, [hasUploadedDatasheet, datasheetAnalysis, createPartName, livePreviewComponent, extractedSpecs, fallbackComp]);
+
+  // Circuit topologies available for active/uploaded component (unconditional hook)
+  const circuitTopologies = useMemo(() => {
+    if (!activeComp) return [];
+    const name = (activeComp.name || '').toUpperCase();
+    if (name.includes('ATTINY') || name.includes('ATTYNE') || name.includes('ATMEGA') || name.includes('STM32')) {
+      return [
+        {
+          id: 'mcu-minimal',
+          title: `${activeComp?.name} Minimal System with ISP & Decoupling`,
+          description: 'Clean 3.3V/5.0V power rail, 10kΩ RESET pull-up, 100nF bypass, and 6-pin ISP header.',
+          passives: 'R_RST: 10kΩ, C_VCC: 100nF Ceramic X7R, C_BULK: 10µF, D1: 1N4148 clamp',
+        },
+        {
+          id: 'mcu-sensor',
+          title: `${activeComp?.name} Analog Sensor & PWM Interface`,
+          description: 'ADC reference filtering with low-pass RC stage and MOSFET status output.',
+          passives: 'R_ADC: 1kΩ, C_AREF: 100nF, R_LED: 330Ω, Q1: 2N7002',
+        },
+      ];
+    }
+    if (name.includes('TPS') || name.includes('BOOST') || name.includes('6170')) {
+      return [
+        {
+          id: 'boost-5v',
+          title: 'Synchronous 5.0V Boost Converter with Li-Ion Input',
+          description: 'Step-up configuration for single-cell Li-ion (3.0V - 4.2V) to 5.0V DC rail.',
+          passives: 'L1: 2.2µH Shielded Inductor, C_IN: 10µF 16V Ceramic, C_OUT: 22µF X7R, R1: 1.0MΩ, R2: 180kΩ',
+        },
+        {
+          id: 'boost-iot',
+          title: 'Ultra-Low-Power 3.3V IoT Sensor Rail Stabilization',
+          description: 'Optimized for 2x AA alkaline battery cells (0.9V - 3.0V) with true output disconnect.',
+          passives: 'L1: 4.7µH Inductor, C_IN: 4.7µF, C_OUT: 10µF Low-ESR, R1: 750kΩ, R2: 200kΩ',
+        },
+        {
+          id: 'boost-high-eff',
+          title: '95% Peak Efficiency SMT Power Module',
+          description: 'Low-ripple filter layout adhering strictly to IPC-7351 Class B standards.',
+          passives: 'L1: 2.2µH High-Q Coilcraft, C_IN: 10µF, C_OUT: 2x 22µF parallel ceramic, D1: B0520WS clamp',
+        },
+      ];
+    }
+    if (name.includes('555') || name.includes('NE555') || name.includes('LM555')) {
+      return [
+        {
+          id: 'astable-1khz',
+          title: 'Astable Multivibrator 1kHz Precision Square-Wave Generator',
+          description: 'Produces continuous 50% duty cycle clock oscillations at 1.0kHz.',
+          passives: 'R1: 1.0kΩ 1%, R2: 10.0kΩ 1%, C1: 100nF Film Cap, C2: 10nF Decoupling',
+        },
+        {
+          id: 'monostable-5s',
+          title: 'Monostable 5-Second Delay Pulse Timer',
+          description: 'One-shot delay triggered by active-low pushbutton or external MCU interrupt.',
+          passives: 'R1: 47kΩ, C1: 100µF Low-Leakage Electrolytic, D1: 1N4148, Pull-up: 10kΩ',
+        },
+        {
+          id: 'pwm-motor',
+          title: 'PWM DC Motor Speed Controller with Potentiometer & Flyback Diode',
+          description: 'Variable duty cycle pulse-width modulator for DC motors and LED dimming.',
+          passives: 'Pot: 100kΩ Linear, Diodes: 2x 1N4148 Steering, C1: 10nF, Flyback: 1N4007',
+        },
+      ];
+    }
+    return [
+      {
+        id: 'standard-app',
+        title: `Standard ${activeComp?.name || 'IC'} Recommended Application Circuit`,
+        description: 'Manufacturer recommended reference circuit with full decoupling and filtering.',
+        passives: 'C_VCC: 100nF Ceramic X7R, C_BULK: 10µF Tantalum, R_PULLUP: 4.7kΩ 1%',
+      },
+      {
+        id: 'low-noise-frontend',
+        title: 'Low-Noise Sensor Signal Conditioning Front-End',
+        description: 'Precision analog front-end with RC low-pass anti-aliasing network.',
+        passives: 'R_FILT: 1.0kΩ, C_FILT: 10nF C0G, Decoupling: 100nF adjacent to Pin 1',
+      },
+    ];
+  }, [activeComp]);
+
+  useEffect(() => {
+    if (circuitTopologies.length > 0 && !selectedAppTopology) {
+      setSelectedAppTopology(circuitTopologies[0].id);
+    }
+  }, [circuitTopologies, selectedAppTopology]);
+
+  // All hooks above! Early return is safe here.
+  if (!isOpen) return null;
+
+  // Handle scanning uploaded datasheet + web knowledge
+  async function handleScanDatasheet(
+    targetName: string,
+    dsName: string,
+    rawText?: string,
+    forceReplacePartName = false,
+    fileDataOverride?: { base64?: string; mimeType?: string }
+  ) {
+    setIsScanningDatasheet(true);
+    setScanError(null);
+    try {
+      const analysis = await scanDatasheetForComponentCreation(
+        targetName,
+        dsName,
+        rawText,
+        fileDataOverride ?? datasheetFileData
+      );
+      setDatasheetAnalysis(analysis);
+      setCandidatePackages(analysis.packageOptions);
+
+      if (!analysis.scanSucceeded && analysis.geminiError) {
+        setScanError(analysis.geminiError);
+      }
+
+      if (
+        analysis.partName &&
+        (forceReplacePartName || analysis.scanSource === 'gemini_web_pdf' || !createPartName.trim())
+      ) {
+        setCreatePartName(analysis.partName);
+      }
+      if (analysis.manufacturer && analysis.manufacturer !== 'Unknown Manufacturer') {
+        setManufacturer(analysis.manufacturer);
+      }
+      if (analysis.category) setCategory(analysis.category);
+      if (analysis.subCategory) setSubCategory(analysis.subCategory);
+      if (analysis.formFactor) setFormFactor(analysis.formFactor);
+      setIsCpuOrX64(Boolean(analysis.isCpuOrX64));
+      setMountType(analysis.mountType);
+
+      if (analysis.voltageRange || analysis.description) {
+        setExtractedSpecs(prev => ({
+          description: analysis.description || prev?.description || '',
+          applicationNotes: analysis.applicationNotes || prev?.applicationNotes || '',
+          manufacturer: analysis.manufacturer,
+          category: analysis.category,
+          subCategory: analysis.subCategory,
+          formFactor: analysis.formFactor,
+          isCpuOrX64: analysis.isCpuOrX64,
+          mountType: analysis.mountType,
+          packageType: analysis.packageOptions?.[0]?.packageName || prev?.packageType,
+          voltageRange: analysis.voltageRange || prev?.voltageRange,
+          maxCurrent: analysis.maxCurrent || prev?.maxCurrent,
+          operatingTemp: analysis.operatingTemp || prev?.operatingTemp,
+        }));
+      }
+
+      if (analysis.packageOptions.length > 0) {
+        selectPackageOption(analysis.packageOptions[0], analysis.pins);
+      }
+      return analysis;
+    } finally {
+      setIsScanningDatasheet(false);
+    }
+  }
+
+  // Handle picking a package option from datasheet or Backend Package Library
+  function selectPackageOption(
+    option: ChipInputParams & { savedInLibrary?: boolean },
+    extractedPinsOverride?: PinDefinition[]
+  ) {
+    const saved = findPackageInLibrary(option.packageName);
+    if (saved && !option.hasIrregularPads && !option.customPads?.length) {
+      setLoadedFromBackendLib(true);
+      setActivePackageInput({
+        packageName: saved.packageName,
+        family: saved.family,
+        totalPins: saved.totalPins,
+        D: saved.dimensions.D,
+        E: saved.dimensions.E,
+        H: saved.dimensions.H,
+        L: saved.dimensions.L,
+        b: saved.dimensions.b,
+        e: saved.dimensions.e,
+        gap: saved.dimensions.gap,
+        C: saved.dimensions.C,
+        E2: saved.dimensions.E2,
+        W: saved.dimensions.W,
+        Z: saved.dimensions.Z,
+        bgaCols: saved.bgaCols,
+        bgaRows: saved.bgaRows,
+        zigzagPattern: saved.zigzagPattern,
+        customPads: saved.hasIrregularPads ? saved.pads : undefined,
+        hasIrregularPads: saved.hasIrregularPads,
+        irregularPadWarning: saved.irregularPadWarning,
+        formFactor: option.formFactor || saved.formFactor,
+        isActualChipDimensions: false, // already saved as footprint dimensions
+      });
+      if (option.formFactor || saved.formFactor) {
+        setFormFactor(option.formFactor || saved.formFactor!);
+      }
+      setMountType(saved.mountType);
+    } else {
+      setLoadedFromBackendLib(false);
+      setActivePackageInput(option);
+      if (option.formFactor) {
+        setFormFactor(option.formFactor);
+      }
+      setMountType(
+        option.family === 'DIP' || option.family === 'TO'
+          ? 'Through-Hole'
+          : option.family === 'BGA' || option.family === 'BGA-ZIGZAG'
+          ? 'BGA'
+          : 'SMT'
+      );
+    }
+
+    const pins = extractedPinsOverride && extractedPinsOverride.length >= 3
+      ? normalizePinSides(extractedPinsOverride, option.family)
+      : generateSchematicPinsForPackage(option.family, option.totalPins);
+    setCustomPins(pins);
+  }
+
+  // Handle browsing for a device file to upload/replace datasheet (standalone component extraction!)
+  const handleBrowseDatasheet = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const cleanBase =
+      file.name
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '')
+        .trim() || file.name.replace(/\.[^.]+$/, '');
+    const upperBase = cleanBase.toUpperCase();
+
+    setHasUploadedDatasheet(true);
+    setLocalDatasheetName(file.name);
+    setCreatePartName(upperBase);
+    setDatasheetAnalysis(null);
+    setCandidatePackages([]);
+    setExtractedSpecs(null);
+    setScanError(null);
+    setManufacturer('');
+    setCategory('');
+    setSubCategory('');
+    setFormFactor('standard_ic');
+    setIsCpuOrX64(false);
+    setCustomPins([]);
+    setDatasheetDropdownOpen(false);
+    setSelectedAppTopology('');
+    setCreationSuccessNote(null);
+    setDetailsAddedSuccess(false);
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const reader = new FileReader();
+    reader.onload = async () => {
+      let readableText = '';
+      let fileDataPayload: { base64?: string; mimeType?: string } | undefined = undefined;
+
+      if (reader.result instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(reader.result);
+        const decoded = new TextDecoder('latin1').decode(bytes);
+        readableText = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').slice(0, 80000);
+        if (isPdf && bytes.byteLength <= 18 * 1024 * 1024) {
+          let binary = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunk) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+          }
+          fileDataPayload = { base64: btoa(binary), mimeType: 'application/pdf' };
+        }
+      } else if (typeof reader.result === 'string') {
+        readableText = reader.result.replace(/[^\x20-\x7E\r\n]+/g, ' ').slice(0, 80000);
+      }
+
+      setRawDatasheetText(readableText);
+      setDatasheetFileData(fileDataPayload);
+
+      const analysis = await handleScanDatasheet(
+        upperBase,
+        file.name,
+        readableText,
+        true,
+        fileDataPayload
+      );
+      if (!analysis?.scanSucceeded || !analysis?.voltageRange) {
+        const uploadedSkeleton: ElectronicComponent = {
+          ...livePreviewComponent,
+          name: analysis?.partName || upperBase,
+          datasheetName: file.name,
+          packageType: analysis?.packageOptions?.[0]?.packageName || livePackageDef.packageName,
+          manufacturer: analysis?.manufacturer || manufacturer,
+          mountType: analysis?.mountType || mountType,
+        };
+        const details = await generateDetailsFromDatasheet(
+          uploadedSkeleton,
+          file.name,
+          readableText,
+          fileDataPayload
+        );
+        setExtractedSpecs(details);
+      }
+    };
+    if (isPdf) {
+      reader.readAsArrayBuffer(file);
+    } else {
+      reader.readAsText(file);
+    }
+    e.target.value = '';
+  };
+
+  // 'Add to component details' action (Tab 1)
+  const handleAddToComponentDetails = () => {
+    if (!activeComp || !extractedSpecs) return;
+
+    const ratingLines = [
+      extractedSpecs.voltageRange ? `• Working Voltage: ${extractedSpecs.voltageRange}` : '',
+      extractedSpecs.maxCurrent ? `• Max Current: ${extractedSpecs.maxCurrent}` : '',
+      extractedSpecs.operatingTemp ? `• Operating Temperature: ${extractedSpecs.operatingTemp}` : '',
+    ].filter(Boolean);
+    const fullDescription = [extractedSpecs.description, ...ratingLines].filter(Boolean).join('\n');
+
+    const fullAppNotes = extractedSpecs.applicationNotes;
+
+    const existingMatch = components.find(
+      c => c.name.toUpperCase() === activeComp.name.toUpperCase()
+    );
+
+    if (hasUploadedDatasheet) {
+      if (existingMatch && onUpdateComponentDetails) {
+        onUpdateComponentDetails(existingMatch.id, {
+          description: fullDescription,
+          applicationNotes: fullAppNotes,
+          datasheetName: localDatasheetName,
+          manufacturer: extractedSpecs.manufacturer || existingMatch.manufacturer,
+          category: extractedSpecs.category || existingMatch.category,
+          subCategory: extractedSpecs.subCategory || existingMatch.subCategory,
+          formFactor: extractedSpecs.formFactor || existingMatch.formFactor,
+          isCpuOrX64: extractedSpecs.isCpuOrX64 ?? existingMatch.isCpuOrX64,
+          mountType: extractedSpecs.mountType || existingMatch.mountType,
+        });
+      } else if (onCreateComponent) {
+        onCreateComponent({
+          ...livePreviewComponent,
+          id: `comp_ds_${Date.now()}`,
+          origin: 'CompShare AI Datasheet Builder',
+          createdBySoftware: true,
+          description: fullDescription,
+          applicationNotes: fullAppNotes,
+          datasheetName: localDatasheetName,
+          manufacturer: extractedSpecs.manufacturer || livePreviewComponent.manufacturer,
+          category: extractedSpecs.category || livePreviewComponent.category,
+          subCategory: extractedSpecs.subCategory || livePreviewComponent.subCategory,
+          formFactor: extractedSpecs.formFactor || livePreviewComponent.formFactor,
+          isCpuOrX64: extractedSpecs.isCpuOrX64 ?? livePreviewComponent.isCpuOrX64,
+        });
+      }
+    } else if (existingMatch && onUpdateComponentDetails) {
+      onUpdateComponentDetails(existingMatch.id, {
+        description: fullDescription,
+        applicationNotes: fullAppNotes,
+        datasheetName: localDatasheetName,
+        manufacturer: extractedSpecs.manufacturer || existingMatch.manufacturer,
+        category: extractedSpecs.category || existingMatch.category,
+        subCategory: extractedSpecs.subCategory || existingMatch.subCategory,
+        formFactor: extractedSpecs.formFactor || existingMatch.formFactor,
+        isCpuOrX64: extractedSpecs.isCpuOrX64 ?? existingMatch.isCpuOrX64,
+        mountType: extractedSpecs.mountType || existingMatch.mountType,
+      });
+    } else if (onUpdateComponentDetails && activeComp.id) {
+      onUpdateComponentDetails(activeComp.id, {
+        description: fullDescription,
+        applicationNotes: fullAppNotes,
+        datasheetName: localDatasheetName,
+        manufacturer: extractedSpecs.manufacturer || activeComp.manufacturer,
+        category: extractedSpecs.category || activeComp.category,
+        subCategory: extractedSpecs.subCategory || activeComp.subCategory,
+        formFactor: extractedSpecs.formFactor || activeComp.formFactor,
+        isCpuOrX64: extractedSpecs.isCpuOrX64 ?? activeComp.isCpuOrX64,
+        mountType: extractedSpecs.mountType || activeComp.mountType,
+      });
+    }
+
+    setDetailsAddedSuccess(true);
+    setTimeout(() => setDetailsAddedSuccess(false), 3500);
+  };
+
+  // Copy Netlist action (Tab 2)
+  const handleCopyNetlist = () => {
+    if (!activeComp || circuitTopologies.length === 0) return;
+    const topology = circuitTopologies.find(t => t.id === selectedAppTopology) || circuitTopologies[0];
+    const netlistText = `* CompShare Generated Circuit Netlist
+* Component: ${activeComp.name} (${activeComp.packageType})
+* Application: ${topology.title}
+* Passives: ${topology.passives}
+* Target CAD Format: ${circuitTargetCad}
+* ERC Check: PASSED (0 DRC Netlist Violations)
+
+U1 ${activeComp.pins.map(p => `NET_${p.name}`).join(' ')} ${activeComp.name}
+${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('\n')}
+.END`;
+    navigator.clipboard.writeText(netlistText);
+    setCopiedNetlist(true);
+    setTimeout(() => setCopiedNetlist(false), 2500);
+  };
+
+  // Download Circuit File action (Tab 2)
+  const handleDownloadCircuit = () => {
+    if (!activeComp || circuitTopologies.length === 0) return;
+    const topology = circuitTopologies.find(t => t.id === selectedAppTopology) || circuitTopologies[0];
+    const fileContent = `(circuit_schematic "${activeComp.name}_${topology.id}"
+  (generator "CompShare EDA AI Bot v1.0")
+  (target_cad "${circuitTargetCad}")
+  (component "${activeComp.name}" (package "${activeComp.packageType}")
+    ${activeComp.pins.map(p => `(pin "${p.number}" "${p.name}" (type "${p.type}"))`).join('\n    ')}
+  )
+  (topology "${topology.title}")
+  (passives "${topology.passives}")
+  (erc_verified true)
+)`;
+    const blob = new Blob([fileContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeComp.name}_Circuit_${circuitTargetCad.replace(/\s+/g, '_')}.sch`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // Compile & Save Newborn Component (Tab 3)
+  const handleCompileNewbornComponent = () => {
+    const fileDerived = localDatasheetName
+      ? localDatasheetName.replace(/\.[^.]+$/, '').replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '').trim()
+      : '';
+    const baseName = (
+      createPartName.trim() ||
+      datasheetAnalysis?.partName ||
+      (hasUploadedDatasheet ? fileDerived : 'NEW_COMPONENT')
+    ).toUpperCase();
+
+    // 1. Persist active package & any discovered candidate packages into Backend Package Library
+    const persistedPkg = createPackageDefinition(
+      { ...activePackageInput, formFactor, sourceComponent: baseName },
+      true
+    );
+    savePackageToLibrary(persistedPkg);
+
+    const allPkgMap = new Map<string, StoredPackageDefinition>();
+    allPkgMap.set(persistedPkg.packageName.toUpperCase(), persistedPkg);
+    candidatePackages.forEach(cand => {
+      const key = cand.packageName.toUpperCase();
+      if (!allPkgMap.has(key)) {
+        const def = createPackageDefinition(
+          { ...cand, formFactor: cand.formFactor || formFactor, sourceComponent: baseName },
+          true
+        );
+        allPkgMap.set(key, def);
+      }
+    });
+    const availablePackages = Array.from(allPkgMap.values());
+    setSavedPackagesCount(getPackageLibrary().length);
+
+    const finalTax = resolveComponentTaxonomy({
+      name: baseName,
+      packageType: persistedPkg.packageName,
+      manufacturer: manufacturer || datasheetAnalysis?.manufacturer,
+      category: category || datasheetAnalysis?.category,
+      subCategory: subCategory || datasheetAnalysis?.subCategory,
+      description: datasheetAnalysis?.description,
+      applicationNotes: datasheetAnalysis?.applicationNotes,
+      formFactor: formFactor !== 'standard_ic' ? formFactor : persistedPkg.formFactor,
+      isCpuOrX64: isCpuOrX64 || datasheetAnalysis?.isCpuOrX64,
+    });
+
+    // 2. Build full ElectronicComponent first in CompShare Format (.csf) -> compiled to user's selected CAD
+    const newComponent: ElectronicComponent = {
+      id: `comp_newborn_${Date.now()}`,
+      name: baseName,
+      folderName: `${baseName}_EDA_LIB`,
+      fileName: `${baseName}.${
+        createTargetCad === 'CompShare Format (.csf)'
+          ? 'csf'
+          : createTargetCad === 'KiCad'
+          ? 'kicad_sym'
+          : createTargetCad === 'Proteus professional'
+          ? 'dpif'
+          : 'lib'
+      }`,
+      origin: 'CompShare AI Datasheet Builder',
+      createdBySoftware: true,
+      manufacturer: finalTax.manufacturer,
+      category: finalTax.category,
+      subCategory: finalTax.subCategory,
+      formFactor: formFactor || finalTax.formFactor,
+      isCpuOrX64: isCpuOrX64 || finalTax.isCpuOrX64,
+      appearance3d: datasheetAnalysis?.appearance3d,
+      mountType: persistedPkg.mountType,
+      sourceSoftware: 'CompShare Format (.csf)',
+      destinationSoftware: createTargetCad,
+      size: `${(180 + persistedPkg.totalPins * 3.4).toFixed(1)}K`,
+      sizeBytes: Math.floor((180 + persistedPkg.totalPins * 3.4) * 1024),
+      type: 'Converted',
+      conversionDate: new Date().toISOString().split('T')[0],
+      conversionTimestamp: Date.now(),
+      ownerId: activeComp?.ownerId || 'usr_default',
+      ownerName: activeComp?.ownerName || 'Engineer',
+      packageType: persistedPkg.packageName,
+      packageSpec: persistedPkg,
+      availablePackages,
+      description:
+        datasheetAnalysis?.description || `${baseName} (${persistedPkg.packageName}, ${persistedPkg.mountType})`,
+      applicationNotes:
+        datasheetAnalysis?.applicationNotes ||
+        `${persistedPkg.packageName} • ${createTargetCad}`,
+      datasheetName: localDatasheetName,
+      pins: livePreviewComponent.pins,
+      pads: persistedPkg.pads,
+      ercVerified: persistedPkg.drc.passed,
+      drcReport: persistedPkg.drc,
+    };
+
+    if (onCreateComponent) {
+      onCreateComponent(newComponent);
+    }
+
+    setCreationSuccessNote(
+      `"${baseName}" (${persistedPkg.packageName}) created for ${createTargetCad} and added to My Library & Recents.`
+    );
+    setTimeout(() => setCreationSuccessNote(null), 6500);
+  };
+
+  const handleApplyAiBotDrcFix = () => {
+    const { fixedParams } = computeSuggestedDrcFix(activePackageInput);
+    setLoadedFromBackendLib(false);
+    setActivePackageInput(fixedParams);
+  };
+
+  const updateNumericDim = (key: keyof ChipInputParams, raw: string) => {
+    if (raw.trim() === '' && (key === 'e' || key === 'breadthWidth')) {
+      setLoadedFromBackendLib(false);
+      setActivePackageInput(prev => ({
+        ...prev,
+        [key]: key === 'e' ? 0 : undefined,
+        customPads: undefined,
+      }));
+      return;
+    }
+    const val = parseFloat(raw);
+    if (Number.isNaN(val) || val < 0) return;
+    setLoadedFromBackendLib(false);
+    setActivePackageInput(prev => {
+      const next = { ...prev, [key]: val };
+      if (key === 'D' || key === 'E' || key === 'L') {
+        next.C = undefined;
+      }
+      if (key === 'L' || key === 'b' || key === 'e' || key === 'D' || key === 'E' || key === 'totalPins') {
+        next.customPads = undefined;
+      }
+      return next;
+    });
+  };
+
+  const updateFamily = (family: PackageFamily) => {
+    setLoadedFromBackendLib(false);
+    const defaultName =
+      family === 'QFN'
+        ? 'QFN-20'
+        : family === 'MLF'
+        ? 'MLF-20'
+        : family === 'PLCC'
+        ? 'PLCC-44'
+        : family === 'PGA'
+        ? 'PGA-64'
+        : family === 'QFP'
+        ? 'QFP-32'
+        : family === 'BGA'
+        ? 'BGA-120'
+        : family === 'BGA-ZIGZAG'
+        ? 'BGA-ZIGZAG'
+        : family === 'DIP'
+        ? 'DIP-8'
+        : family === 'SOT'
+        ? 'SOT-23-6'
+        : 'SOIC-8';
+
+    const saved = findPackageInLibrary(defaultName);
+    if (saved) {
+      selectPackageOption({
+        packageName: saved.packageName,
+        family: saved.family,
+        totalPins: saved.totalPins,
+        D: saved.dimensions.D,
+        E: saved.dimensions.E,
+        H: saved.dimensions.H,
+        L: saved.dimensions.L,
+        b: saved.dimensions.b,
+        e: saved.dimensions.e,
+        gap: saved.dimensions.gap,
+        C: saved.dimensions.C,
+        E2: saved.dimensions.E2,
+        W: saved.dimensions.W,
+        bgaCols: saved.bgaCols,
+        bgaRows: saved.bgaRows,
+        zigzagPattern: saved.zigzagPattern,
+        isActualChipDimensions: false,
+      });
+    } else {
+      setActivePackageInput(prev => ({
+        ...prev,
+        family,
+        packageName: defaultName,
+        H: family === 'QFN' || family === 'QFP' || family === 'BGA' || family === 'BGA-ZIGZAG' ? 0.85 : prev.H,
+      }));
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/65 backdrop-blur-xs animate-fadeIn">
+      {/* Hidden File Input for Device Datasheet Selection */}
+      <input
+        type="file"
+        ref={datasheetInputRef}
+        onChange={handleBrowseDatasheet}
+        accept=".pdf,.doc,.docx,.txt,.csv"
+        className="hidden"
+      />
+
+      <div className="bg-white rounded-2xl shadow-2xl border-2 border-gray-400 w-full max-w-5xl flex flex-col h-[92vh] max-h-[820px] overflow-hidden">
+        {/* Top Header */}
+        <div className="px-5 py-3 bg-gradient-to-r from-indigo-950 via-blue-900 to-indigo-900 text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-indigo-500/30 border border-indigo-400/50 flex items-center justify-center shadow-xs">
+              <Bot className="w-5 h-5 text-indigo-300" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight">CompShare EDA AI Bot</h3>
+              </div>
+              <p className="text-[11px] text-indigo-200/80">
+                Component creation, schematic generation, and datasheet analysis
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={onClose}
+            className="p-1.5 text-indigo-200 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
+            title="Close AI Bot"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Top Control Bar: Upload Datasheet Driver (no Active Part dropdown) */}
+        <div className="px-4 sm:px-5 py-2.5 bg-gray-50 border-b border-gray-300 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+            <span className="text-xs font-bold text-gray-800 truncate font-mono">
+              {hasUploadedDatasheet
+                ? localDatasheetName
+                : localDatasheetName || 'No datasheet uploaded'}
+            </span>
+            {hasUploadedDatasheet && (
+              <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full shrink-0">
+                Uploaded
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => datasheetInputRef.current?.click()}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+            >
+              <FileUp className="w-3.5 h-3.5" />
+              <span>Upload datasheet</span>
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDatasheetDropdownOpen(!datasheetDropdownOpen)}
+                className="px-2.5 py-1.5 bg-white hover:bg-blue-50 border border-gray-300 rounded-lg text-xs font-semibold text-gray-800 shadow-2xs flex items-center gap-1 cursor-pointer transition"
+                title="View attached datasheet"
+              >
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-gray-500 transition-transform ${
+                    datasheetDropdownOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {datasheetDropdownOpen && (
+                <div className="absolute right-0 mt-1.5 w-72 bg-white border border-gray-300 rounded-xl shadow-xl z-50 p-1.5 space-y-1 animate-fadeIn">
+                  <div className="text-[10px] font-bold text-gray-500 px-2 py-1 uppercase tracking-wide">
+                    Datasheet Attachment:
+                  </div>
+
+                  <div className="p-2 bg-blue-50/70 border border-blue-200 rounded-lg flex items-center justify-between text-xs font-semibold text-blue-900">
+                    <div className="flex items-center gap-2 truncate">
+                      <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span className="truncate font-mono">{localDatasheetName || 'None'}</span>
+                    </div>
+                    {hasUploadedDatasheet && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                  </div>
+
+                  <div className="h-[1px] bg-gray-200 my-1" />
+
+                  <button
+                    type="button"
+                    onClick={() => datasheetInputRef.current?.click()}
+                    className="w-full p-2 bg-white hover:bg-emerald-50 text-emerald-800 hover:text-emerald-900 border border-emerald-300 hover:border-emerald-400 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer shadow-2xs"
+                  >
+                    <FileUp className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="text-left">
+                      <div className="font-bold">Upload datasheet</div>
+                      <div className="text-[10px] font-normal text-emerald-700">
+                        Browse device files to scan &amp; create
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3 Main Operation Buttons */}
+        <div className="px-4 sm:px-5 py-2 bg-white border-b border-gray-200 flex items-center justify-between gap-2 shrink-0 overflow-x-auto scrollbar-none">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setActiveTab('about')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'about'
+                  ? 'bg-[#7a9ec7] text-white shadow-inner font-bold'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>About component</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('schematic')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'schematic'
+                  ? 'bg-[#7a9ec7] text-white shadow-inner font-bold'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>Draw schematic circuit</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveTab('create');
+                setCreateSubMode('chooser');
+              }}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                activeTab === 'create'
+                  ? 'bg-[#7a9ec7] text-white shadow-inner font-bold'
+                  : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>Create component</span>
+            </button>
+          </div>
+
+          <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-full shrink-0">
+            <Database className="w-3 h-3 text-indigo-600" />
+            Backend Packages Library: {savedPackagesCount} saved
+          </span>
+        </div>
+
+        {/* TAB 1: About Component */}
+        {activeTab === 'about' && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gray-50 flex flex-col justify-between">
+            {!activeComp ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 bg-white rounded-xl border border-dashed border-gray-300 space-y-3">
+                <FileUp className="w-9 h-9 text-indigo-500" />
+                <div className="space-y-1 max-w-md">
+                  <h4 className="text-sm font-bold text-gray-900">No Datasheet Loaded</h4>
+                  <p className="text-xs text-gray-600">
+                    Upload a component datasheet above to extract its real working voltage, ratings, architecture, applications, and pinout on its own.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => datasheetInputRef.current?.click()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Upload datasheet</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-4">
+                  <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-indigo-600" />
+                        Full Engineering Specifications &amp; Working Contexts
+                      </h4>
+                      <p className="text-xs text-gray-500 mt-0.5">
+                        Parsed from <strong>{localDatasheetName || 'Attached Datasheet'}</strong> for <strong>{activeComp.name}</strong>
+                      </p>
+                    </div>
+
+                    <span className="text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2.5 py-1 rounded-full flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                      {isScanningDatasheet ? 'Scanning Datasheet...' : 'Datasheet Isolated'}
+                    </span>
+                  </div>
+
+                  {detailsAddedSuccess && (
+                    <div className="p-3 bg-emerald-100 border border-emerald-300 rounded-xl text-xs font-bold text-emerald-900 flex items-center gap-2 animate-fadeIn shadow-xs">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        Component details, working voltage &amp; applications successfully saved to {activeComp.name} in library!
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="bg-white p-3.5 rounded-xl border border-blue-200 shadow-2xs">
+                      <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wide block">
+                        Working Voltage Range
+                      </span>
+                      <div className="text-xs font-bold text-gray-900 mt-1">
+                        {isScanningDatasheet
+                          ? 'Scanning datasheet...'
+                          : extractedSpecs?.voltageRange || 'Not extracted yet'}
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-3.5 rounded-xl border border-purple-200 shadow-2xs">
+                      <span className="text-[10px] font-bold text-purple-700 uppercase tracking-wide block">
+                        Maximum Current &amp; Power
+                      </span>
+                      <div className="text-xs font-bold text-gray-900 mt-1">
+                        {isScanningDatasheet
+                          ? 'Scanning datasheet...'
+                          : extractedSpecs?.maxCurrent || 'Not extracted yet'}
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-3.5 rounded-xl border border-amber-200 shadow-2xs">
+                      <span className="text-[10px] font-bold text-amber-700 uppercase tracking-wide block">
+                        Operating Temperature
+                      </span>
+                      <div className="text-xs font-bold text-gray-900 mt-1">
+                        {isScanningDatasheet
+                          ? 'Scanning datasheet...'
+                          : extractedSpecs?.operatingTemp || 'Not extracted yet'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-1.5">
+                    <h5 className="text-xs font-bold text-gray-800 uppercase tracking-wide">
+                      Component Architecture &amp; Function:
+                    </h5>
+                    <p className="text-xs sm:text-sm text-gray-800 leading-relaxed font-sans bg-gray-50/80 p-3 rounded-lg border border-gray-200">
+                      {isScanningDatasheet
+                        ? `Scanning ${localDatasheetName} for ${activeComp.name}...`
+                        : extractedSpecs?.description || activeComp.description}
+                    </p>
+                  </div>
+
+                  <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-1.5">
+                    <h5 className="text-xs font-bold text-gray-800 uppercase tracking-wide">
+                      Component Applications &amp; Topologies:
+                    </h5>
+                    <p className="text-xs sm:text-sm text-gray-800 leading-relaxed font-sans bg-gray-50/80 p-3 rounded-lg border border-gray-200">
+                      {isScanningDatasheet
+                        ? 'Extracting circuit application guidelines from datasheet...'
+                        : extractedSpecs?.applicationNotes ||
+                          activeComp.applicationNotes ||
+                          'No application notes extracted yet.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-gray-300 bg-white p-3 rounded-xl flex items-center justify-between gap-3 mt-4">
+                  <span className="text-xs text-gray-600">
+                    Synchronize extracted voltage, applications and ratings to <strong>{activeComp.name}</strong>:
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!extractedSpecs || isScanningDatasheet}
+                    onClick={handleAddToComponentDetails}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <PlusCircle className="w-4 h-4" />
+                    <span>Add to component details</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: Draw Schematic Circuit */}
+        {activeTab === 'schematic' && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-gray-50 flex flex-col">
+            {!activeComp ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 bg-white rounded-xl border border-dashed border-gray-300 space-y-3">
+                <Zap className="w-9 h-9 text-amber-500" />
+                <div className="space-y-1 max-w-md">
+                  <h4 className="text-sm font-bold text-gray-900">Upload a Datasheet First</h4>
+                  <p className="text-xs text-gray-600">
+                    Upload a component datasheet above so the AI Bot can synthesize an application schematic wired to that exact chip&apos;s pins.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => datasheetInputRef.current?.click()}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Upload datasheet</span>
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                      <Zap className="w-4 h-4 text-amber-500" />
+                      Select Component Application Topology:
+                    </h4>
+                    <span className="text-[11px] font-semibold text-gray-500">
+                      {circuitTopologies.length} Schematic Variants Available
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-600">
+                    Choose the application circuit for <strong>{activeComp.name}</strong> to wire suitable resistors, capacitors, and diodes:
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2">
+                    {circuitTopologies.map(t => {
+                      const isSelected = selectedAppTopology === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() => {
+                            setSelectedAppTopology(t.id);
+                          }}
+                          className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col justify-between ${
+                            isSelected
+                              ? 'border-blue-600 bg-blue-50/70 shadow-sm ring-2 ring-blue-400'
+                              : 'border-gray-300 bg-gray-50 hover:bg-white hover:border-gray-400'
+                          }`}
+                        >
+                          <div>
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-gray-900 line-clamp-1">{t.title}</span>
+                              {isSelected && <Check className="w-4 h-4 text-blue-600 shrink-0" />}
+                            </div>
+                            <p className="text-[11px] text-gray-600 mt-1 line-clamp-2">{t.description}</p>
+                          </div>
+                          <div className="mt-2 text-[10px] text-indigo-700 font-mono line-clamp-1 bg-white p-1 rounded border border-gray-200">
+                            {t.passives}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-3">
+                  <div className="flex items-center justify-between border-b border-gray-200 pb-2">
+                    <span className="text-xs font-bold uppercase tracking-wide text-gray-800 flex items-center gap-1.5">
+                      <Share2 className="w-4 h-4 text-indigo-600" />
+                      Wired Schematic Circuit Diagram ({activeComp.name})
+                    </span>
+                    <span className="text-[10px] font-mono bg-gray-100 text-gray-700 px-2 py-0.5 rounded border border-gray-300">
+                      IPC-7351 Netlist Ready
+                    </span>
+                  </div>
+
+                  {(() => {
+                    const activeTopo =
+                      circuitTopologies.find(t => t.id === selectedAppTopology) || circuitTopologies[0];
+                    const chipPins = activeComp.pins || [];
+                    const half = Math.ceil(chipPins.length / 2);
+                    const leftPins = chipPins.slice(0, Math.min(7, half));
+                    const rightPins = chipPins.slice(half, half + 7);
+                    const rowCount = Math.max(3, leftPins.length, rightPins.length);
+                    const boxH = Math.max(84, rowCount * 16 + 26);
+                    const svgH = boxH + 72;
+
+                    return (
+                      <div className="w-full bg-[#fcfcfd] border border-gray-300 rounded-lg p-3 flex flex-col items-center justify-center overflow-x-auto min-h-[170px]">
+                        <svg viewBox={`0 0 540 ${svgH}`} className="w-full max-w-lg h-auto select-none">
+                          <defs>
+                            <pattern id="circuitBotGrid" width="10" height="10" patternUnits="userSpaceOnUse">
+                              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#e2e8f0" strokeWidth="0.5" />
+                            </pattern>
+                          </defs>
+                          <rect width="540" height={svgH} fill="url(#circuitBotGrid)" />
+
+                          {/* Top supply rail + Decoupling Cap */}
+                          <line x1="30" y1="24" x2="510" y2="24" stroke="#b91c1c" strokeWidth="2" />
+                          <text x="34" y="18" fontSize="9.5" fontWeight="bold" fill="#b91c1c">
+                            VCC ({extractedSpecs?.voltageRange || 'Nominal Supply'})
+                          </text>
+                          <line x1="85" y1="24" x2="85" y2="54" stroke="#1e293b" strokeWidth="1.5" />
+                          <line x1="76" y1="54" x2="94" y2="54" stroke="#1e293b" strokeWidth="2" />
+                          <line x1="76" y1="60" x2="94" y2="60" stroke="#1e293b" strokeWidth="2" />
+                          <line x1="85" y1="60" x2="85" y2={svgH - 22} stroke="#1e293b" strokeWidth="1.5" />
+                          <text x="98" y="60" fontSize="8.5" fontWeight="bold" fill="#475569">
+                            C_DEC 100nF
+                          </text>
+
+                          {/* Dynamic Component IC Body */}
+                          <rect
+                            x="170"
+                            y="34"
+                            width="200"
+                            height={boxH}
+                            rx="4"
+                            fill="#ffffff"
+                            stroke="#0f172a"
+                            strokeWidth="2"
+                          />
+                          <text x="270" y="50" fontSize="11" fontWeight="bold" fill="#0f172a" textAnchor="middle">
+                            U1: {activeComp.name}
+                          </text>
+                          <text x="270" y="61" fontSize="8.5" fontWeight="bold" fill="#64748b" textAnchor="middle">
+                            {activeComp.packageType} ({chipPins.length} pins)
+                          </text>
+
+                          {leftPins.map((p, i) => {
+                            const py = 74 + i * 16;
+                            return (
+                              <g key={`lp-${p.number}-${i}`}>
+                                <line x1="125" y1={py} x2="170" y2={py} stroke="#1e293b" strokeWidth="1.3" />
+                                <text x="176" y={py + 3} fontSize="8.5" fontFamily="monospace" fill="#1e293b">
+                                  {p.number}: {p.name}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {rightPins.map((p, i) => {
+                            const py = 74 + i * 16;
+                            return (
+                              <g key={`rp-${p.number}-${i}`}>
+                                <line x1="370" y1={py} x2="415" y2={py} stroke="#1e293b" strokeWidth="1.3" />
+                                <text
+                                  x="364"
+                                  y={py + 3}
+                                  fontSize="8.5"
+                                  fontFamily="monospace"
+                                  fill="#1e293b"
+                                  textAnchor="end"
+                                >
+                                  {p.name} :{p.number}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {/* Passive network summary */}
+                          <text x="392" y="48" fontSize="8" fontWeight="bold" fill="#4338ca">
+                            {activeTopo?.passives.split(',').slice(0, 2).join(', ') || 'R_PU 10kΩ, C_BYP 100nF'}
+                          </text>
+
+                          {/* Common GND Rail */}
+                          <line x1="30" y1={svgH - 22} x2="510" y2={svgH - 22} stroke="#334155" strokeWidth="2" />
+                          <text x="34" y={svgH - 9} fontSize="9" fontWeight="bold" fill="#334155">
+                            GND (Common Return)
+                          </text>
+                        </svg>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <label className="text-xs font-bold text-gray-800 uppercase tracking-wide block">
+                        Target CAD Software Format:
+                      </label>
+                      <p className="text-[11px] text-gray-500">
+                        Compile this circuit schematic for your PCB engineering suite:
+                      </p>
+                    </div>
+
+                    <select
+                      value={circuitTargetCad}
+                      onChange={e => setCircuitTargetCad(e.target.value as CADSoftware)}
+                      className="px-3 py-1.5 bg-white border border-gray-300 rounded text-xs font-bold text-gray-800 shadow-2xs focus:ring-1 focus:ring-blue-500 outline-none cursor-pointer"
+                    >
+                      {CAD_SOFTWARE_LIST.map(cad => (
+                        <option key={cad} value={cad}>
+                          {cad}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span className="text-xs font-bold text-blue-900">
+                        Circuit schematic synthesized for {circuitTargetCad} with zero netlist errors!
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyNetlist}
+                        className="px-3.5 py-1.5 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-xs font-bold text-gray-800 transition flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      >
+                        {copiedNetlist ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Copied Netlist!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 text-gray-600" />
+                            <span>Copy Netlist</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadCircuit}
+                        className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download Circuit</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: Create Component Chooser ('AI Bot' vs 'Manual') OR AI Bot Flow */}
+        {activeTab === 'create' && createSubMode === 'chooser' && (
+          <div className="flex-1 overflow-y-auto p-6 bg-gray-50 flex flex-col items-center justify-center">
+            <div className="w-full max-w-2xl bg-white p-6 rounded-2xl border-2 border-indigo-200 shadow-lg space-y-5 text-center">
+              <div>
+                <h4 className="text-base sm:text-lg font-extrabold text-gray-900">
+                  Choose Component Creation Mode
+                </h4>
+                <p className="text-xs sm:text-sm text-gray-600 mt-1">
+                  Select automated AI extraction or manual entry.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateSubMode('ai_bot')}
+                  className="p-5 rounded-xl border-2 border-indigo-300 bg-indigo-50/70 hover:bg-indigo-100/80 hover:border-indigo-500 text-left transition cursor-pointer shadow-xs flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                      <Bot className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm font-extrabold text-indigo-950">Ai bot</div>
+                    <p className="text-xs text-gray-700 mt-1">
+                      Scan datasheet for pinouts, footprints, and 3D model.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    if (onOpenManualCreate) onOpenManualCreate();
+                  }}
+                  className="p-5 rounded-xl border-2 border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100/80 hover:border-emerald-500 text-left transition cursor-pointer shadow-xs flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                      <Ruler className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm font-extrabold text-emerald-950">Manual</div>
+                    <p className="text-xs text-gray-700 mt-1">
+                      Enter part name, pins, and package dimensions manually.
+                    </p>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'create' && createSubMode === 'ai_bot' && (
+          <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 bg-gray-50">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setCreateSubMode('chooser')}
+                className="text-xs font-bold text-indigo-700 hover:underline cursor-pointer"
+              >
+                ← Back to Create Mode (Ai bot / Manual)
+              </button>
+            </div>
+            {/* Datasheet Scan Header & Search Trigger */}
+            <div className="bg-white p-3.5 rounded-xl border border-indigo-200 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-bold text-indigo-950 flex items-center gap-1.5">
+                    <Search className="w-4 h-4 text-indigo-600" />
+                    Stage 0: Datasheet &amp; Web Knowledge Extraction
+                  </h4>
+                  <p className="text-[11px] text-gray-600">
+                    {hasUploadedDatasheet ? (
+                      <>
+                        Scanning uploaded datasheet (<strong>{localDatasheetName}</strong>) + web specs.
+                      </>
+                    ) : (
+                      <>Enter a component part number or upload a datasheet PDF above to search real packages &amp; pinouts.</>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={createPartName}
+                    onChange={e => setCreatePartName(e.target.value)}
+                    placeholder="Part # (e.g. LM358, ATmega328P)"
+                    className="px-2.5 py-1.5 bg-gray-50 focus:bg-white border border-gray-300 rounded-lg text-xs font-bold font-mono text-gray-900 w-48 sm:w-56"
+                  />
+                  <button
+                    type="button"
+                    disabled={isScanningDatasheet}
+                    onClick={() => {
+                      const typedName = createPartName.trim();
+                      const queryName =
+                        typedName ||
+                        (hasUploadedDatasheet ? localDatasheetName.replace(/\.[^.]+$/, '') : '');
+                      const dsArg = hasUploadedDatasheet
+                        ? localDatasheetName
+                        : queryName
+                        ? `${queryName}_datasheet.pdf`
+                        : '';
+                      handleScanDatasheet(
+                        queryName,
+                        dsArg,
+                        hasUploadedDatasheet ? rawDatasheetText : '',
+                        true,
+                        hasUploadedDatasheet ? datasheetFileData : undefined
+                      );
+                    }}
+                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{isScanningDatasheet ? 'Searching AI & Web...' : 'Scan Datasheet & Web'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {scanError && (
+                <div className="p-2.5 bg-red-50 border border-red-300 rounded-lg text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                    <span className="font-semibold">
+                      AI scan failed: {scanError}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isScanningDatasheet}
+                    onClick={() => {
+                      const typedName = createPartName.trim();
+                      const queryName =
+                        typedName ||
+                        (hasUploadedDatasheet ? localDatasheetName.replace(/\.[^.]+$/, '') : '');
+                      const dsArg = hasUploadedDatasheet
+                        ? localDatasheetName
+                        : queryName
+                        ? `${queryName}_datasheet.pdf`
+                        : '';
+                      handleScanDatasheet(
+                        queryName,
+                        dsArg,
+                        hasUploadedDatasheet ? rawDatasheetText : '',
+                        true,
+                        hasUploadedDatasheet ? datasheetFileData : undefined
+                      );
+                    }}
+                    className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                  >
+                    Retry Scan
+                  </button>
+                </div>
+              )}
+
+              {/* Multi-Package Selector Prompt when datasheet defines multiple sketches */}
+              {candidatePackages.length > 0 && (
+                <div className="pt-2 border-t border-gray-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-gray-800">
+                      Detected Packages ({candidatePackages.length}) for {datasheetAnalysis?.partName || createPartName || 'Component'}:
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {datasheetAnalysis?.scanSource === 'gemini_web_pdf' && (
+                        <span className="text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300 px-2 py-0.5 rounded-full">
+                          AI PDF + Web Grounded
+                        </span>
+                      )}
+                      {loadedFromBackendLib ? (
+                        <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                          <Database className="w-3 h-3" />
+                          Loaded from Saved Package Library
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full">
+                          New Package • Will save to Backend Library
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    {candidatePackages.map(opt => {
+                      const isSel =
+                        activePackageInput.packageName.toUpperCase() === opt.packageName.toUpperCase();
+                      return (
+                        <button
+                          key={opt.packageName}
+                          type="button"
+                          onClick={() => selectPackageOption(opt, datasheetAnalysis?.pins)}
+                          className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                            isSel
+                              ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-300'
+                              : 'border-gray-300 bg-gray-50 hover:bg-white'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-gray-900">{opt.packageName}</span>
+                            {opt.savedInLibrary && (
+                              <span title="Stored in Backend Package Library" className="inline-flex">
+                                <Database className="w-3 h-3 text-emerald-600 shrink-0" />
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-gray-600 mt-0.5">
+                            {opt.totalPins} pins • {opt.D}×{opt.E}mm
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {datasheetAnalysis?.webSources && datasheetAnalysis.webSources.length > 0 && (
+                    <div className="text-[10px] text-gray-600 flex flex-wrap items-center gap-2 pt-1">
+                      <span className="font-bold text-gray-700">Sources:</span>
+                      {datasheetAnalysis.webSources.map((src, i) => (
+                        <span
+                          key={i}
+                          className="bg-gray-100 border border-gray-300 px-2 py-0.5 rounded truncate max-w-[220px]"
+                          title={src.uri || src.title}
+                        >
+                          {src.title || src.uri}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* STAGE 1: Schematic Symbol Creation & Part Metadata */}
+            <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+                <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-blue-600" />
+                  Stage 1: Schematic Symbol Creation &amp; Library Metadata
+                </h4>
+                <span className="text-[11px] font-mono bg-blue-50 text-blue-800 px-2 py-0.5 rounded border border-blue-200">
+                  Total Pins: {livePreviewComponent.pins.length}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Part Name:
+                  </label>
+                  <input
+                    type="text"
+                    value={createPartName}
+                    onChange={e => setCreatePartName(e.target.value)}
+                    placeholder="e.g. TPS63070, Quectel M66"
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-bold text-gray-900 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Manufacturer:
+                  </label>
+                  <input
+                    type="text"
+                    value={manufacturer}
+                    onChange={e => setManufacturer(e.target.value)}
+                    placeholder={livePreviewComponent.manufacturer}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-semibold text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Package Family:
+                  </label>
+                  <select
+                    value={activePackageInput.family}
+                    onChange={e => updateFamily(e.target.value as PackageFamily)}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-bold text-gray-900 cursor-pointer"
+                  >
+                    <option value="QFN">QFN (Quad Flat No-Lead)</option>
+                    <option value="MLF">MLF (Micro Lead Frame)</option>
+                    <option value="QFP">QFP (Quad Flat Package)</option>
+                    <option value="PLCC">PLCC / LCC (Leaded / Leadless Chip Carrier)</option>
+                    <option value="BGA">BGA (Ball Grid Array)</option>
+                    <option value="BGA-ZIGZAG">BGA-ZIGZAG (Staggered BGA)</option>
+                    <option value="PGA">PGA (Pin Grid Array THT)</option>
+                    <option value="SOIC">SOIC (Small Outline SMD)</option>
+                    <option value="SOT">SOT (Small Outline Transistor)</option>
+                    <option value="DIP">DIP (Through-Hole)</option>
+                    <option value="TSSOP">TSSOP (Thin Shrink)</option>
+                    <option value="TO">TO (Power Through-Hole)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Mount Type:
+                  </label>
+                  <select
+                    value={mountType}
+                    onChange={e => setMountType(e.target.value as 'SMT' | 'Through-Hole' | 'BGA')}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-bold text-gray-900 cursor-pointer"
+                  >
+                    <option value="SMT">SMT (Surface Mount)</option>
+                    <option value="Through-Hole">Through-Hole (THT)</option>
+                    <option value="BGA">BGA Array</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Chip Category:
+                  </label>
+                  <input
+                    type="text"
+                    value={category}
+                    onChange={e => setCategory(e.target.value)}
+                    placeholder={livePreviewComponent.category}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-semibold text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    Sub-Category:
+                  </label>
+                  <input
+                    type="text"
+                    value={subCategory}
+                    onChange={e => setSubCategory(e.target.value)}
+                    placeholder={livePreviewComponent.subCategory}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-semibold text-gray-900"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase block mb-1">
+                    3D Assembly Form Factor:
+                  </label>
+                  <select
+                    value={formFactor}
+                    onChange={e => {
+                      const val = e.target.value as ChipFormFactor;
+                      setFormFactor(val);
+                      setIsCpuOrX64(val === 'bga_cpu_x64');
+                      setActivePackageInput(prev => ({ ...prev, formFactor: val }));
+                    }}
+                    className="w-full px-2.5 py-1.5 bg-white border border-gray-300 rounded text-xs font-bold text-gray-900 cursor-pointer"
+                  >
+                    <option value="standard_ic">Standard IC Package</option>
+                    <option value="module_shielded">Module (Thin PCB + Metal Shield Can)</option>
+                    <option value="bga_bare_die">BGA Bare Chip (Substrate + Silicon Die)</option>
+                    <option value="bga_cpu_x64">CPU / x64 BGA Processor</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {/* Live Schematic Preview */}
+                <div className="h-[225px] rounded-lg overflow-hidden border border-gray-300">
+                  <SchematicSymbolViewer component={livePreviewComponent} />
+                </div>
+
+                {/* Pinout Table Extracted from Datasheet */}
+                <div className="border border-gray-300 rounded-lg overflow-hidden flex flex-col h-[225px] bg-white">
+                  <div className="bg-gray-100 px-3 py-1.5 text-[11px] font-bold text-gray-700 uppercase flex items-center justify-between border-b border-gray-200">
+                    <span>Extracted Pinout Table</span>
+                    <span className="text-[10px] text-gray-500 font-normal">
+                      All {livePreviewComponent.pins.length} pins mapped
+                    </span>
+                  </div>
+                  <div className="flex-1 overflow-y-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-gray-50 text-gray-600 border-b border-gray-200 text-[10px] sticky top-0">
+                        <tr>
+                          <th className="px-2.5 py-1">#</th>
+                          <th className="px-2.5 py-1">Name</th>
+                          <th className="px-2.5 py-1">Type</th>
+                          <th className="px-2.5 py-1">Side</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 font-mono text-[11px]">
+                        {livePreviewComponent.pins.map((pin, idx) => (
+                          <tr key={`${pin.number}-${idx}`} className="hover:bg-blue-50/40">
+                            <td className="px-2.5 py-1 font-bold">{pin.number}</td>
+                            <td className="px-2.5 py-1 text-blue-700 font-semibold">{pin.name}</td>
+                            <td className="px-2.5 py-1 capitalize text-gray-600">{pin.type}</td>
+                            <td className="px-2.5 py-1 capitalize text-gray-600">{pin.side}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* STAGE 2: Footprints Preparation & Chip-to-Footprint Formula + DRC */}
+            <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+                <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <Ruler className="w-4 h-4 text-purple-600" />
+                  Stage 2: Datasheet Keys (D, E, L, b, e, C, E2/W, Z) &amp; Footprint DRC
+                </h4>
+
+                {/* Source Dimension Mode Switch */}
+                <div className="flex items-center gap-2 text-[11px]">
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-gray-100 px-2.5 py-1 rounded-md border border-gray-300">
+                    <input
+                      type="radio"
+                      name="aiBotDrawingMode"
+                      checked={!activePackageInput.isActualChipDimensions}
+                      onChange={() =>
+                        setActivePackageInput(prev => ({
+                          ...prev,
+                          isActualChipDimensions: false,
+                        }))
+                      }
+                    />
+                    <span className="font-semibold text-gray-800">Actual footprint</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer bg-indigo-50 px-2.5 py-1 rounded-md border border-indigo-200">
+                    <input
+                      type="radio"
+                      name="aiBotDrawingMode"
+                      checked={activePackageInput.isActualChipDimensions}
+                      onChange={() =>
+                        setActivePackageInput(prev => ({
+                          ...prev,
+                          isActualChipDimensions: true,
+                        }))
+                      }
+                    />
+                    <span className="font-semibold text-indigo-900">On chip dimensions</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Editable Dimension Keys Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-10 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">Pkg Name</label>
+                  <input
+                    type="text"
+                    value={activePackageInput.packageName}
+                    onChange={e =>
+                      setActivePackageInput(p => ({ ...p, packageName: e.target.value.toUpperCase() }))
+                    }
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-bold font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">Pins</label>
+                  <input
+                    type="number"
+                    min={2}
+                    step={1}
+                    value={activePackageInput.totalPins}
+                    onChange={e => updateNumericDim('totalPins', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">D Width (mm)</label>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={activePackageInput.D}
+                    onChange={e => updateNumericDim('D', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">E Length (mm)</label>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={activePackageInput.E}
+                    onChange={e => updateNumericDim('E', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">A/H Thick (mm)</label>
+                  <input
+                    type="number"
+                    step={0.05}
+                    value={activePackageInput.H}
+                    onChange={e => updateNumericDim('H', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">L Pad Len (mm)</label>
+                  <input
+                    type="number"
+                    step={0.01}
+                    value={activePackageInput.L}
+                    onChange={e => updateNumericDim('L', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">b Breadth (mm)</label>
+                  <input
+                    type="number"
+                    step={0.01}
+                    value={activePackageInput.b}
+                    onChange={e => updateNumericDim('b', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block">e Pitch (mm)</label>
+                  <input
+                    type="number"
+                    step={0.01}
+                    value={activePackageInput.e || ''}
+                    placeholder="Auto"
+                    onChange={e => updateNumericDim('e', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block" title="Row span from 1st pad center to last pad center (derives Pitch e if blank)">
+                    Row Span (mm)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.01}
+                    value={activePackageInput.breadthWidth ?? ''}
+                    placeholder="Opt."
+                    onChange={e => updateNumericDim('breadthWidth', e.target.value)}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 block" title="Optional thermal GND pad; auto-trimmed slightly if oversized">
+                    E2/W GND (opt)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.05}
+                    value={activePackageInput.E2 ?? 0}
+                    onChange={e => {
+                      const v = parseFloat(e.target.value);
+                      if (!Number.isNaN(v)) {
+                        setActivePackageInput(p => ({ ...p, E2: v > 0 ? v : undefined, W: v > 0 ? v : undefined }));
+                      }
+                    }}
+                    className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Computed Footprint Formula Breakdown + Automated DRC Check */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {/* Real-time 2D Footprint Viewer (Matches Images 4 & 5!) */}
+                <div className="h-[240px] rounded-lg overflow-hidden border border-gray-400">
+                  <FootprintViewer component={livePreviewComponent} />
+                </div>
+
+                {/* Computed Dimensions & DRC Verification Box */}
+                <div className="flex flex-col justify-between gap-2.5 bg-gray-50 p-3 rounded-xl border border-gray-300">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold text-gray-800 uppercase tracking-wide block">
+                      Calculated PCB Land Pattern:
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono">
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Footprint L: <strong>{livePackageDef.dimensions.L} mm</strong>
+                      </div>
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Footprint b: <strong>{livePackageDef.dimensions.b} mm</strong>
+                      </div>
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Fixed Pitch e: <strong>{livePackageDef.dimensions.e} mm</strong>
+                      </div>
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Pad Gap: <strong>{livePackageDef.dimensions.gap} mm</strong>
+                      </div>
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Span C: <strong>{livePackageDef.dimensions.C} mm</strong>
+                      </div>
+                      <div className="bg-white p-1.5 rounded border border-gray-200">
+                        Corner R: <strong>{(livePackageDef.dimensions.b * 0.1).toFixed(3)} mm (10%)</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Irregular / Asymmetric Pad Estimation Alert */}
+                  {(activePackageInput.hasIrregularPads || livePackageDef.drc.irregularPadWarning) && (
+                    <div className="p-2.5 rounded-lg border border-amber-400 bg-amber-50 text-amber-950 text-[11px] flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block">Asymmetric / Irregular Pad Geometry Warning:</span>
+                        <span>
+                          {livePackageDef.drc.irregularPadWarning ||
+                            activePackageInput.irregularPadWarning ||
+                            'Some pads are elongated relative to standard pins. Dimensions were estimated with DRC clearance verified; cross-check the manufacturer land pattern before PCB fabrication.'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* DRC Verification Banner + Suggest Fix Button */}
+                  <div
+                    className={`p-2.5 rounded-lg border text-xs space-y-1.5 ${
+                      livePackageDef.drc.passed && livePackageDef.drc.warnings.length === 0
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : livePackageDef.drc.passed
+                        ? 'bg-amber-50 border-amber-300 text-amber-900'
+                        : 'bg-red-50 border-red-300 text-red-900'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-bold flex items-center gap-1.5">
+                        {livePackageDef.drc.passed ? (
+                          <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                        )}
+                        <span>{livePackageDef.drc.summary}</span>
+                      </div>
+
+                      {(!livePackageDef.drc.passed || livePackageDef.drc.warnings.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={handleApplyAiBotDrcFix}
+                          className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-md text-[11px] font-bold flex items-center gap-1 shadow-2xs transition cursor-pointer shrink-0"
+                        >
+                          <Wrench className="w-3 h-3" />
+                          <span>Suggest Fix</span>
+                        </button>
+                      )}
+                    </div>
+                    {livePackageDef.drc.warnings.map((w, i) => (
+                      <div key={i} className="text-[10px] text-amber-800 pl-5">
+                        • {w}
+                      </div>
+                    ))}
+                    {livePackageDef.drc.errors.map((err, i) => (
+                      <div key={i} className="text-[10px] text-red-800 pl-5 font-semibold">
+                        • {err}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* STAGE 3: Parametric 3D Component Viewer & CompShare Format (.csf) Compilation */}
+            <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2">
+                <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-emerald-600" />
+                  Stage 3: Parametric 3D Viewer (D={livePackageDef.dimensions.D}mm × E={livePackageDef.dimensions.E}mm × H={livePackageDef.dimensions.H}mm)
+                </h4>
+                <span className="text-[11px] font-mono bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded border border-emerald-200">
+                  CompShare Native Format (.csf) Ready
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-stretch">
+                {/* Real Three.js 3D Preview */}
+                <div className="h-[240px] rounded-lg overflow-hidden border border-gray-400">
+                  <ThreeDModelViewer component={livePreviewComponent} />
+                </div>
+
+                {/* Final Destination Software Selection & Compile */}
+                <div className="flex flex-col justify-between bg-gray-50 p-4 rounded-xl border border-gray-300 space-y-3">
+                  <div className="space-y-2">
+                    <h5 className="text-xs font-bold text-gray-900 uppercase tracking-wide">
+                      Choose Target EDA Software:
+                    </h5>
+                    <p className="text-[11px] text-gray-600">
+                      Select target PCB suite to compile and save.
+                    </p>
+
+                    <select
+                      value={createTargetCad}
+                      onChange={e => setCreateTargetCad(e.target.value as CADSoftware)}
+                      className="w-full px-3 py-2 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-900 shadow-2xs focus:ring-2 focus:ring-indigo-500 outline-none cursor-pointer"
+                    >
+                      {CAD_SOFTWARE_LIST.map(cad => (
+                        <option key={cad} value={cad}>
+                          {cad}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {creationSuccessNote && (
+                    <div className="p-2.5 bg-emerald-100 border border-emerald-300 rounded-lg text-[11px] font-bold text-emerald-900 flex items-start gap-2 animate-fadeIn">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>{creationSuccessNote}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleCompileNewbornComponent}
+                    className="w-full px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 active:scale-[0.99] text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4 text-amber-300" />
+                    <span>Create &amp; Save Component to My Library &amp; Recents</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

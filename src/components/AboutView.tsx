@@ -82,14 +82,14 @@ export const AboutView: React.FC = () => {
           <div>
             <h3 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
               <GitCompare className="w-4 h-4 text-blue-600" />
-              18 Supported Electronic PCB Designing Softwares
+              {CAD_SOFTWARE_LIST.length} Supported Electronic PCB Designing Softwares
             </h3>
             <p className="text-xs text-gray-500 mt-0.5">
               Full 2-way and multi-format translation between any of these industry standard formats:
             </p>
           </div>
           <span className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-            18 Formats Verified
+            {CAD_SOFTWARE_LIST.length} Formats Verified
           </span>
         </div>
 

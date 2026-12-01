@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Folder, Clock, Filter, ArrowUpRight } from 'lucide-react';
+import { Folder, Clock, ArrowUpRight } from 'lucide-react';
 import { ElectronicComponent } from '../types';
+import { deduplicateComponentsByName } from '../utils/converterEngine';
 
 interface RecentsViewProps {
   recentComponents: ElectronicComponent[];
@@ -16,20 +17,20 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
   selectedComponentId,
   onSelectComponent,
   onOpenViewModal,
-  onDownloadComponent,
   onGoToNew,
 }) => {
   const [filterType, setFilterType] = useState<'all' | 'Imported' | 'Converted'>('all');
 
-  const filtered = recentComponents.filter(c => {
-    if (filterType !== 'all') {
-      return c.type === filterType;
-    }
-    return true;
-  });
+  const allGrouped = deduplicateComponentsByName(recentComponents);
+  const importedGrouped = allGrouped.filter(g => g.variants.some(v => v.type === 'Imported'));
+  const convertedGrouped = allGrouped.filter(g => g.variants.some(v => v.type === 'Converted'));
 
-  const importedCount = recentComponents.filter(c => c.type === 'Imported').length;
-  const convertedCount = recentComponents.filter(c => c.type === 'Converted').length;
+  const filtered =
+    filterType === 'Imported'
+      ? importedGrouped
+      : filterType === 'Converted'
+      ? convertedGrouped
+      : allGrouped;
 
   return (
     <div className="flex-1 flex flex-col p-3 sm:p-4 overflow-y-auto select-none space-y-3">
@@ -41,7 +42,7 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
             Recent Files (Last 7 Days)
           </h3>
           <span className="text-[11px] bg-blue-100 text-blue-800 font-mono font-bold px-2 py-0.5 rounded-full border border-blue-200">
-            {recentComponents.length} total
+            {allGrouped.length} total
           </span>
         </div>
 
@@ -55,7 +56,7 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
                 : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            All ({recentComponents.length})
+            All ({allGrouped.length})
           </button>
           <button
             onClick={() => setFilterType('Imported')}
@@ -65,7 +66,7 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
                 : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            Imported ({importedCount})
+            Imported ({importedGrouped.length})
           </button>
           <button
             onClick={() => setFilterType('Converted')}
@@ -75,7 +76,7 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
                 : 'text-gray-600 hover:text-gray-900'
             }`}
           >
-            Converted ({convertedCount})
+            Converted ({convertedGrouped.length})
           </button>
         </div>
       </div>
@@ -94,11 +95,11 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map(comp => {
-            const isSelected = selectedComponentId === comp.id;
+          {filtered.map(({ original: comp, variants }) => {
+            const isSelected = variants.some(v => v.id === selectedComponentId);
             return (
               <div
-                key={comp.id}
+                key={comp.name.trim().toLowerCase()}
                 onClick={() => onSelectComponent(comp)}
                 className={`flex items-center justify-between p-2.5 rounded-2xl transition cursor-pointer border gap-2 ${
                   isSelected
@@ -132,7 +133,7 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
                       </span>
                     </div>
                     <span className="text-[10px] text-gray-500 block truncate">
-                      {comp.packageType} • {comp.conversionDate} • {comp.sourceSoftware} → {comp.destinationSoftware}
+                      {comp.packageType} • {comp.conversionDate} • {variants.length} {variants.length === 1 ? 'format' : 'formats'}
                     </span>
                   </div>
                 </div>
@@ -161,3 +162,4 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
     </div>
   );
 };
+

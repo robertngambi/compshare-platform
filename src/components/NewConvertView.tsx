@@ -98,7 +98,7 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
           ref={fileInputRef}
           onChange={handleFileInputChange}
           multiple
-          accept=".zip,.dpif,.kicad_sym,.kicad_mod,.SchLib,.PcbLib,.lbr,.json,.step,.stp,.gcode,.ecad,.lib,.asc"
+          accept=".zip,.csf,.dpif,.kicad_sym,.kicad_mod,.SchLib,.PcbLib,.lbr,.json,.step,.stp,.gcode,.ecad,.lib,.asc"
           className="hidden"
         />
 
@@ -122,7 +122,7 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
         </div>
 
         <p className="text-[10px] sm:text-[11px] text-gray-600 mt-2 text-center max-w-sm sm:max-w-md">
-          Upload up to 5 zipped component archives or raw ECAD files (.dpif, .kicad_sym, .step, .lbr, .SchLib, etc.)
+          Upload up to 5 zipped component archives or raw ECAD files (.csf, .dpif, .kicad_sym, .lbr, .SchLib, etc.)
         </p>
 
         {/* Quick Sample Presets for Fast Mobile & Desktop Testing */}
@@ -171,8 +171,8 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
           </div>
           <ol className="list-decimal pl-4 space-y-1 text-[11px] leading-relaxed text-blue-900">
             <li><strong>Ingest:</strong> Extracts uploaded `.zip` archives or raw software files (Proteus `.dpif`, KiCad `.kicad_sym`, Altium `.SchLib`, EAGLE `.lbr`, etc.).</li>
-            <li><strong>Normalize to Neutral Schema:</strong> Pin definitions (electrical types, coordinates, numbers), pad arrays (SMD/THT, mm/mils pitch), and 3D STEP geometries are parsed into a uniform intermediate format.</li>
-            <li><strong>Cross-Compile:</strong> Re-encodes the component data into any of the 18 popular target formats chosen in the "Convert to:" dropdown.</li>
+            <li><strong>Normalize to CompShare Format (.csf):</strong> Pin definitions (electrical types, coordinates, numbers), pad arrays (SMD/THT, mm/mils pitch), and 3D geometries are parsed into CompShare&apos;s native full-time `.csf` format.</li>
+            <li><strong>Cross-Compile:</strong> Re-encodes `.csf` component data into any target PCB suite format or exports standalone `.csf` archives for CompShare PCB design.</li>
             <li><strong>Download &amp; Library Host:</strong> Packaged into a ready-to-use archive with symbols, footprints, 3D definitions, and ERC compliance report.</li>
           </ol>
         </div>
@@ -222,74 +222,6 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
         </div>
       )}
 
-      {/* Recent Section matching UI._01_8615edf2.PNG */}
-      <div className="pt-1">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="text-xs font-bold text-gray-800 uppercase tracking-wide">
-            Recent (Last 5 Days)
-          </h4>
-          <span className="text-[11px] text-gray-600">
-            {recentComponents.length} files
-          </span>
-        </div>
-
-        <div className="space-y-2">
-          {recentComponents.length === 0 ? (
-            <div className="text-center py-6 text-gray-500 text-xs italic bg-white/30 rounded-lg border border-dashed border-gray-300">
-              No recent conversions yet. Drag and drop component files or click the sample presets above!
-            </div>
-          ) : (
-            recentComponents.slice(0, 50).map(comp => {
-              const isSelected = selectedComponentId === comp.id;
-              return (
-                <div
-                  key={comp.id}
-                  onClick={() => onSelectComponent(comp)}
-                  className={`flex items-center justify-between p-2 sm:p-2.5 rounded-2xl transition cursor-pointer border gap-2 ${
-                    isSelected
-                      ? 'bg-[#c5d8ea] border-[#9cbcd9] shadow-inner'
-                      : 'bg-white/40 hover:bg-white/70 border-transparent hover:border-gray-300'
-                  }`}
-                >
-                  {/* Left: Folder / Custom Image + Name */}
-                  <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
-                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded shrink-0 flex items-center justify-center overflow-hidden">
-                      {comp.customImage ? (
-                        <img src={comp.customImage} alt={comp.name} className="w-full h-full object-cover rounded" />
-                      ) : (
-                        <Folder className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400 fill-amber-300" />
-                      )}
-                    </div>
-
-                    <div className="min-w-0">
-                      <span className="text-xs sm:text-sm font-bold text-gray-900 block truncate">
-                        {comp.name}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Middle: Size in orange font matching UI._01 */}
-                  <div className="px-1 sm:px-3 shrink-0">
-                    <span className="text-[11px] sm:text-xs font-mono font-bold text-[#e0662a]">
-                      {comp.size}
-                    </span>
-                  </div>
-
-                  {/* Right: View Button exclusively */}
-                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0" onClick={e => e.stopPropagation()}>
-                    <button
-                      onClick={() => onOpenViewModal(comp)}
-                      className="px-4 sm:px-5 py-1 bg-[#eed3be] hover:bg-[#e6c4ab] active:bg-[#dbb599] border border-gray-400 text-gray-800 text-xs font-semibold rounded-full shadow-xs transition cursor-pointer"
-                    >
-                      View
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
     </div>
   );
 };

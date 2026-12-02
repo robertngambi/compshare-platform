@@ -85,14 +85,26 @@ export default function App() {
         const shouldRefreshPads =
           pkgUpper === 'SOIC-8' ||
           pkgUpper === 'SOIC-8N' ||
+          pkgUpper === 'SOIC-14' ||
+          pkgUpper === 'SOIC-16' ||
+          pkgUpper === 'SOIC-20' ||
           pkgUpper === 'SOP-8' ||
+          pkgUpper === 'SOP-14' ||
+          pkgUpper === 'SOP-16' ||
+          pkgUpper === 'SOT-23' ||
+          pkgUpper === 'SOT-23-5' ||
           pkgUpper === 'SOT-23-6' ||
           pkgUpper === 'SOT-363' ||
+          pkgUpper === 'SC-88' ||
           pkgUpper === 'SOT-323' ||
+          pkgUpper === 'SC-70' ||
           pkgUpper === 'SOT-223' ||
           pkgUpper === 'MSOP-8' ||
+          pkgUpper === 'VSSOP-8' ||
+          pkgUpper === 'MSOP-10' ||
           pkgUpper === 'TSSOP-8' ||
           pkgUpper === 'TSSOP-14' ||
+          pkgUpper === 'TSSOP-20' ||
           (pkgUpper === 'DIP-8' && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
         const refreshedSpec = shouldRefreshPads ? findPackageInLibrary(pkgUpper) : undefined;
         const normalizedFileName =

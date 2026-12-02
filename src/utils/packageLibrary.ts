@@ -7,8 +7,9 @@ import {
   StoredPackageDefinition,
 } from '../types';
 
-const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v9';
+const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v10';
 const PACKAGE_LIB_LEGACY_KEYS = [
+  'compshare_backend_package_library_v9',
   'compshare_backend_package_library_v8',
   'compshare_backend_package_library_v7',
   'compshare_backend_package_library_v6',
@@ -152,37 +153,36 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
       // Keep exact pad breadth b (no +20% expansion) so inter-pad gap stays clean
       fpGap = Number((centerPitch - fpB).toFixed(3));
     } else {
-      // Leaded gull-wing SMD (PDF IPC-7351 Level B increments + enlarged SOT-363)
+      // Leaded gull-wing SMD (enlarged length & breadth for reliable soldering + DRC clearance)
       const pkgUpper = (params.packageName || '').toUpperCase();
-      let lInc = 0.8;
-      let bInc = 0.12;
+      let lInc = 0.95;
+      let bInc = 0.18;
       if (family === 'SOT') {
         if (pkgUpper.includes('363') || pkgUpper.includes('SC-88') || pkgUpper.includes('SC88')) {
-          // Increased length & slightly wider breadth for SOT-363 (beyond 0.95x0.35mm baseline -> 1.15x0.42mm)
-          lInc = 0.9;
-          bInc = 0.2;
+          lInc = 0.98;
+          bInc = 0.22;
         } else if (pkgUpper.includes('223') || centerPitch >= 2.0) {
-          lInc = 0.9;
-          bInc = 0.25;
+          lInc = 1.1;
+          bInc = 0.35;
         } else if (pkgUpper.includes('323') || pkgUpper.includes('SC-70') || centerPitch <= 0.7) {
-          lInc = 0.7;
-          bInc = 0.13;
+          lInc = 0.85;
+          bInc = 0.17;
         } else {
-          lInc = 0.7;
-          bInc = 0.15;
+          lInc = 0.9;
+          bInc = 0.22;
         }
       } else if (family === 'TSSOP') {
-        lInc = 0.8;
-        bInc = 0.1;
+        lInc = 0.95;
+        bInc = 0.14;
       } else if (family === 'SOIC' || family === 'SOP') {
-        lInc = 0.9;
-        bInc = 0.18;
+        lInc = 1.15;
+        bInc = 0.24;
       } else if (family === 'QFP') {
         lInc = Math.max(0.55, L / 0.65 - L);
         bInc = centerPitch >= 0.8 ? 0.12 : 0.06;
       }
       fpL = Number((L + lInc).toFixed(3));
-      const safeMaxBreadth = Math.max(b, centerPitch - 0.22);
+      const safeMaxBreadth = Math.max(b, centerPitch - 0.17);
       fpB = Number(Math.min(b + bInc, safeMaxBreadth).toFixed(3));
       fpGap = Number((centerPitch - fpB).toFixed(3));
     }
@@ -472,7 +472,7 @@ export function generatePadsFromSpec(
 
   // SOT-223 special asymmetric tab layout: 3 small pins on left (pitch 2.30mm), 1 wide thermal/drain tab on right
   if (family === 'SOT' && totalPins === 4 && dims.e >= 2.0) {
-    const tabHeight = Number(Math.max(dims.b * 3.2, 3.25).toFixed(3));
+    const tabHeight = Number(Math.max(dims.b * 3.2, 3.52).toFixed(3));
     for (let i = 0; i < 3; i++) {
       pads.push({
         number: i + 1,
@@ -1182,11 +1182,11 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       D: 3.9,
       E: 4.9,
       H: 1.65,
-      L: 1.55,
-      b: 0.6,
+      L: 1.85,
+      b: 0.72,
       e: 1.27,
-      gap: 0.67,
-      C: 5.35,
+      gap: 0.55,
+      C: 5.55,
       isActualChipDimensions: false,
       sourceComponent: 'ESP8205A',
     },
@@ -1197,11 +1197,11 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       D: 5.3,
       E: 5.2,
       H: 1.85,
-      L: 1.6,
-      b: 0.6,
+      L: 1.9,
+      b: 0.72,
       e: 1.27,
-      gap: 0.67,
-      C: 7.1,
+      gap: 0.55,
+      C: 7.3,
       isActualChipDimensions: false,
       sourceComponent: 'SOP8_STANDARD',
     },
@@ -1212,11 +1212,11 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       D: 1.6,
       E: 2.9,
       H: 1.25,
-      L: 1.15,
-      b: 0.55,
+      L: 1.35,
+      b: 0.64,
       e: 0.95,
-      gap: 0.4,
-      C: 2.05,
+      gap: 0.31,
+      C: 2.25,
       isActualChipDimensions: false,
       sourceComponent: 'TPS6170',
     },
@@ -1227,11 +1227,11 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       D: 1.25,
       E: 2.0,
       H: 0.95,
-      L: 1.15,
-      b: 0.42,
+      L: 1.22,
+      b: 0.44,
       e: 0.65,
-      gap: 0.23,
-      C: 1.85,
+      gap: 0.21,
+      C: 1.92,
       isActualChipDimensions: false,
       sourceComponent: 'SC88_DUAL',
     },
@@ -1272,11 +1272,11 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       D: 4.4,
       E: 5.0,
       H: 1.15,
-      L: 1.4,
-      b: 0.35,
+      L: 1.65,
+      b: 0.43,
       e: 0.65,
-      gap: 0.3,
-      C: 5.8,
+      gap: 0.22,
+      C: 6.0,
       isActualChipDimensions: false,
       sourceComponent: 'LM324_TSSOP',
     },
@@ -1482,11 +1482,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.9,
     E: 4.9,
     H: 1.65,
-    L: 1.55,
-    b: 0.6,
+    L: 1.85,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 5.35,
+    gap: 0.55,
+    C: 5.55,
     isActualChipDimensions: false,
   },
   'SOIC-14': {
@@ -1496,11 +1496,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.9,
     E: 8.65,
     H: 1.65,
-    L: 1.55,
-    b: 0.6,
+    L: 1.85,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 5.35,
+    gap: 0.55,
+    C: 5.55,
     isActualChipDimensions: false,
   },
   'SOIC-16': {
@@ -1510,11 +1510,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.9,
     E: 9.9,
     H: 1.65,
-    L: 1.55,
-    b: 0.6,
+    L: 1.85,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 5.35,
+    gap: 0.55,
+    C: 5.55,
     isActualChipDimensions: false,
   },
   'SOP-14': {
@@ -1524,11 +1524,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 5.3,
     E: 10.2,
     H: 1.85,
-    L: 1.6,
-    b: 0.6,
+    L: 1.9,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 7.1,
+    gap: 0.55,
+    C: 7.3,
     isActualChipDimensions: false,
   },
   'SOP-16': {
@@ -1538,11 +1538,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 5.3,
     E: 10.3,
     H: 1.85,
-    L: 1.6,
-    b: 0.6,
+    L: 1.9,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 7.1,
+    gap: 0.55,
+    C: 7.3,
     isActualChipDimensions: false,
   },
   'DIP-16': {
@@ -1580,11 +1580,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 4.4,
     E: 3.0,
     H: 1.2,
-    L: 1.4,
-    b: 0.35,
+    L: 1.65,
+    b: 0.43,
     e: 0.65,
-    gap: 0.3,
-    C: 5.8,
+    gap: 0.22,
+    C: 6.0,
     isActualChipDimensions: false,
   },
   'TSSOP-14': {
@@ -1594,11 +1594,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 4.4,
     E: 5.0,
     H: 1.15,
-    L: 1.4,
-    b: 0.35,
+    L: 1.65,
+    b: 0.43,
     e: 0.65,
-    gap: 0.3,
-    C: 5.8,
+    gap: 0.22,
+    C: 6.0,
     isActualChipDimensions: false,
   },
   'SOT-23': {
@@ -1608,11 +1608,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 1.3,
     E: 2.9,
     H: 1.15,
-    L: 1.15,
-    b: 0.55,
+    L: 1.35,
+    b: 0.64,
     e: 0.95,
-    gap: 0.4,
-    C: 2.05,
+    gap: 0.31,
+    C: 2.25,
     isActualChipDimensions: false,
   },
   'SOT-323': {
@@ -1622,11 +1622,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 1.25,
     E: 2.0,
     H: 0.95,
-    L: 0.95,
-    b: 0.35,
+    L: 1.15,
+    b: 0.42,
     e: 0.65,
-    gap: 0.3,
-    C: 1.8,
+    gap: 0.23,
+    C: 1.95,
     isActualChipDimensions: false,
   },
   'SC-70': {
@@ -1636,11 +1636,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 1.25,
     E: 2.0,
     H: 0.95,
-    L: 0.95,
-    b: 0.35,
+    L: 1.15,
+    b: 0.42,
     e: 0.65,
-    gap: 0.3,
-    C: 1.8,
+    gap: 0.23,
+    C: 1.95,
     isActualChipDimensions: false,
   },
   'SC-88': {
@@ -1650,11 +1650,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 1.25,
     E: 2.0,
     H: 0.95,
-    L: 1.15,
-    b: 0.42,
+    L: 1.22,
+    b: 0.44,
     e: 0.65,
-    gap: 0.23,
-    C: 1.85,
+    gap: 0.21,
+    C: 1.92,
     isActualChipDimensions: false,
   },
   'SOT-223': {
@@ -1664,11 +1664,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.5,
     E: 6.5,
     H: 1.6,
-    L: 1.8,
-    b: 0.95,
+    L: 2.05,
+    b: 1.1,
     e: 2.3,
-    gap: 1.35,
-    C: 6.2,
+    gap: 1.2,
+    C: 6.45,
     isActualChipDimensions: false,
   },
   'BGA-64': {
@@ -1706,11 +1706,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 7.5,
     E: 12.8,
     H: 2.45,
-    L: 1.6,
-    b: 0.6,
+    L: 1.9,
+    b: 0.72,
     e: 1.27,
-    gap: 0.67,
-    C: 9.2,
+    gap: 0.55,
+    C: 9.4,
     isActualChipDimensions: false,
   },
   'TSSOP-20': {
@@ -1720,11 +1720,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 4.4,
     E: 6.5,
     H: 1.15,
-    L: 1.4,
-    b: 0.35,
+    L: 1.65,
+    b: 0.43,
     e: 0.65,
-    gap: 0.3,
-    C: 5.8,
+    gap: 0.22,
+    C: 6.0,
     isActualChipDimensions: false,
   },
   'MSOP-8': {
@@ -1734,11 +1734,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.0,
     E: 3.0,
     H: 1.1,
-    L: 1.35,
-    b: 0.4,
+    L: 1.6,
+    b: 0.44,
     e: 0.65,
-    gap: 0.25,
-    C: 4.35,
+    gap: 0.21,
+    C: 4.55,
     isActualChipDimensions: false,
   },
   'VSSOP-8': {
@@ -1748,11 +1748,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.0,
     E: 3.0,
     H: 1.1,
-    L: 1.35,
-    b: 0.4,
+    L: 1.6,
+    b: 0.44,
     e: 0.65,
-    gap: 0.25,
-    C: 4.35,
+    gap: 0.21,
+    C: 4.55,
     isActualChipDimensions: false,
   },
   'MSOP-10': {
@@ -1762,11 +1762,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 3.0,
     E: 3.0,
     H: 1.1,
-    L: 1.35,
-    b: 0.3,
+    L: 1.55,
+    b: 0.33,
     e: 0.5,
-    gap: 0.2,
-    C: 4.35,
+    gap: 0.17,
+    C: 4.55,
     isActualChipDimensions: false,
   },
   'SOT-23-5': {
@@ -1776,11 +1776,11 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 1.6,
     E: 2.9,
     H: 1.15,
-    L: 1.15,
-    b: 0.55,
+    L: 1.35,
+    b: 0.64,
     e: 0.95,
-    gap: 0.4,
-    C: 2.05,
+    gap: 0.31,
+    C: 2.25,
     isActualChipDimensions: false,
   },
   'TQFP-44': {
@@ -2113,7 +2113,7 @@ export function buildSpecFromPackageName(
     };
   }
 
-  // SOIC / SOP / TSSOP / MSOP / SOT (following attached PDF IPC-7351 Level B dimensions & enlarged SOT-363)
+  // SOIC / SOP / TSSOP / MSOP / SOT (enlarged pad length and breadth with DRC clearance)
   if (family === 'SOT') {
     if (upper.includes('363') || upper.includes('SC-88') || upper.includes('SC88')) {
       return {
@@ -2123,11 +2123,11 @@ export function buildSpecFromPackageName(
         D: 1.25,
         E: 2.0,
         H: 0.95,
-        L: 1.15,
-        b: 0.42,
+        L: 1.22,
+        b: 0.44,
         e: 0.65,
-        gap: 0.23,
-        C: 1.85,
+        gap: 0.21,
+        C: 1.92,
         isActualChipDimensions: false,
         sourceComponent,
       };
@@ -2140,11 +2140,11 @@ export function buildSpecFromPackageName(
         D: 1.25,
         E: 2.0,
         H: 0.95,
-        L: 0.95,
-        b: 0.35,
+        L: 1.15,
+        b: 0.42,
         e: 0.65,
-        gap: 0.3,
-        C: 1.8,
+        gap: 0.23,
+        C: 1.95,
         isActualChipDimensions: false,
         sourceComponent,
       };
@@ -2157,11 +2157,11 @@ export function buildSpecFromPackageName(
         D: 3.5,
         E: 6.5,
         H: 1.6,
-        L: 1.8,
-        b: 0.95,
+        L: 2.05,
+        b: 1.1,
         e: 2.3,
-        gap: 1.35,
-        C: 6.2,
+        gap: 1.2,
+        C: 6.45,
         isActualChipDimensions: false,
         sourceComponent,
       };
@@ -2173,11 +2173,11 @@ export function buildSpecFromPackageName(
       D: 1.6,
       E: 2.9,
       H: 1.15,
-      L: 1.15,
-      b: 0.55,
+      L: 1.35,
+      b: 0.64,
       e: 0.95,
-      gap: 0.4,
-      C: 2.05,
+      gap: 0.31,
+      C: 2.25,
       isActualChipDimensions: false,
       sourceComponent,
     };
@@ -2188,11 +2188,11 @@ export function buildSpecFromPackageName(
   const isTssop = family === 'TSSOP' && !isMsop;
   const isWideSop = family === 'SOP';
   const e = isMsop || isTssop ? 0.65 : 1.27;
-  const b = isMsop ? 0.4 : isTssop ? 0.35 : 0.6;
-  const L = isMsop ? 1.35 : isTssop ? 1.4 : isWideSop ? 1.6 : 1.55;
+  const b = isMsop ? 0.44 : isTssop ? 0.43 : 0.72;
+  const L = isMsop ? 1.6 : isTssop ? 1.65 : isWideSop ? 1.9 : 1.85;
   const D = isMsop ? 3.0 : isTssop ? 4.4 : isWideSop ? (totalPins >= 18 ? 7.5 : 5.3) : totalPins >= 18 ? 7.5 : 3.9;
   const E = Number(Math.max(isWideSop ? 4.8 : 3.0, (perSide - 1) * e + 1.4).toFixed(2));
-  const C = isMsop ? 4.35 : isTssop ? 5.8 : Number((D + (isWideSop ? 1.8 : 1.45)).toFixed(2));
+  const C = isMsop ? 4.55 : isTssop ? 6.0 : Number((D + (isWideSop ? 2.0 : 1.65)).toFixed(2));
   return {
     packageName: upper,
     family,

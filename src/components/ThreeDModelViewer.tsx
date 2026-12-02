@@ -137,9 +137,9 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     const width = container.clientWidth || 280;
     const height = container.clientHeight || 240;
 
-    // 1. Scene & Camera
+    // 1. Scene & Camera (Whiter studio background for high component & dark PCB contrast)
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x233249);
+    scene.background = new THREE.Color(0xeef2f7);
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
     camera.position.set(5.2, 4.2, 6.2);
@@ -155,7 +155,7 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
+    renderer.toneMappingExposure = 1.14;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
@@ -166,11 +166,11 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     scene.environment = pmremTarget.texture;
     roomEnv.dispose();
 
-    // 3. Studio Lights (Bright hemisphere + key + fill + under + rim)
-    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x3b4d6b, 1.25);
+    // 3. Studio Lights (Balanced bright sky + cool ground + key + fill + under + rim)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 1.3);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.9);
+    const keyLight = new THREE.DirectionalLight(0xfffcf5, 1.85);
     keyLight.position.set(6, 11, 8);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
@@ -178,15 +178,15 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     }
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.85);
+    const fillLight = new THREE.DirectionalLight(0xe2e8f0, 0.78);
     fillLight.position.set(0, 4, 9);
     scene.add(fillLight);
 
-    const underLight = new THREE.DirectionalLight(0xcbd5e1, 0.45);
+    const underLight = new THREE.DirectionalLight(0xcbd5e1, 0.42);
     underLight.position.set(2, -6, 3);
     scene.add(underLight);
 
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.85);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.58);
     rimLight.position.set(-6, 5, -6);
     scene.add(rimLight);
 
@@ -242,7 +242,7 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     const addGreenPcbBoard = (pcbW: number, pcbD: number) => {
       const pcb = new THREE.Mesh(
         new THREE.BoxGeometry(pcbW, 0.2, pcbD),
-        new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.34, metalness: 0.18 })
+        new THREE.MeshStandardMaterial({ color: 0x072914, roughness: 0.38, metalness: 0.14 })
       );
       pcb.position.y = -0.1;
       pcb.receiveShadow = true;
@@ -1287,7 +1287,7 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
     : 'Compact Black IC';
 
   return (
-    <div className="relative w-full h-full min-h-[220px] bg-slate-800 rounded overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing">
+    <div className="relative w-full h-full min-h-[220px] bg-slate-100 rounded overflow-hidden flex items-center justify-center cursor-grab active:cursor-grabbing">
       <div ref={mountRef} className="w-full h-full" />
 
       <div className="absolute bottom-2 right-2 flex items-center gap-1 bg-black/80 p-1 rounded-md text-white/90 text-xs shadow-md">

@@ -130,12 +130,12 @@ export function generatePadsForPackage(pkg: string): PadDefinition[] {
   }
   if (pkg === 'SOT-23-6') {
     return [
-      { number: 1, x: -1.025, y: -0.95, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
-      { number: 2, x: -1.025, y: 0.0, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
-      { number: 3, x: -1.025, y: 0.95, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
-      { number: 4, x: 1.025, y: 0.95, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
-      { number: 5, x: 1.025, y: 0.0, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
-      { number: 6, x: 1.025, y: -0.95, width: 1.15, height: 0.55, shape: 'rect', type: 'smd', cornerRadius: 0.055 },
+      { number: 1, x: -1.125, y: -0.95, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
+      { number: 2, x: -1.125, y: 0.0, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
+      { number: 3, x: -1.125, y: 0.95, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
+      { number: 4, x: 1.125, y: 0.95, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
+      { number: 5, x: 1.125, y: 0.0, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
+      { number: 6, x: 1.125, y: -0.95, width: 1.35, height: 0.64, shape: 'rect', type: 'smd', cornerRadius: 0.064 },
     ];
   }
   if (pkg === 'DIP-8') {
@@ -164,14 +164,14 @@ export function generatePadsForPackage(pkg: string): PadDefinition[] {
     return createPackageDefinition(fallbackSpec, false).pads;
   }
   return [
-    { number: 1, x: -2.675, y: -1.905, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 2, x: -2.675, y: -0.635, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 3, x: -2.675, y: 0.635, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 4, x: -2.675, y: 1.905, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 5, x: 2.675, y: 1.905, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 6, x: 2.675, y: 0.635, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 7, x: 2.675, y: -0.635, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
-    { number: 8, x: 2.675, y: -1.905, width: 1.55, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+    { number: 1, x: -2.775, y: -1.905, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 2, x: -2.775, y: -0.635, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 3, x: -2.775, y: 0.635, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 4, x: -2.775, y: 1.905, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 5, x: 2.775, y: 1.905, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 6, x: 2.775, y: 0.635, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 7, x: 2.775, y: -0.635, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
+    { number: 8, x: 2.775, y: -1.905, width: 1.85, height: 0.72, shape: 'rect', type: 'smd', cornerRadius: 0.072 },
   ];
 }
 
@@ -419,6 +419,122 @@ ENDSEC;
 END-ISO-10303-21;`;
 }
 
+function escapeXml(val: string): string {
+  return String(val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeSexp(val: string): string {
+  return String(val).replace(/"/g, "'").replace(/[\r\n]+/g, ' ').trim();
+}
+
+function makeDeterministicUuid(seed: string): string {
+  let h1 = 0xdeadbeef ^ seed.length;
+  let h2 = 0x41c6ce57 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) {
+    const ch = seed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  const hex = (n: number, len: number) => ((n >>> 0).toString(16).padStart(len, '0')).slice(-len);
+  const a = hex(h1, 8);
+  const b = hex(h2, 4);
+  const c = `4${hex(h1 >>> 4, 3)}`;
+  const d = `8${hex(h2 >>> 4, 3)}`;
+  const e = `${hex(h1 ^ h2, 8)}${hex((h1 + h2) >>> 1, 4)}`;
+  return `${a}-${b}-${c}-${d}-${e}`;
+}
+
+interface PlacedSchematicPin {
+  number: string | number;
+  name: string;
+  type: PinDefinition['type'];
+  side: 'left' | 'right' | 'top' | 'bottom';
+  xMm: number;
+  yMm: number;
+  angleDeg: number;
+}
+
+function computeSchematicPinLayout(pins: PinDefinition[]): {
+  placed: PlacedSchematicPin[];
+  boxHalfW: number;
+  boxHalfH: number;
+} {
+  const safePins: PinDefinition[] =
+    pins.length > 0
+      ? pins
+      : [
+          { number: 1, name: 'VCC', type: 'power', side: 'left' },
+          { number: 2, name: 'GND', type: 'power', side: 'right' },
+        ];
+  const leftList = safePins.filter(p => p.side === 'left' || (!p.side && true));
+  const rightList = safePins.filter(p => p.side === 'right');
+  const topList = safePins.filter(p => p.side === 'top');
+  const bottomList = safePins.filter(p => p.side === 'bottom');
+
+  const verticalRows = Math.max(leftList.length, rightList.length, 2);
+  const horizCols = Math.max(topList.length, bottomList.length, 0);
+  const boxHalfW = Number(Math.max(7.62, Math.ceil((horizCols * 2.54 + 5.08) / 2.54) * 2.54).toFixed(2));
+  const boxHalfH = Number(Math.max(5.08, Math.ceil(((verticalRows + 1) * 2.54) / 2 / 2.54) * 2.54).toFixed(2));
+  const pinLen = 2.54;
+
+  const placed: PlacedSchematicPin[] = [];
+  leftList.forEach((p, idx) => {
+    const startY = ((leftList.length - 1) * 2.54) / 2;
+    placed.push({
+      number: p.number,
+      name: p.name,
+      type: p.type,
+      side: 'left',
+      xMm: Number(-(boxHalfW + pinLen).toFixed(2)),
+      yMm: Number((startY - idx * 2.54).toFixed(2)),
+      angleDeg: 0,
+    });
+  });
+  rightList.forEach((p, idx) => {
+    const startY = ((rightList.length - 1) * 2.54) / 2;
+    placed.push({
+      number: p.number,
+      name: p.name,
+      type: p.type,
+      side: 'right',
+      xMm: Number((boxHalfW + pinLen).toFixed(2)),
+      yMm: Number((startY - idx * 2.54).toFixed(2)),
+      angleDeg: 180,
+    });
+  });
+  topList.forEach((p, idx) => {
+    const startX = -((topList.length - 1) * 2.54) / 2;
+    placed.push({
+      number: p.number,
+      name: p.name,
+      type: p.type,
+      side: 'top',
+      xMm: Number((startX + idx * 2.54).toFixed(2)),
+      yMm: Number((boxHalfH + pinLen).toFixed(2)),
+      angleDeg: 270,
+    });
+  });
+  bottomList.forEach((p, idx) => {
+    const startX = -((bottomList.length - 1) * 2.54) / 2;
+    placed.push({
+      number: p.number,
+      name: p.name,
+      type: p.type,
+      side: 'bottom',
+      xMm: Number((startX + idx * 2.54).toFixed(2)),
+      yMm: Number(-(boxHalfH + pinLen).toFixed(2)),
+      angleDeg: 90,
+    });
+  });
+
+  return { placed, boxHalfW, boxHalfH };
+}
+
 /**
  * Compile component into ONLY the target CAD software's readable files + its 3D STEP/STP model.
  * Never mixes files belonging to other EDA tools (e.g. no .lib or .csf inside Proteus folder).
@@ -439,218 +555,492 @@ export async function convertComponentPackage(
   const stepFilename = `${cleanBaseName}.${stepExt}`;
   const stepContent = buildStep3DModel(component, stepFilename);
 
+  const pins = component.pins && component.pins.length > 0 ? component.pins : generatePinsForPackage(component.packageType, component.name);
+  const pads = component.pads && component.pads.length > 0 ? component.pads : generatePadsForPackage(component.packageType);
+  const { placed: placedPins, boxHalfW, boxHalfH } = computeSchematicPinLayout(pins);
+  const padNumberSet = new Set(pads.map(p => String(p.number)));
+
+  const hx = Number((chipD / 2).toFixed(3));
+  const hy = Number((chipE / 2).toFixed(3));
+  const arm = Number(Math.min(hx, hy, 0.8).toFixed(2));
+  const crtydX = Number((Math.max(hx, ...pads.map(p => Math.abs(p.x) + p.width / 2)) + 0.25).toFixed(3));
+  const crtydY = Number((Math.max(hy, ...pads.map(p => Math.abs(p.y) + p.height / 2)) + 0.25).toFixed(3));
+
   if (targetFormat === 'CompShare Format (.csf)') {
     zip.file(`${cleanBaseName}.csf`, buildCompShareFileContent(component, targetFormat));
   } else if (targetFormat === 'KiCad') {
-    const kicadSym = `(kicad_symbol_lib (version 20211014) (generator "CompShare 1.0")
-  (symbol "${cleanBaseName}" (in_bom yes) (on_board yes)
-    (property "Reference" "U" (id 0) (at 0 7.62 0))
-    (property "Value" "${cleanBaseName}" (id 1) (at 0 -7.62 0))
-    (property "Footprint" "${component.packageType}" (id 2) (at 0 -10.16 0))
-    (property "Manufacturer" "${component.manufacturer || 'Generic'}" (id 3) (at 0 -12.7 0))
-    (property "Datasheet" "${component.datasheetName || 'N/A'}" (id 4) (at 0 -15.24 0))
-    ${component.pins
-      .map((p, i) => {
-        const px = p.side === 'left' ? -10.16 : p.side === 'right' ? 10.16 : 0;
-        const py = p.side === 'top' ? 10.16 : p.side === 'bottom' ? -10.16 : (3 - (i % 10)) * 2.54;
-        const rot = p.side === 'left' ? 0 : p.side === 'right' ? 180 : p.side === 'top' ? 270 : 90;
-        return `(symbol "${cleanBaseName}_1_1" (pin ${p.type} line (at ${px} ${py} ${rot}) (length 2.54) (name "${p.name}") (number "${p.number}")))`;
-      })
-      .join('\n    ')}
+    const mapKiCadPinType = (t: PinDefinition['type']) => {
+      if (t === 'power') return 'power_in';
+      if (t === 'input') return 'input';
+      if (t === 'output') return 'output';
+      if (t === 'bidirectional') return 'bidirectional';
+      return 'passive';
+    };
+
+    const kicadSym = `(kicad_symbol_lib (version 20231120) (generator "kicad_symbol_editor")
+  (symbol "${cleanBaseName}" (pin_numbers (offset 0.508)) (pin_names (offset 1.016)) (in_bom yes) (on_board yes)
+    (property "Reference" "U" (at 0 ${(boxHalfH + 2.54).toFixed(2)} 0)
+      (effects (font (size 1.27 1.27)))
+    )
+    (property "Value" "${escapeSexp(cleanBaseName)}" (at 0 ${(-(boxHalfH + 2.54)).toFixed(2)} 0)
+      (effects (font (size 1.27 1.27)))
+    )
+    (property "Footprint" "${escapeSexp(cleanPkgName)}" (at 0 ${(-(boxHalfH + 5.08)).toFixed(2)} 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Datasheet" "${escapeSexp(component.datasheetName || '~')}" (at 0 ${(-(boxHalfH + 7.62)).toFixed(2)} 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (property "Manufacturer" "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}" (at 0 ${(-(boxHalfH + 10.16)).toFixed(2)} 0)
+      (effects (font (size 1.27 1.27)) hide)
+    )
+    (symbol "${cleanBaseName}_0_1"
+      (rectangle (start -${boxHalfW} ${boxHalfH}) (end ${boxHalfW} -${boxHalfH})
+        (stroke (width 0.254) (type default))
+        (fill (type background))
+      )
+    )
+    (symbol "${cleanBaseName}_1_1"
+${placedPins
+  .map(
+    p => `      (pin ${mapKiCadPinType(p.type)} line (at ${p.xMm} ${p.yMm} ${p.angleDeg}) (length 2.54)
+        (name "${escapeSexp(p.name)}" (effects (font (size 1.27 1.27))))
+        (number "${escapeSexp(String(p.number))}" (effects (font (size 1.27 1.27))))
+      )`
+  )
+  .join('\n')}
+    )
   )
 )`;
     zip.file(`${cleanBaseName}.kicad_sym`, kicadSym);
 
-    const hx = Number((chipD / 2).toFixed(3));
-    const hy = Number((chipE / 2).toFixed(3));
-    const arm = Number(Math.min(hx, hy, 0.8).toFixed(2));
-    const kicadMod = `(footprint "${cleanBaseName}" (version 20211014) (generator "CompShare 1.0")
+    const kicadMod = `(footprint "${cleanBaseName}" (version 20231120) (generator "pcbnew")
   (layer "F.Cu")
+  (descr "${escapeSexp(`${component.packageType} (${chipD}x${chipE}x${chipH}mm)`)}")
+  (tags "${escapeSexp(component.packageType)}")
   (attr ${component.mountType === 'Through-Hole' ? 'through_hole' : 'smd'})
-  (fp_text reference "REF**" (at 0 ${-(hy + 1.2).toFixed(2)}) (layer "F.SilkS"))
-  (fp_text value "${cleanBaseName}" (at 0 ${(hy + 1.2).toFixed(2)}) (layer "F.Fab"))
-  (fp_line (start -${hx} -${hy}) (end -${(hx - arm).toFixed(2)} -${hy}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start -${hx} -${hy}) (end -${hx} -${(hy - arm).toFixed(2)}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start ${hx} -${hy}) (end ${(hx - arm).toFixed(2)} -${hy}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start ${hx} -${hy}) (end ${hx} -${(hy - arm).toFixed(2)}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start -${hx} ${hy}) (end -${(hx - arm).toFixed(2)} ${hy}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start -${hx} ${hy}) (end -${hx} ${(hy - arm).toFixed(2)}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start ${hx} ${hy}) (end ${(hx - arm).toFixed(2)} ${hy}) (layer "F.SilkS") (width 0.15))
-  (fp_line (start ${hx} ${hy}) (end ${hx} ${(hy - arm).toFixed(2)}) (layer "F.SilkS") (width 0.15))
-  ${component.pads
-    .map(pad => {
-      if (pad.type === 'tht') {
-        const drill = Number((Math.min(pad.width, pad.height) * 0.56).toFixed(2));
-        const thtShape = pad.shape === 'rect' ? 'rect' : pad.shape === 'oblong' || pad.shape === 'oval' ? 'oval' : 'circle';
-        return `(pad "${pad.number}" thru_hole ${thtShape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (drill ${drill}) (layers "*.Cu" "*.Mask"))`;
-      }
-      const shape = pad.shape === 'round' ? 'circle' : 'roundrect';
-      return `(pad "${pad.number}" smd ${shape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (roundrect_rratio 0.1) (layers "F.Cu" "F.Paste" "F.Mask"))`;
-    })
-    .join('\n  ')}
+  (fp_text reference "REF**" (at 0 ${-(crtydY + 1.0).toFixed(2)}) (layer "F.SilkS")
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text value "${escapeSexp(cleanBaseName)}" (at 0 ${(crtydY + 1.0).toFixed(2)}) (layer "F.Fab")
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_line (start -${hx} -${hy}) (end -${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start -${hx} -${hy}) (end -${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start ${hx} -${hy}) (end ${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start ${hx} -${hy}) (end ${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start -${hx} ${hy}) (end -${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start -${hx} ${hy}) (end -${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start ${hx} ${hy}) (end ${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_line (start ${hx} ${hy}) (end ${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
+  (fp_rect (start -${crtydX} -${crtydY}) (end ${crtydX} ${crtydY}) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+${pads
+  .map(pad => {
+    if (pad.type === 'tht') {
+      const drill = Number((Math.min(pad.width, pad.height) * 0.56).toFixed(2));
+      const thtShape = pad.shape === 'rect' ? 'rect' : pad.shape === 'oblong' || pad.shape === 'oval' ? 'oval' : 'circle';
+      return `  (pad "${escapeSexp(String(pad.number))}" thru_hole ${thtShape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (drill ${drill}) (layers "*.Cu" "*.Mask"))`;
+    }
+    const shape = pad.shape === 'round' ? 'circle' : 'roundrect';
+    return `  (pad "${escapeSexp(String(pad.number))}" smd ${shape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (roundrect_rratio 0.1) (layers "F.Cu" "F.Paste" "F.Mask"))`;
+  })
+  .join('\n')}
   (model "${stepFilename}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 )`;
     zip.file(`${cleanBaseName}.kicad_mod`, kicadMod);
   } else if (targetFormat === 'Proteus professional') {
-    // Authentic Labcenter Proteus Design Interchange Format (.pdif) recognized by Library -> Import Parts
-    const leftPins = component.pins.filter(p => p.side === 'left' || p.side === 'top');
-    const rightPins = component.pins.filter(p => p.side === 'right' || p.side === 'bottom');
-    const symHalfH = Math.max(200, Math.max(leftPins.length, rightPins.length) * 100);
-    const symHalfW = 300;
-    const bodyWTh = Math.round(chipD * 39.37);
-    const bodyHTh = Math.round(chipE * 39.37);
+    // Authentic S-expression Proteus Design Interchange Format (.pdif) supported by Proteus Library -> Import Parts
+    const padstackNames = new Map<string, string>();
+    const padstackDefs: string[] = [];
 
-    const proteusPdif = `{PDIF
-  {ENVIRONMENT
-    {VENDOR "Labcenter Electronics"}
-    {CREATOR "CompShare Proteus Engine 1.0"}
-    {UNITS "MM"}
-    {DATE "${new Date().toISOString().split('T')[0]}"}
-  }
-  {INDEX
-    {NAME "${cleanBaseName}"}
-    {PART "${component.name}"}
-    {PACKAGE "${cleanPkgName}"}
-    {3DMODEL "${stepFilename}"}
-  }
-  {[PACKAGE
-    {NAME "${cleanPkgName}"}
-    {DESCRIPTION "${component.packageType} (${chipD}x${chipE}x${chipH}mm)"}
-    {UNITS "MM"}
-    {3DMODEL
-      {FILE "${stepFilename}"}
-      {OFFSET 0 0 0}
-      {ROTATION 0 0 0}
-    }
-    {OUTLINE
-      {LINE ${(-chipD / 2).toFixed(3)} ${(-chipE / 2).toFixed(3)} ${(chipD / 2).toFixed(3)} ${(-chipE / 2).toFixed(3)}}
-      {LINE ${(chipD / 2).toFixed(3)} ${(-chipE / 2).toFixed(3)} ${(chipD / 2).toFixed(3)} ${(chipE / 2).toFixed(3)}}
-      {LINE ${(chipD / 2).toFixed(3)} ${(chipE / 2).toFixed(3)} ${(-chipD / 2).toFixed(3)} ${(chipE / 2).toFixed(3)}}
-      {LINE ${(-chipD / 2).toFixed(3)} ${(chipE / 2).toFixed(3)} ${(-chipD / 2).toFixed(3)} ${(-chipE / 2).toFixed(3)}}
-    }
-    ${component.pads
-      .map(pad => {
+    pads.forEach(pad => {
+      const padTypeKey = `${pad.type}_${pad.shape}_${pad.width}_${pad.height}`;
+      if (!padstackNames.has(padTypeKey)) {
+        const psName = `PS_${padstackDefs.length + 1}_${pad.type.toUpperCase()}`;
+        padstackNames.set(padTypeKey, psName);
         const drill = pad.type === 'tht' ? Number((Math.min(pad.width, pad.height) * 0.56).toFixed(3)) : 0;
-        const padShape =
+        const shapeKw =
           pad.shape === 'round'
-            ? 'ROUND'
+            ? 'round'
             : pad.shape === 'oblong' || pad.shape === 'oval'
-            ? 'OBLONG'
-            : 'RECT';
-        return `{PAD "${pad.number}" {TYPE "${pad.type.toUpperCase()}"} {SHAPE "${padShape}"} {XY ${pad.x} ${pad.y}} {SIZE ${pad.width} ${pad.height}} {DRILL ${drill}}}`;
-      })
-      .join('\n    ')}
-  ]}
-  {[SYMBOL
-    {NAME "${cleanBaseName}"}
-    {RECT ${-symHalfW} ${-symHalfH} ${symHalfW} ${symHalfH}}
-    ${component.pins
-      .map((p, idx) => {
-        const isLeft = p.side === 'left' || p.side === 'top';
-        const px = isLeft ? -(symHalfW + 100) : symHalfW + 100;
-        const row = isLeft ? idx : Math.max(0, idx - leftPins.length);
-        const py = Math.round(symHalfH - 100 - row * 100);
-        const pType =
-          p.type === 'power'
-            ? 'P'
-            : p.type === 'input'
-            ? 'I'
-            : p.type === 'output'
-            ? 'O'
-            : p.type === 'bidirectional'
-            ? 'B'
-            : 'PS';
-        return `{PIN "${p.number}" {NAME "${p.name}"} {XY ${px} ${py}} {ORIENT "${isLeft ? 'RIGHT' : 'LEFT'}"} {TYPE "${pType}"}}`;
-      })
-      .join('\n    ')}
-  ]}
-  {[COMPONENT
-    {NAME "${cleanBaseName}"}
-    {REFDES "U?"}
-    {CSTYPE "IC"}
-    {MANUFACTURER "${component.manufacturer || 'Generic'}"}
-    {CATEGORY "${component.category || 'Integrated Circuit'}"}
-    {SUBCATEGORY "${component.subCategory || component.packageType}"}
-    {SYMBOL "${cleanBaseName}"}
-    {FOOTPRINT "${cleanPkgName}"}
-    {PACKAGE "${cleanPkgName}"}
-    {DIMENSIONS ${bodyWTh} ${bodyHTh}}
-    {3DMODEL "${stepFilename}"}
-    {DESCRIPTION "${(component.description || component.name).replace(/"/g, "'")}"}
-    ${component.pins
-      .map(
-        p =>
-          `{PIN {PINNUM "${p.number}"} {PINNAME "${p.name}"} {TYPE "${
-            p.type === 'power' ? 'P' : p.type === 'input' ? 'I' : p.type === 'output' ? 'O' : 'B'
-          }"}}`
+            ? 'oval'
+            : 'rect';
+        if (pad.type === 'tht') {
+          padstackDefs.push(
+            `      (padstack "${psName}"
+        (drill ${drill})
+        (shape (layer top) (${shapeKw} ${pad.width} ${pad.height}))
+        (shape (layer bottom) (${shapeKw} ${pad.width} ${pad.height}))
+      )`
+          );
+        } else {
+          padstackDefs.push(
+            `      (padstack "${psName}"
+        (shape (layer top) (${shapeKw} ${pad.width} ${pad.height}))
+        (shape (layer paste_top) (${shapeKw} ${pad.width} ${pad.height}))
+        (shape (layer mask_top) (${shapeKw} ${Number((pad.width + 0.1).toFixed(3))} ${Number((pad.height + 0.1).toFixed(3))}))
+      )`
+          );
+        }
+      }
+    });
+
+    const mapProteusPinType = (t: PinDefinition['type']) => {
+      if (t === 'power') return 'POWER';
+      if (t === 'input') return 'INPUT';
+      if (t === 'output') return 'OUTPUT';
+      if (t === 'bidirectional') return 'BIDIR';
+      return 'PASSIVE';
+    };
+
+    const pdifPinMappings = placedPins.map(p => {
+      const pinKey = String(p.number);
+      const mappedPad = padNumberSet.has(pinKey) ? pinKey : String(pads[0]?.number ?? pinKey);
+      return `        (pin "${escapeSexp(pinKey)}" (pcbpin "${escapeSexp(mappedPad)}"))`;
+    });
+
+    const proteusPdif = `(pdif (vendor "CompShare EDA Engine") (version 1 0)
+  (library
+    (part "${escapeSexp(cleanBaseName)}"
+      (description "${escapeSexp(component.description || component.name)}")
+      (family "IC")
+      (package "${escapeSexp(cleanPkgName)}")
+      (attribute "Manufacturer_Name" "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}")
+      (attribute "Manufacturer_Part_Number" "${escapeSexp(component.name)}")
+      (attribute "Category" "${escapeSexp(component.category || 'Integrated Circuit')}")
+      (attribute "Subcategory" "${escapeSexp(component.subCategory || component.packageType)}")
+      (attribute "Package" "${escapeSexp(component.packageType)}")
+      (attribute "Height" "${chipH} mm")
+      (attribute "3D_Model" "${escapeSexp(stepFilename)}")
+      (attribute "Datasheet Link" "${escapeSexp(component.datasheetName || 'N/A')}")
+      (pinmapping
+${pdifPinMappings.join('\n')}
       )
-      .join('\n    ')}
-  ]}
-}`;
+    )
+    (symbol "${escapeSexp(cleanBaseName)}"
+      (units mm)
+      (graphics
+        (rect ${-boxHalfW} ${-boxHalfH} ${boxHalfW} ${boxHalfH})
+        (text "${escapeSexp(cleanBaseName)}" (pt 0 ${(boxHalfH + 1.5).toFixed(2)}))
+      )
+${placedPins
+  .map(
+    p =>
+      `      (pin "${escapeSexp(String(p.number))}" (name "${escapeSexp(p.name)}") (pt ${p.xMm} ${p.yMm}) (angle ${p.angleDeg}) (length 2.54) (type ${mapProteusPinType(p.type)}))`
+  )
+  .join('\n')}
+    )
+    (package "${escapeSexp(cleanPkgName)}"
+      (units mm)
+      (description "${escapeSexp(`${component.packageType} (${chipD}x${chipE}x${chipH}mm)`)}")
+      (model "${escapeSexp(stepFilename)}" (offset 0 0 0) (rotate 0 0 0))
+${padstackDefs.join('\n')}
+      (graphics
+        (line (pt -${hx} -${hy}) (pt ${hx} -${hy}) (width 0.15) (layer top_silk))
+        (line (pt ${hx} -${hy}) (pt ${hx} ${hy}) (width 0.15) (layer top_silk))
+        (line (pt ${hx} ${hy}) (pt -${hx} ${hy}) (width 0.15) (layer top_silk))
+        (line (pt -${hx} ${hy}) (pt -${hx} -${hy}) (width 0.15) (layer top_silk))
+        (rect -${crtydX} -${crtydY} ${crtydX} ${crtydY} (layer top_assembly))
+${pads
+  .map(pad => {
+    const psKey = `${pad.type}_${pad.shape}_${pad.width}_${pad.height}`;
+    const psName = padstackNames.get(psKey) || 'PS_1_SMD';
+    return `        (pad "${escapeSexp(String(pad.number))}" (padstack "${psName}") (pt ${pad.x} ${pad.y}) (rot 0))`;
+  })
+  .join('\n')}
+      )
+    )
+  )
+)`;
     zip.file(`${cleanBaseName}.pdif`, proteusPdif);
   } else if (targetFormat === 'Autodesk EAGLE') {
+    const mapEagleDir = (t: PinDefinition['type']) => {
+      if (t === 'power') return 'pwr';
+      if (t === 'input') return 'in';
+      if (t === 'output') return 'out';
+      if (t === 'bidirectional') return 'io';
+      return 'pas';
+    };
+
+    const usedPinNames = new Set<string>();
+    const uniquePinLabel = (p: PlacedSchematicPin) => {
+      const base = p.name.replace(/[^a-zA-Z0-9_+-]/g, '_') || `P${p.number}`;
+      if (!usedPinNames.has(base)) {
+        usedPinNames.add(base);
+        return base;
+      }
+      const unique = `${base}_${p.number}`;
+      usedPinNames.add(unique);
+      return unique;
+    };
+    const eaglePins = placedPins.map(p => ({ ...p, eagleName: uniquePinLabel(p) }));
+
     const eagleLbr = `<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE eagle SYSTEM "eagle.dtd">
 <eagle version="9.6.2">
 <drawing>
+<settings>
+<setting alwaysvectorfont="no"/>
+<setting verticaltext="up"/>
+</settings>
+<grid distance="0.1" unitdist="mm" unit="mm" style="lines" multiple="1" display="yes" altdistance="0.01" altunitdist="mm" altunit="mm"/>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="3" visible="no" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="4" visible="no" active="yes"/>
+<layer number="39" name="tKeepout" color="4" fill="11" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="95" name="Names" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="96" name="Values" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
 <library>
+<description>${escapeXml(`${component.name} (${component.packageType}) - CompShare Converted • 3D: ${stepFilename}`)}</description>
 <packages>
-<package name="${component.packageType}">
-<description>CompShare Converted Package (${chipD}x${chipE}x${chipH}mm) • 3D: ${stepFilename}</description>
-${component.pads
+<package name="${escapeXml(cleanPkgName)}">
+<description>${escapeXml(`CompShare Converted Package (${chipD}x${chipE}x${chipH}mm) • 3D: ${stepFilename}`)}</description>
+<wire x1="-${hx}" y1="${hy}" x2="${hx}" y2="${hy}" width="0.127" layer="51"/>
+<wire x1="${hx}" y1="${hy}" x2="${hx}" y2="-${hy}" width="0.127" layer="51"/>
+<wire x1="${hx}" y1="-${hy}" x2="-${hx}" y2="-${hy}" width="0.127" layer="51"/>
+<wire x1="-${hx}" y1="-${hy}" x2="-${hx}" y2="${hy}" width="0.127" layer="51"/>
+<wire x1="-${hx}" y1="${hy}" x2="-${(hx - arm).toFixed(2)}" y2="${hy}" width="0.15" layer="21"/>
+<wire x1="-${hx}" y1="${hy}" x2="-${hx}" y2="${(hy - arm).toFixed(2)}" width="0.15" layer="21"/>
+<wire x1="${hx}" y1="${hy}" x2="${(hx - arm).toFixed(2)}" y2="${hy}" width="0.15" layer="21"/>
+<wire x1="${hx}" y1="${hy}" x2="${hx}" y2="${(hy - arm).toFixed(2)}" width="0.15" layer="21"/>
+<wire x1="-${hx}" y1="-${hy}" x2="-${(hx - arm).toFixed(2)}" y2="-${hy}" width="0.15" layer="21"/>
+<wire x1="-${hx}" y1="-${hy}" x2="-${hx}" y2="-${(hy - arm).toFixed(2)}" width="0.15" layer="21"/>
+<wire x1="${hx}" y1="-${hy}" x2="${(hx - arm).toFixed(2)}" y2="-${hy}" width="0.15" layer="21"/>
+<wire x1="${hx}" y1="-${hy}" x2="${hx}" y2="-${(hy - arm).toFixed(2)}" width="0.15" layer="21"/>
+<text x="-${hx}" y="${(crtydY + 0.6).toFixed(2)}" size="1.0" layer="25">&gt;NAME</text>
+<text x="-${hx}" y="-${(crtydY + 1.5).toFixed(2)}" size="1.0" layer="27">&gt;VALUE</text>
+${pads
   .map(p =>
     p.type === 'tht'
-      ? `<pad name="${p.number}" x="${p.x}" y="${p.y}" drill="${(Math.min(p.width, p.height) * 0.56).toFixed(2)}" diameter="${Math.min(p.width, p.height)}" shape="${p.shape === 'rect' ? 'square' : p.shape === 'oblong' || p.shape === 'oval' ? 'long' : 'round'}"/>`
-      : `<smd name="${p.number}" x="${p.x}" y="${p.y}" dx="${p.width}" dy="${p.height}" roundness="${p.shape === 'round' ? 100 : 10}" layer="1"/>`
+      ? `<pad name="${escapeXml(String(p.number))}" x="${p.x}" y="${-p.y}" drill="${(Math.min(p.width, p.height) * 0.56).toFixed(2)}" diameter="${Math.min(p.width, p.height)}" shape="${p.shape === 'rect' ? 'square' : p.shape === 'oblong' || p.shape === 'oval' ? 'long' : 'round'}"/>`
+      : `<smd name="${escapeXml(String(p.number))}" x="${p.x}" y="${-p.y}" dx="${p.width}" dy="${p.height}" roundness="${p.shape === 'round' ? 100 : 10}" layer="1"/>`
   )
   .join('\n')}
 </package>
 </packages>
 <symbols>
-<symbol name="${cleanBaseName}">
-${component.pins.map((p, i) => `<pin name="${p.name}" x="${p.side === 'left' ? -15.24 : 15.24}" y="${(3 - (i % 10)) * 2.54}" length="middle" direction="${p.type}"/>`).join('\n')}
+<symbol name="${escapeXml(cleanBaseName)}">
+<wire x1="-${boxHalfW}" y1="${boxHalfH}" x2="${boxHalfW}" y2="${boxHalfH}" width="0.254" layer="94"/>
+<wire x1="${boxHalfW}" y1="${boxHalfH}" x2="${boxHalfW}" y2="-${boxHalfH}" width="0.254" layer="94"/>
+<wire x1="${boxHalfW}" y1="-${boxHalfH}" x2="-${boxHalfW}" y2="-${boxHalfH}" width="0.254" layer="94"/>
+<wire x1="-${boxHalfW}" y1="-${boxHalfH}" x2="-${boxHalfW}" y2="${boxHalfH}" width="0.254" layer="94"/>
+<text x="-${boxHalfW}" y="${(boxHalfH + 1.27).toFixed(2)}" size="1.778" layer="95">&gt;NAME</text>
+<text x="-${boxHalfW}" y="-${(boxHalfH + 2.54).toFixed(2)}" size="1.778" layer="96">&gt;VALUE</text>
+${eaglePins
+  .map(
+    p =>
+      `<pin name="${escapeXml(p.eagleName)}" x="${p.xMm}" y="${p.yMm}" length="short" direction="${mapEagleDir(p.type)}" rot="R${p.angleDeg}"/>`
+  )
+  .join('\n')}
 </symbol>
 </symbols>
 <devicesets>
-<deviceset name="${cleanBaseName}">
-<gates><gate name="G$1" symbol="${cleanBaseName}" x="0" y="0"/></gates>
-<devices><device name="" package="${component.packageType}"><connects>
-${component.pins.map(p => `<connect gate="G$1" pin="${p.name}" pad="${p.number}"/>`).join('\n')}
-</connects></device></devices>
+<deviceset name="${escapeXml(cleanBaseName)}" prefix="U">
+<description>${escapeXml(component.description || component.name)}</description>
+<gates>
+<gate name="G$1" symbol="${escapeXml(cleanBaseName)}" x="0" y="0"/>
+</gates>
+<devices>
+<device name="" package="${escapeXml(cleanPkgName)}">
+<connects>
+${eaglePins
+  .map(p => {
+    const padNum = padNumberSet.has(String(p.number)) ? String(p.number) : String(pads[0]?.number ?? p.number);
+    return `<connect gate="G$1" pin="${escapeXml(p.eagleName)}" pad="${escapeXml(padNum)}"/>`;
+  })
+  .join('\n')}
+</connects>
+<technologies>
+<technology name=""/>
+</technologies>
+</device>
+</devices>
+</deviceset>
 </devicesets>
 </library>
 </drawing>
 </eagle>`;
     zip.file(`${cleanBaseName}.lbr`, eagleLbr);
-  } else if (targetFormat === 'Altium Designer') {
-    const altiumSch = `|RECORD=Component|LIBREFERENCE=${cleanBaseName}|MANUFACTURER=${component.manufacturer || 'Generic'}|COMPONENTDESCRIPTION=${component.description}|PARTCOUNT=1|DESIGPREFIX=U|MODEL3D=${stepFilename}
-${component.pins.map(p => `|RECORD=Pin|NAME=${p.name}|DESIGNATOR=${p.number}|ELECTRICALTYPE=${p.type}`).join('\n')}`;
-    zip.file(`${cleanBaseName}.SchLib`, altiumSch);
-    const altiumPcb = `|RECORD=Footprint|PATTERN=${component.packageType}|D=${chipD}|E=${chipE}|H=${chipH}|PADCOUNT=${component.pads.length}|STEP3D=${stepFilename}
-${component.pads.map(p => `|RECORD=Pad|NAME=${p.number}|LAYER=${p.type === 'tht' ? 'MULTILAYER' : 'TOP'}|SHAPE=${p.shape.toUpperCase()}|X=${p.x}mm|Y=${p.y}mm|XSIZE=${p.width}mm|YSIZE=${p.height}mm`).join('\n')}`;
-    zip.file(`${cleanBaseName}.PcbLib`, altiumPcb);
-  } else if (targetFormat === 'Siemens PADS' || targetFormat === 'DipTrace') {
-    const padsAscii = `*PADS-PCB-V9.5-MILS*
-*PART* ITEMS
-${cleanBaseName} ${cleanPkgName}
-${component.pads
+  } else if (targetFormat === 'Altium Designer' || targetFormat === 'CircuitMaker') {
+    const mmToAltiumMil = (mm: number) => Math.round(mm * 3.937); // Altium schematic units = 10 mils
+    const schLines = [
+      `|RECORD=Component|LIBREFERENCE=${cleanBaseName}|MANUFACTURER=${component.manufacturer || 'Generic'}|COMPONENTDESCRIPTION=${component.description}|PARTCOUNT=1|DESIGPREFIX=U|FOOTPRINT=${cleanPkgName}|MODEL3D=${stepFilename}`,
+      `|RECORD=Rectangle|OWNERINDEX=0|ISNOTACCESIBLE=T|OWNERPARTID=1|LOCATION.X=${mmToAltiumMil(-boxHalfW)}|LOCATION.Y=${mmToAltiumMil(-boxHalfH)}|CORNER.X=${mmToAltiumMil(boxHalfW)}|CORNER.Y=${mmToAltiumMil(boxHalfH)}|LINEWIDTH=1|AREACOLOR=11599871|COLOR=128|ISSOLID=T`,
+      ...placedPins.map(
+        p =>
+          `|RECORD=Pin|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=${mmToAltiumMil(p.xMm)}|LOCATION.Y=${mmToAltiumMil(p.yMm)}|PINLENGTH=20|ORIENTATION=${p.angleDeg === 180 ? 2 : p.angleDeg === 270 ? 3 : p.angleDeg === 90 ? 1 : 0}|ELECTRICAL=${p.type === 'power' ? 7 : p.type === 'input' ? 0 : p.type === 'output' ? 2 : 4}|NAME=${p.name}|DESIGNATOR=${p.number}`
+      ),
+    ];
+    const pcbLines = [
+      `|RECORD=Footprint|PATTERN=${cleanPkgName}|HEIGHT=${chipH}mm|D=${chipD}mm|E=${chipE}mm|PADCOUNT=${pads.length}|STEP3D=${stepFilename}`,
+      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=-${hx}mm|Y1=-${hy}mm|X2=${hx}mm|Y2=-${hy}mm`,
+      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=${hx}mm|Y1=-${hy}mm|X2=${hx}mm|Y2=${hy}mm`,
+      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=${hx}mm|Y1=${hy}mm|X2=-${hx}mm|Y2=${hy}mm`,
+      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=-${hx}mm|Y1=${hy}mm|X2=-${hx}mm|Y2=-${hy}mm`,
+      ...pads.map(p => {
+        const hole = p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0;
+        const shapeName = p.shape === 'round' ? 'ROUND' : p.shape === 'oblong' || p.shape === 'oval' ? 'OBLONG' : 'RECTANGLE';
+        return `|RECORD=Pad|NAME=${p.number}|LAYER=${p.type === 'tht' ? 'MULTILAYER' : 'TOPLAYER'}|SHAPE=${shapeName}|LOCATION.X=${p.x}mm|LOCATION.Y=${-p.y}mm|XSIZE=${p.width}mm|YSIZE=${p.height}mm|HOLESIZE=${hole}mm`;
+      }),
+    ];
+    if (targetFormat === 'CircuitMaker') {
+      zip.file(`${cleanBaseName}.cmp`, schLines.join('\n'));
+    } else {
+      zip.file(`${cleanBaseName}.SchLib`, schLines.join('\n'));
+    }
+    zip.file(`${cleanBaseName}.PcbLib`, pcbLines.join('\n'));
+  } else if (targetFormat === 'Siemens PADS') {
+    const mil = (mm: number) => Math.round(mm * 39.37);
+    const padsAscii = `*PADS-LIBRARY-PCB-DECALS-V9*
+*PCBDECAL* ${cleanPkgName}
+! Units: MILS | Body: ${chipD}x${chipE}x${chipH}mm | 3D: ${stepFilename}
+${cleanPkgName} M ${mil(0)} ${mil(0)} 0 1 0 1 1
+T ${mil(-hx)} ${mil(hy + 1.0)} 0 1 60 6 0 0 0 PARTTYPE
+T ${mil(-hx)} ${mil(-hy - 1.5)} 0 1 60 6 0 0 0 REF-DES
+OPEN 2 10 1 0
+${mil(-hx)} ${mil(-hy)}
+${mil(hx)} ${mil(-hy)}
+${mil(hx)} ${mil(hy)}
+${mil(-hx)} ${mil(hy)}
+${mil(-hx)} ${mil(-hy)}
+${pads
   .map(
     p =>
-      `*PAD* ${p.number} ${p.type.toUpperCase()} ${p.shape.toUpperCase()} ${(p.x * 39.37).toFixed(1)} ${(p.y * 39.37).toFixed(1)} ${(p.width * 39.37).toFixed(1)} ${(p.height * 39.37).toFixed(1)}`
+      `PAD ${p.number} 1 ${mil(p.x)} ${mil(-p.y)} 0 ${p.type === 'tht' ? mil(Math.min(p.width, p.height) * 0.56) : 0} ${p.shape === 'round' ? 'R' : p.shape === 'oblong' || p.shape === 'oval' ? 'O' : 'S'} ${mil(p.width)} ${mil(p.height)}`
   )
   .join('\n')}
-*3DMODEL* ${stepFilename}
+
+*PADS-LIBRARY-CAE-DECALS-V9*
+*CAE* ${cleanBaseName}
+${cleanBaseName} M ${mil(-boxHalfW)} ${mil(boxHalfH + 1.5)} 0 0 0 1 ${placedPins.length}
+OPEN 4 10 0 0
+${mil(-boxHalfW)} ${mil(-boxHalfH)}
+${mil(boxHalfW)} ${mil(-boxHalfH)}
+${mil(boxHalfW)} ${mil(boxHalfH)}
+${mil(-boxHalfW)} ${mil(boxHalfH)}
+${mil(-boxHalfW)} ${mil(-boxHalfH)}
+${placedPins.map(p => `T ${mil(p.xMm)} ${mil(p.yMm)} ${p.angleDeg} ${p.number} ${p.name}`).join('\n')}
+
+*PADS-LIBRARY-PART-TYPES-V9*
+*PARTTYPE* ${cleanBaseName}
+ic 0
+pcbdecal ${cleanPkgName}
+caedecal ${cleanBaseName}
+pinnum ${placedPins.length}
+gate 1
+  geaten 1
+  caedecals ${cleanBaseName}
+  decals ${cleanPkgName}
+${placedPins.map(p => `  pinmap ${p.number} ${padNumberSet.has(String(p.number)) ? p.number : pads[0]?.number ?? p.number}`).join('\n')}
+attributes 3
+  "Manufacturer" "${component.manufacturer || 'Standard Semiconductor'}"
+  "Package" "${component.packageType}"
+  "3D_Model" "${stepFilename}"
 *END*`;
     zip.file(`${cleanBaseName}.asc`, padsAscii);
+  } else if (targetFormat === 'DipTrace') {
+    const dipTraceAscii = `(DipTraceVersion "5.0.0.0")
+(Library
+  (Name "CompShare_${cleanBaseName}")
+  (Hint "${escapeSexp(`${component.name} (${component.packageType})`)}")
+  (Patterns
+    (Pattern "${escapeSexp(cleanPkgName)}"
+      (Width ${chipD})
+      (Height ${chipE})
+      (Model3D "${escapeSexp(stepFilename)}")
+      (Pads
+${pads
+  .map(
+    p => `        (Pad
+          (Number "${escapeSexp(String(p.number))}")
+          (Type "${p.type === 'tht' ? 'Through-Hole' : 'Surface'}")
+          (Shape "${p.shape === 'round' ? 'Ellipse' : p.shape === 'oblong' || p.shape === 'oval' ? 'Obround' : 'Rectangle'}")
+          (Pos ${p.x} ${p.y})
+          (Size ${p.width} ${p.height})
+          (Hole ${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0})
+        )`
+  )
+  .join('\n')}
+      )
+      (Shapes
+        (Line (Pt -${hx} -${hy}) (Pt ${hx} -${hy}) (Width 0.15) (Layer "Top Silk"))
+        (Line (Pt ${hx} -${hy}) (Pt ${hx} ${hy}) (Width 0.15) (Layer "Top Silk"))
+        (Line (Pt ${hx} ${hy}) (Pt -${hx} ${hy}) (Width 0.15) (Layer "Top Silk"))
+        (Line (Pt -${hx} ${hy}) (Pt -${hx} -${hy}) (Width 0.15) (Layer "Top Silk"))
+      )
+    )
+  )
+  (Components
+    (Cmp
+      (Overview
+        (Name "${escapeSexp(cleanBaseName)}")
+        (Prefix "U")
+        (Manufacturer "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}")
+        (Datasheet "${escapeSexp(component.datasheetName || '')}")
+      )
+      (Patterns
+        (Pattern "${escapeSexp(cleanPkgName)}")
+      )
+      (Pins
+${placedPins
+  .map(
+    p => `        (Pin
+          (Number "${escapeSexp(String(p.number))}")
+          (Name "${escapeSexp(p.name)}")
+          (Type ${p.type === 'power' ? 6 : p.type === 'input' ? 1 : p.type === 'output' ? 2 : 0})
+          (Pos ${p.xMm} ${p.yMm})
+          (Length 2.54)
+        )`
+  )
+  .join('\n')}
+      )
+      (Shapes
+        (Rectangle (Pt -${boxHalfW} -${boxHalfH}) (Pt ${boxHalfW} ${boxHalfH}) (Width 0.25))
+      )
+    )
+  )
+)`;
+    zip.file(`${cleanBaseName}.asc`, dipTraceAscii);
   } else if (targetFormat === 'Cadence OrCAD') {
+    const edifDir = (t: PinDefinition['type']) =>
+      t === 'input' || t === 'power' ? 'INPUT' : t === 'output' ? 'OUTPUT' : 'INOUT';
     const edifSym = `(edif ${cleanBaseName}
   (edifVersion 2 0 0)
   (edifLevel 0)
+  (keywordMap (keywordLevel 0))
+  (status (written (timeStamp 2026 1 1 0 0 0) (author "CompShare")))
   (library ${cleanBaseName}_LIB
+    (edifLevel 0)
+    (technology (numberDefinition))
     (cell ${cleanBaseName}
+      (cellType GENERIC)
       (view symbol
+        (viewType SCHEMATIC)
         (interface
-          ${component.pins.map(p => `(port ${p.name} (designator "${p.number}") (direction ${p.type.toUpperCase()}))`).join('\n          ')}
+${placedPins
+  .map(
+    p =>
+      `          (port ${p.name.replace(/[^a-zA-Z0-9_]/g, '_')}_${String(p.number).replace(/[^a-zA-Z0-9_]/g, '_')} (designator "${escapeSexp(String(p.number))}") (direction ${edifDir(p.type)}))`
+  )
+  .join('\n')}
+          (designator "U?")
+        )
+        (contents
+          (page MAIN
+            (figure SYMBOL_BODY
+              (rectangle (pt ${Math.round(-boxHalfW * 10)} ${Math.round(-boxHalfH * 10)}) (pt ${Math.round(boxHalfW * 10)} ${Math.round(boxHalfH * 10)}))
+            )
+          )
         )
       )
     )
@@ -659,52 +1049,223 @@ ${component.pads
     zip.file(`${cleanBaseName}.edf`, edifSym);
     zip.file(
       `${cleanBaseName}.scr`,
-      `# OrCAD / Allegro Package Script (${cleanPkgName})\n# 3D STEP: ${stepFilename}\n` +
-        component.pads
-          .map(p => `ADD PIN ${p.number} (${p.x} ${p.y}) SIZE ${p.width}x${p.height}`)
-          .join('\n')
+      `# OrCAD / Allegro Package & Footprint Creation Script (${cleanPkgName})
+# Dimensions: ${chipD}x${chipE}x${chipH}mm | 3D STEP: ${stepFilename}
+setwindow pcb
+package_create ${cleanPkgName}
+step_model_attach ${stepFilename}
+${pads
+  .map(
+    p =>
+      `add pin ${p.number} (${p.x} ${-p.y}) ${p.type.toUpperCase()} ${p.shape.toUpperCase()} SIZE ${p.width} ${p.height}`
+  )
+  .join('\n')}
+done`
     );
   } else if (targetFormat === 'Fritzing') {
     const fzp = `<?xml version="1.0" encoding="UTF-8"?>
-<module fritzingVersion="0.9.9" moduleId="${cleanBaseName}_${cleanPkgName}">
-  <title>${component.name}</title>
-  <description>${component.description}</description>
+<module fritzingVersion="0.9.9" moduleId="${escapeXml(`${cleanBaseName}_${cleanPkgName}`)}">
+  <title>${escapeXml(component.name)}</title>
+  <description>${escapeXml(component.description || component.name)}</description>
+  <properties>
+    <property name="family">${escapeXml(component.category || 'IC')}</property>
+    <property name="package">${escapeXml(component.packageType)}</property>
+    <property name="part number">${escapeXml(component.name)}</property>
+  </properties>
   <views>
+    <iconView><layers image="schematic/${cleanBaseName}_schematic.svg"><layer layerId="icon"/></layers></iconView>
     <schematicView><layers image="schematic/${cleanBaseName}_schematic.svg"><layer layerId="schematic"/></layers></schematicView>
     <pcbView><layers image="pcb/${cleanBaseName}_pcb.svg"><layer layerId="copper1"/><layer layerId="silkscreen"/></layers></pcbView>
   </views>
   <connectors>
-    ${component.pins
-      .map(
-        p =>
-          `<connector id="connector${p.number}" name="${p.name}" type="${p.type}"><views><pcbView><p layer="copper1" svgId="connector${p.number}pad"/></pcbView></views></connector>`
-      )
-      .join('\n    ')}
+${placedPins
+  .map(
+    p => `    <connector id="connector${escapeXml(String(p.number))}" name="${escapeXml(p.name)}" type="${p.type === 'power' ? 'male' : 'female'}">
+      <description>${escapeXml(p.name)}</description>
+      <views>
+        <schematicView><p layer="schematic" svgId="connector${escapeXml(String(p.number))}pin" terminalId="connector${escapeXml(String(p.number))}terminal"/></schematicView>
+        <pcbView><p layer="copper1" svgId="connector${escapeXml(String(p.number))}pad"/></pcbView>
+      </views>
+    </connector>`
+  )
+  .join('\n')}
   </connectors>
 </module>`;
-    const svgPads = component.pads
-      .map(
-        p =>
-          `<rect id="connector${p.number}pad" x="${(p.x - p.width / 2 + 10).toFixed(3)}" y="${(p.y - p.height / 2 + 10).toFixed(3)}" width="${p.width}" height="${p.height}" fill="#F7BD13"/>`
+    const pcbW = Number((crtydX * 2 + 2).toFixed(2));
+    const pcbH = Number((crtydY * 2 + 2).toFixed(2));
+    const cx = pcbW / 2;
+    const cy = pcbH / 2;
+    const svgPads = pads
+      .map(p =>
+        p.shape === 'round'
+          ? `<circle id="connector${escapeXml(String(p.number))}pad" cx="${(p.x + cx).toFixed(3)}" cy="${(p.y + cy).toFixed(3)}" r="${(p.width / 2).toFixed(3)}" fill="#F7BD13"/>`
+          : `<rect id="connector${escapeXml(String(p.number))}pad" x="${(p.x - p.width / 2 + cx).toFixed(3)}" y="${(p.y - p.height / 2 + cy).toFixed(3)}" width="${p.width}" height="${p.height}" rx="${p.cornerRadius || 0.05}" fill="#F7BD13"/>`
       )
-      .join('\n  ');
+      .join('\n    ');
     zip.file(`${cleanBaseName}.fzp`, fzp);
-    zip.file(`${cleanBaseName}_pcb.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm" viewBox="0 0 20 20"><g id="copper1">\n  ${svgPads}\n</g></svg>`);
-    zip.file(`${cleanBaseName}_schematic.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><rect x="8" y="4" width="24" height="32" fill="none" stroke="#000" stroke-width="0.4"/></svg>`);
+    zip.file(
+      `${cleanBaseName}_pcb.svg`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${pcbW}mm" height="${pcbH}mm" viewBox="0 0 ${pcbW} ${pcbH}">
+  <g id="silkscreen">
+    <rect x="${(cx - hx).toFixed(3)}" y="${(cy - hy).toFixed(3)}" width="${chipD}" height="${chipE}" fill="none" stroke="#FFFFFF" stroke-width="0.15"/>
+  </g>
+  <g id="copper1">
+    ${svgPads}
+  </g>
+</svg>`
+    );
+    const schW = Number((boxHalfW * 2 + 12).toFixed(2));
+    const schH = Number((boxHalfH * 2 + 12).toFixed(2));
+    const scx = schW / 2;
+    const scy = schH / 2;
+    const schPinsSvg = placedPins
+      .map(p => {
+        const px = Number((scx + p.xMm).toFixed(2));
+        const py = Number((scy - p.yMm).toFixed(2));
+        const bx = p.side === 'left' ? scx - boxHalfW : p.side === 'right' ? scx + boxHalfW : px;
+        const by = p.side === 'top' ? scy - boxHalfH : p.side === 'bottom' ? scy + boxHalfH : py;
+        return `<line id="connector${escapeXml(String(p.number))}pin" x1="${px}" y1="${py}" x2="${bx}" y2="${by}" stroke="#555" stroke-width="0.25"/>
+    <rect id="connector${escapeXml(String(p.number))}terminal" x="${(px - 0.2).toFixed(2)}" y="${(py - 0.2).toFixed(2)}" width="0.4" height="0.4" fill="none"/>`;
+      })
+      .join('\n    ');
+    zip.file(
+      `${cleanBaseName}_schematic.svg`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${schW}mm" height="${schH}mm" viewBox="0 0 ${schW} ${schH}">
+  <g id="schematic">
+    <rect x="${(scx - boxHalfW).toFixed(2)}" y="${(scy - boxHalfH).toFixed(2)}" width="${(boxHalfW * 2).toFixed(2)}" height="${(boxHalfH * 2).toFixed(2)}" fill="#FFF8DC" stroke="#000" stroke-width="0.35"/>
+    ${schPinsSvg}
+  </g>
+</svg>`
+    );
+  } else if (targetFormat === 'LibrePCB') {
+    const symUuid = makeDeterministicUuid(`sym_${cleanBaseName}`);
+    const pkgUuid = makeDeterministicUuid(`pkg_${cleanPkgName}`);
+    const cmpUuid = makeDeterministicUuid(`cmp_${cleanBaseName}`);
+    const fpUuid = makeDeterministicUuid(`fp_${cleanPkgName}`);
+    const libreSexp = `(librepcb_symbol ${symUuid}
+  (name "${escapeSexp(cleanBaseName)}")
+  (description "${escapeSexp(component.description || component.name)}")
+  (keywords "${escapeSexp(component.packageType)}")
+  (author "CompShare")
+  (version "1.0")
+  (deprecated false)
+${placedPins
+  .map(
+    p => `  (pin ${makeDeterministicUuid(`pin_${cleanBaseName}_${p.number}`)} (name "${escapeSexp(p.name)}") (position ${p.xMm} ${p.yMm}) (rotation ${p.angleDeg}.0) (length 2.54) (name_position 0.635 0.0) (name_rotation 0.0) (name_height 1.8) (name_align left center))`
+  )
+  .join('\n')}
+  (polygon ${makeDeterministicUuid(`poly_${cleanBaseName}`)} (layer sym_outlines) (width 0.254) (fill false) (grab_area true)
+    (vertex (position -${boxHalfW} ${boxHalfH}) (angle 0.0))
+    (vertex (position ${boxHalfW} ${boxHalfH}) (angle 0.0))
+    (vertex (position ${boxHalfW} -${boxHalfH}) (angle 0.0))
+    (vertex (position -${boxHalfW} -${boxHalfH}) (angle 0.0))
+    (vertex (position -${boxHalfW} ${boxHalfH}) (angle 0.0))
+  )
+)
+
+(librepcb_package ${pkgUuid}
+  (name "${escapeSexp(cleanPkgName)}")
+  (description "${escapeSexp(`${component.packageType} (${chipD}x${chipE}x${chipH}mm) • 3D: ${stepFilename}`)}")
+  (author "CompShare")
+  (version "1.0")
+  (footprint ${fpUuid}
+    (name "default")
+${pads
+  .map(
+    p =>
+      `    (pad ${makeDeterministicUuid(`pad_${cleanPkgName}_${p.number}`)} (side ${p.type === 'tht' ? 'tht' : 'top'}) (shape ${p.shape === 'round' ? 'round' : 'rect'}) (position ${p.x} ${-p.y}) (rotation 0.0) (size ${p.width} ${p.height}) (drill ${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0.0}))`
+  )
+  .join('\n')}
+  )
+)
+
+(librepcb_component ${cmpUuid}
+  (name "${escapeSexp(cleanBaseName)}")
+  (default_value "${escapeSexp(cleanBaseName)}")
+  (prefix "U")
+${placedPins
+  .map(
+    p =>
+      `  (signal ${makeDeterministicUuid(`sig_${cleanBaseName}_${p.number}`)} (name "${escapeSexp(String(p.number))}_${escapeSexp(p.name)}"))`
+  )
+  .join('\n')}
+)`;
+    zip.file(`${cleanBaseName}.lp`, libreSexp);
+  } else if (targetFormat === 'TARGET 3001!') {
+    const nm = (mm: number) => Math.round(mm * 1000000);
+    const t3001Content = `{TARGET 3001! ASCII Component, Schematic Symbol & Package Interchange}
+{Component: ${component.name} | Package: ${component.packageType} | 3D: ${stepFilename}}
+BEGIN:
+VERSION\t30
+ELEMENT\tType=Component\tName="${cleanBaseName}"\tPackage="${cleanPkgName}"\tStep3D="${stepFilename}"
+{SCHEMATIC_SYMBOL}
+  RECT\tLayer=21\tX1=${nm(-boxHalfW)}\tY1=${nm(-boxHalfH)}\tX2=${nm(boxHalfW)}\tY2=${nm(boxHalfH)}\tWidth=254000
+${placedPins.map(p => `  PIN\tName="${p.name}"\tPinNo="${p.number}"\tX1=${nm(p.xMm)}\tY1=${nm(p.yMm)}\tSignalNo=${p.number}`).join('\n')}
+{PCB_FOOTPRINT}
+  RECT\tLayer=21\tX1=${nm(-hx)}\tY1=${nm(-hy)}\tX2=${nm(hx)}\tY2=${nm(hy)}\tWidth=150000
+${pads
+  .map(
+    p =>
+      `  PAD\tNo="${p.number}"\tLayer=${p.type === 'tht' ? 100 : 16}\tShape=${p.shape.toUpperCase()}\tX=${nm(p.x)}\tY=${nm(-p.y)}\tDX=${nm(p.width)}\tDY=${nm(p.height)}\tDrill=${p.type === 'tht' ? nm(Math.min(p.width, p.height) * 0.56) : 0}`
+  )
+  .join('\n')}
+END:`;
+    zip.file(`${cleanBaseName}.t3001`, t3001Content);
+  } else if (targetFormat === 'Pulsonix') {
+    const pulsonixContent = `!-PADS-PCB-*
+REVISION "Pulsonix ASCII Library Translator"
+UNITS MM
+! Component: ${component.name} | Package: ${component.packageType} | 3D: ${stepFilename}
+.$.DECAL ${cleanPkgName}
+.TYPE ${component.mountType === 'Through-Hole' ? 'THRU' : 'SMT'}
+.REFC 0 0
+.PIN
+${pads.map(p => `${p.number} ${p.x} ${-p.y} "${p.shape.toUpperCase()}" ${p.width} ${p.height} ${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0}`).join('\n')}
+.SIDE TOP
+.LINE 0.15 -${hx} -${hy} ${hx} -${hy}
+.LINE 0.15 ${hx} -${hy} ${hx} ${hy}
+.LINE 0.15 ${hx} ${hy} -${hx} ${hy}
+.LINE 0.15 -${hx} ${hy} -${hx} -${hy}
+.END
+
+.$.SYMBOL ${cleanBaseName}
+.LINE 0.25 -${boxHalfW} -${boxHalfH} ${boxHalfW} -${boxHalfH}
+.LINE 0.25 ${boxHalfW} -${boxHalfH} ${boxHalfW} ${boxHalfH}
+.LINE 0.25 ${boxHalfW} ${boxHalfH} -${boxHalfW} ${boxHalfH}
+.LINE 0.25 -${boxHalfW} ${boxHalfH} -${boxHalfW} -${boxHalfH}
+${placedPins.map(p => `.SYMPIN ${p.number} "${p.name}" ${p.xMm} ${p.yMm} ${p.angleDeg} ${p.type.toUpperCase()}`).join('\n')}
+.3DMODEL "${stepFilename}"
+.END`;
+    zip.file(`${cleanBaseName}.plx`, pulsonixContent);
   } else {
-    // Dedicated native CAD file for DesignSpark PCB, LibrePCB, CircuitMaker, Pulsonix, TARGET 3001!, Xpedition, Zuken CR-8000, Sprint-Layout
+    // Dedicated structured schematic + footprint definition for DesignSpark PCB (.dsl), Siemens Xpedition (.hkp), Zuken CR-8000 (.ftf), Sprint-Layout (.lay6)
     const primaryExt = (CAD_EXTENSIONS[targetFormat]?.[0] || '.txt').replace(/^\./, '');
-    const nativeLibraryText = `# ${targetFormat} Library File (.${primaryExt})
-# Generated by CompShare Engine for ${component.name} (${component.packageType})
-COMPONENT=${cleanBaseName}
-PACKAGE=${cleanPkgName}
-MANUFACTURER=${component.manufacturer || 'Standard Semiconductor'}
-DIMENSIONS_MM=${chipD}x${chipE}x${chipH}
-3D_MODEL=${stepFilename}
-[PINS]
-${component.pins.map(p => `${p.number},${p.name},${p.type},${p.side}`).join('\n')}
-[PADS]
-${component.pads.map(p => `${p.number},${p.type},${p.shape},${p.x},${p.y},${p.width},${p.height}`).join('\n')}`;
+    const nativeLibraryText = `$GENERIC_START
+FORMAT "${targetFormat}"
+VERSION "1.0"
+UNITS "MM"
+COMPONENT "${cleanBaseName}" (
+  PART_NAME "${component.name}"
+  MANUFACTURER "${component.manufacturer || 'Standard Semiconductor'}"
+  PACKAGE "${cleanPkgName}"
+  DIMENSIONS_MM "${chipD}x${chipE}x${chipH}"
+  STEP_MODEL "${stepFilename}"
+)
+SYMBOL "${cleanBaseName}" (
+  OUTLINE_MM ${-boxHalfW} ${-boxHalfH} ${boxHalfW} ${boxHalfH}
+${placedPins.map(p => `  PIN ${p.number} = "${p.name}" AT (${p.xMm}, ${p.yMm}) ANGLE=${p.angleDeg} TYPE=${p.type.toUpperCase()}`).join('\n')}
+)
+FOOTPRINT "${cleanPkgName}" (
+  SILKSCREEN_MM ${-hx} ${-hy} ${hx} ${hy}
+  COURTYARD_MM ${-crtydX} ${-crtydY} ${crtydX} ${crtydY}
+${pads
+  .map(
+    p =>
+      `  PAD ${p.number} TYPE=${p.type.toUpperCase()} SHAPE=${p.shape.toUpperCase()} AT (${p.x}, ${p.y}) SIZE=(${p.width}, ${p.height}) DRILL=${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0}`
+  )
+  .join('\n')}
+)
+$END`;
     zip.file(`${cleanBaseName}.${primaryExt}`, nativeLibraryText);
   }
 

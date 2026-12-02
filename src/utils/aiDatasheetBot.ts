@@ -283,7 +283,7 @@ const KNOWN_IC_PROFILES: KnownIcProfile[] = [
     voltageRange: '4.5V to 16V DC',
     maxCurrent: '200mA sink/source',
     operatingTemp: '0°C to +70°C',
-    packages: ['DIP-8', 'SOIC-8', 'TSSOP-8'],
+    packages: ['DIP-8', 'SOIC-8', 'SOP-8', 'TSSOP-8'],
     pins: [
       [1, 'GND', 'power'],
       [2, 'TRIG', 'input'],
@@ -304,7 +304,7 @@ const KNOWN_IC_PROFILES: KnownIcProfile[] = [
     voltageRange: '3V to 32V DC',
     maxCurrent: '40mA output short-circuit',
     operatingTemp: '0°C to +70°C',
-    packages: ['SOIC-8', 'DIP-8', 'TSSOP-8', 'MSOP-8'],
+    packages: ['SOIC-8', 'SOP-8', 'DIP-8', 'TSSOP-8', 'MSOP-8'],
   },
   {
     match: /LM324/i,
@@ -378,7 +378,7 @@ const KNOWN_IC_PROFILES: KnownIcProfile[] = [
     voltageRange: 'VDS = 20V, VGS = ±12V',
     maxCurrent: '6.0A continuous drain',
     operatingTemp: '-55°C to +150°C',
-    packages: ['SOIC-8', 'TSSOP-8'],
+    packages: ['SOIC-8', 'SOP-8', 'TSSOP-8'],
   },
   {
     match: /MAX2633/i,
@@ -791,7 +791,7 @@ export async function scanDatasheetForComponentCreation(
       .toUpperCase()
       .replace(/\s+/g, '-')
       .replace(/^([VWUL]QFN)(\d)/, '$1-$2')
-      .replace(/^(QFN|TQFP|LQFP|QFP|MLF|PLCC|LCC|SOIC|TSSOP|SSOP|MSOP|PDIP|DIP|BGA|PGA)(\d)/, '$1-$2');
+      .replace(/^(QFN|TQFP|LQFP|QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|PDIP|DIP|BGA|PGA)(\d)/, '$1-$2');
     const canonical = clean
       .replace(/^S?PDIP-/, 'DIP-');
 
@@ -850,7 +850,7 @@ export async function scanDatasheetForComponentCreation(
 
   // Regex scan over extracted PDF strings and filename for explicit JEDEC package codes
   const pkgRegex =
-    /\b((?:[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-220|TO-92|SOT-23(?:-[56])?)\b/gi;
+    /\b((?:[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-220|TO-92|SOT-23(?:-[56])?)\b/gi;
   const regexMatches = combined.match(pkgRegex) || [];
   for (const m of regexMatches) {
     const numPart = m.match(/(\d+)/);

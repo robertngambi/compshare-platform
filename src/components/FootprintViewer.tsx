@@ -193,24 +193,39 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
             );
           })()}
 
-          {/* Silkscreen Layer matching Image 4 & 5 */}
-          {isDip && !isPga ? (
-            /* DIP-8 Silkscreen with Top U-Notch */
-            <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              <path
-                d={`M -${bodyHalfW} -${bodyHalfH} 
-                   L -12 -${bodyHalfH} 
-                   A 12 12 0 0 0 12 -${bodyHalfH} 
-                   L ${bodyHalfW} -${bodyHalfH} 
-                   L ${bodyHalfW} ${bodyHalfH} 
-                   L -${bodyHalfW} ${bodyHalfH} Z`}
-              />
-              <circle cx={-bodyHalfW - 12} cy={-bodyHalfH + 12} r="4.5" fill="#00e5ff" stroke="none" />
-              <text x="0" y="4" fill="#00e5ff" fontSize="10" fontFamily="monospace" textAnchor="middle" stroke="none">
-                U1 ({pkg})
-              </text>
-            </g>
-          ) : isQfn || isQfp || isBga ? (
+          {/* Silkscreen Layer matching Reference Diagrams A & B */}
+          {isDip && !isPga ? (() => {
+            /* DIP Silkscreen with Top U-Notch & Inner Top-Left Pin 1 Dot cleanly inside enlarged pads (Image 3 Pic A) */
+            const minInnerPadPx =
+              leftRightPads.length > 0
+                ? Math.min(...leftRightPads.map(p => Math.abs(p.x) * mmToPx - (p.width * mmToPx) / 2))
+                : bodyHalfW;
+            const maxOuterPadYPx =
+              leftRightPads.length > 0
+                ? Math.max(...leftRightPads.map(p => Math.abs(p.y) * mmToPx + (p.height * mmToPx) / 2))
+                : bodyHalfH;
+            const silkHalfW =
+              leftRightPads.length > 0 ? Math.max(12, Math.min(bodyHalfW, minInnerPadPx - 2.5)) : bodyHalfW;
+            const silkHalfH = Math.max(bodyHalfH, maxOuterPadYPx + 1.5);
+            const notchR = Math.min(10, Math.max(5, silkHalfW * 0.36));
+
+            return (
+              <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path
+                  d={`M -${silkHalfW} -${silkHalfH}
+                     L -${notchR} -${silkHalfH}
+                     A ${notchR} ${notchR} 0 0 0 ${notchR} -${silkHalfH}
+                     L ${silkHalfW} -${silkHalfH}
+                     L ${silkHalfW} ${silkHalfH}
+                     L -${silkHalfW} ${silkHalfH} Z`}
+                />
+                <circle cx={-silkHalfW + 7} cy={-silkHalfH + 7} r="3.8" fill="#00e5ff" stroke="none" />
+                <text x="0" y="4" fill="#00e5ff" fontSize="9.5" fontFamily="monospace" textAnchor="middle" stroke="none">
+                  U1 ({pkg})
+                </text>
+              </g>
+            );
+          })() : isQfn || isQfp || isBga ? (
             /* White L-Shaped Corner Silkscreen Brackets placed right along D x E + Solid White Pin 1 Index Dot */
             <g stroke="#ffffff" strokeWidth="2.3" fill="none" strokeLinecap="round" strokeLinejoin="round">
               {/* Top-Left Corner Bracket */}
@@ -247,23 +262,45 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                 stroke="none"
               />
             </g>
-          ) : (
-            /* SMT Silkscreen (SOIC / SOT / TSSOP) */
-            <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              <line x1={-bodyHalfW} y1={-bodyHalfH} x2={bodyHalfW} y2={-bodyHalfH} />
-              <line x1={-bodyHalfW} y1={bodyHalfH} x2={bodyHalfW} y2={bodyHalfH} />
-              <line x1={-bodyHalfW} y1={-bodyHalfH} x2={-bodyHalfW} y2={-bodyHalfH + 14} />
-              <line x1={bodyHalfW} y1={-bodyHalfH} x2={bodyHalfW} y2={-bodyHalfH + 14} />
-              <line x1={-bodyHalfW} y1={bodyHalfH} x2={-bodyHalfW} y2={bodyHalfH - 14} />
-              <line x1={bodyHalfW} y1={bodyHalfH} x2={bodyHalfW} y2={bodyHalfH - 14} />
+          ) : (() => {
+            /* SMT Silkscreen (SOIC / SOP / TSSOP / SOT) — closed U-notch outline cleanly inside enlarged copper pads (Image 3 Pic B) */
+            const minInnerPadPx =
+              leftRightPads.length > 0
+                ? Math.min(...leftRightPads.map(p => Math.abs(p.x) * mmToPx - (p.width * mmToPx) / 2))
+                : bodyHalfW;
+            const maxOuterPadYPx =
+              leftRightPads.length > 0
+                ? Math.max(...leftRightPads.map(p => Math.abs(p.y) * mmToPx + (p.height * mmToPx) / 2))
+                : bodyHalfH;
+            const silkHalfW =
+              leftRightPads.length > 0 ? Math.max(8, Math.min(bodyHalfW, minInnerPadPx - 2.5)) : bodyHalfW;
+            const silkHalfH = Math.max(bodyHalfH, maxOuterPadYPx + 2.5);
+            const notchR = Math.min(9, Math.max(4.5, silkHalfW * 0.34));
+            const pin1OuterLeftPx = firstPad
+              ? (firstPad.x - firstPad.width / 2) * mmToPx
+              : -silkHalfW;
+            const pin1DotX = Math.min(-silkHalfW - 8, pin1OuterLeftPx - 7);
+            const pin1DotY = firstPad ? firstPad.y * mmToPx : -silkHalfH + 10;
 
-              <circle cx={-bodyHalfW - 14} cy={-bodyHalfH + 10} r="4.5" fill="#00e5ff" stroke="none" />
+            return (
+              <g stroke="#00e5ff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path
+                  d={`M -${silkHalfW} -${silkHalfH}
+                     L -${notchR} -${silkHalfH}
+                     A ${notchR} ${notchR} 0 0 0 ${notchR} -${silkHalfH}
+                     L ${silkHalfW} -${silkHalfH}
+                     L ${silkHalfW} ${silkHalfH}
+                     L -${silkHalfW} ${silkHalfH} Z`}
+                />
 
-              <text x="0" y="3.5" fill="#00e5ff" fontSize="10" fontFamily="monospace" textAnchor="middle" stroke="none">
-                {pkg}
-              </text>
-            </g>
-          )}
+                <circle cx={pin1DotX} cy={pin1DotY} r="4.0" fill="#00e5ff" stroke="none" />
+
+                <text x="0" y="3.5" fill="#00e5ff" fontSize="9.5" fontFamily="monospace" textAnchor="middle" stroke="none">
+                  {pkg}
+                </text>
+              </g>
+            );
+          })()}
 
           {/* Copper Pads */}
           {pads.map((pad, idx) => {
@@ -313,38 +350,74 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
               );
             }
 
-            // Plated Through-Hole (THT) pad with copper annular ring and dark drill aperture
+            // Plated Through-Hole (THT) pad: Pin 1 rect, DIP Pins 2..N horizontal oblong, PGA/TO round
             if (pad.type === 'tht') {
-              const radius = Math.max(2.0, (pad.width * mmToPx) / 2);
-              const drillRadius = radius * 0.56;
+              const padW = Math.max(4.0, pad.width * mmToPx);
+              const padH = Math.max(4.0, pad.height * mmToPx);
+              const minDim = Math.min(padW, padH);
+              const drillRadius = Math.max(1.4, minDim * 0.28);
               const labelStr = String(pad.number);
               const thtFont = isPga
-                ? Math.max(1.9, Math.min(5.8, radius * (labelStr.length >= 3 ? 0.62 : 0.85)))
-                : 9;
+                ? Math.max(1.9, Math.min(5.8, (minDim / 2) * (labelStr.length >= 3 ? 0.62 : 0.85)))
+                : 8.5;
+
+              const isRectTht = pad.shape === 'rect';
+              const isOblongTht = pad.shape === 'oblong' || pad.shape === 'oval';
 
               return (
                 <g key={`pad-${pad.number}-${idx}`}>
-                  <circle cx={px} cy={py} r={radius} fill="#b91c1c" stroke="#f87171" strokeWidth={isPga ? '0.6' : '1.2'} />
-                  <circle cx={px} cy={py} r={drillRadius + (isPga ? 0.45 : 1)} fill="none" stroke="#fecaca" strokeWidth={isPga ? '0.45' : '0.8'} />
-                  <circle cx={px} cy={py} r={drillRadius} fill="#020617" stroke="#0f172a" strokeWidth="0.8" />
+                  {isRectTht ? (
+                    <rect
+                      x={px - padW / 2}
+                      y={py - padH / 2}
+                      width={padW}
+                      height={padH}
+                      rx={1.5}
+                      fill="#dc2626"
+                      stroke="#f87171"
+                      strokeWidth="1.1"
+                    />
+                  ) : isOblongTht ? (
+                    <rect
+                      x={px - padW / 2}
+                      y={py - padH / 2}
+                      width={padW}
+                      height={padH}
+                      rx={Math.min(padW, padH) / 2}
+                      fill="#dc2626"
+                      stroke="#f87171"
+                      strokeWidth="1.1"
+                    />
+                  ) : (
+                    <circle
+                      cx={px}
+                      cy={py}
+                      r={padW / 2}
+                      fill="#b91c1c"
+                      stroke="#f87171"
+                      strokeWidth={isPga ? '0.6' : '1.2'}
+                    />
+                  )}
+                  <circle cx={px} cy={py} r={drillRadius + (isPga ? 0.45 : 1.0)} fill="none" stroke="#fef08a" strokeWidth={isPga ? '0.45' : '0.9'} />
+                  <circle cx={px} cy={py} r={drillRadius} fill="#020617" stroke="#0f172a" strokeWidth="0.75" />
                   <path
-                    d={`M ${px - drillRadius * 0.75} ${py - drillRadius * 0.4} 
-                       A ${drillRadius} ${drillRadius} 0 0 1 ${px + drillRadius * 0.75} ${py - drillRadius * 0.4} 
-                       A ${drillRadius * 0.75} ${drillRadius * 0.75} 0 0 0 ${px - drillRadius * 0.75} ${py - drillRadius * 0.4}`}
+                    d={`M ${px - drillRadius * 0.72} ${py - drillRadius * 0.38} 
+                       A ${drillRadius} ${drillRadius} 0 0 1 ${px + drillRadius * 0.72} ${py - drillRadius * 0.38} 
+                       A ${drillRadius * 0.72} ${drillRadius * 0.72} 0 0 0 ${px - drillRadius * 0.72} ${py - drillRadius * 0.38}`}
                     fill="#1e293b"
                   />
                   {!isPga && (
                     <>
-                      <line x1={px - 2} y1={py} x2={px + 2} y2={py} stroke="#475569" strokeWidth="0.6" />
-                      <line x1={px} y1={py - 2} x2={px} y2={py + 2} stroke="#475569" strokeWidth="0.6" />
+                      <line x1={px - 1.8} y1={py} x2={px + 1.8} y2={py} stroke="#475569" strokeWidth="0.55" />
+                      <line x1={px} y1={py - 1.8} x2={px} y2={py + 1.8} stroke="#475569" strokeWidth="0.55" />
                     </>
                   )}
                   <text
-                    x={px}
-                    y={isPga ? py + thtFont * 0.35 : py + radius + 10}
+                    x={isPga ? px : px + (px < 0 ? -padW / 2 - 9 : padW / 2 + 9)}
+                    y={isPga ? py + thtFont * 0.35 : py + 3}
                     fontSize={thtFont}
                     fontFamily="monospace"
-                    fill={isPga ? '#ffffff' : '#ef4444'}
+                    fill={isPga ? '#ffffff' : '#f87171'}
                     textAnchor="middle"
                     fontWeight="bold"
                   >

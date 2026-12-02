@@ -161,13 +161,14 @@ CRITICAL RULES:
    - If this chip has unequal/irregular pad lengths or shapes, set "hasIrregularPads": true on that package option, list pin numbers of elongated pads in "longPadNumbers", estimate safe DRC-checked "customPads" coordinates (centered at x=0,y=0 in mm with width, height in mm, keeping >=0.15mm gap between pads) if details/drawings allow, and provide a clear "irregularPadWarning" explaining any estimated dimensions.
 6. For each package option in packageOptions, provide accurate datasheet mechanical dimensions in mm:
    - packageName: JEDEC/datasheet name (e.g., "VQFN-15", "LCC-48", "QFN-32", "SOIC-14", "BGA-64")
-   - family: strictly one of "QFN" | "MLF" | "QFP" | "PLCC" | "BGA" | "BGA-ZIGZAG" | "PGA" | "SOIC" | "SOT" | "DIP" | "TSSOP" | "TO"
+   - family: strictly one of "QFN" | "MLF" | "QFP" | "PLCC" | "BGA" | "BGA-ZIGZAG" | "PGA" | "SOIC" | "SOP" | "SOT" | "DIP" | "TSSOP" | "TO"
    - totalPins: integer
    - D: chip body width (mm), E: chip body length (mm), H: thickness (mm)
    - L: nominal pad/lead length (mm), b: nominal pad breadth (mm), e: pitch (mm; 0 if using breadthWidth)
    - breadthWidth: optional 1st-to-last pad center row span (mm)
    - C: opposing pad center span (mm), E2/W: thermal pad width/height (mm) if any
    - isActualChipDimensions: true if L/b represent underside chip terminal dimensions (QFN/MLF datasheet view), false if final PCB land pattern, leaded part, or module.
+7. IPC PAD-TO-PIN SIZING CRITERIA: Keep DIP through-hole pads at 2.54mm pitch (Pin 1 rect + Pins 2..N oblong enlarged pads), SOIC/SOP/SOT pads enlarged relative to lead tips with safe DRC gaps, and QFN/MLF pads using exact lead breadth b + 65%/35% toe-heel rules. Always populate all real manufactured packages across QFN, QFP, BGA, DIP, SOP, SOIC, and SOT when found via datasheet or web search.
 
 Return ONLY valid JSON (no markdown, no explanation) matching this exact schema:
 {
@@ -190,7 +191,7 @@ Return ONLY valid JSON (no markdown, no explanation) matching this exact schema:
   "packageOptions": [
     {
       "packageName": "string",
-      "family": "QFN" | "MLF" | "QFP" | "PLCC" | "BGA" | "BGA-ZIGZAG" | "PGA" | "SOIC" | "SOT" | "DIP" | "TSSOP" | "TO",
+      "family": "QFN" | "MLF" | "QFP" | "PLCC" | "BGA" | "BGA-ZIGZAG" | "PGA" | "SOIC" | "SOP" | "SOT" | "DIP" | "TSSOP" | "TO",
       "totalPins": 14,
       "D": 3.9,
       "E": 8.65,

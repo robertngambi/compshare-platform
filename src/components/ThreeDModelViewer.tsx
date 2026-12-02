@@ -112,6 +112,13 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
   const fam = component.packageSpec?.family;
   const isDip = !isModuleShielded && (pkgUpper.includes('DIP') || pkgUpper.includes('TO-') || fam === 'DIP' || fam === 'TO');
   const isSot = !isModuleShielded && (pkgUpper.includes('SOT') || fam === 'SOT');
+  const isSop =
+    !isModuleShielded &&
+    (fam === 'SOP' ||
+      (pkgUpper.includes('SOP') &&
+        !pkgUpper.includes('TSSOP') &&
+        !pkgUpper.includes('SSOP') &&
+        !pkgUpper.includes('MSOP')));
   const isQfn = !isModuleShielded && (pkgUpper.includes('QFN') || pkgUpper.includes('MLF') || fam === 'QFN' || fam === 'MLF');
   const isQfp =
     !isModuleShielded &&
@@ -262,102 +269,228 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
       pcbGroup.add(pcbDot);
     };
 
-    // Helper: realistic compact black molded epoxy IC body with subtle upper bevel + laser markings
+    // Helper: double-bevel slanted molded epoxy body matching DIP/SOIC/SOP/SOT cross-section (upper & lower slanted walls meeting at waist seam)
+    const createSlantedMoldedBodyGeometry = (
+      waistW: number,
+      waistD: number,
+      bodyH: number,
+      slopeX: number,
+      slopeZ: number
+    ): THREE.BufferGeometry => {
+      const hw = waistW / 2;
+      const hd = waistD / 2;
+      const sx = Math.min(slopeX, hw * 0.25);
+      const sz = Math.min(slopeZ, hd * 0.25);
+      const tw = hw - sx;
+      const td = hd - sz;
+      const yBot = 0;
+      const yMid = bodyH * 0.48;
+      const yTop = bodyH;
+
+      const positions: number[] = [];
+      const uvs: number[] = [];
+      const indices: number[] = [];
+      const geo = new THREE.BufferGeometry();
+      let vertCount = 0;
+
+      const pushQuad = (
+        p0: [number, number, number],
+        p1: [number, number, number],
+        p2: [number, number, number],
+        p3: [number, number, number],
+        uv0: [number, number],
+        uv1: [number, number],
+        uv2: [number, number],
+        uv3: [number, number],
+        matIndex: number
+      ) => {
+        const startIdx = indices.length;
+        positions.push(...p0, ...p1, ...p2, ...p3);
+        uvs.push(...uv0, ...uv1, ...uv2, ...uv3);
+        indices.push(vertCount, vertCount + 1, vertCount + 2, vertCount, vertCount + 2, vertCount + 3);
+        vertCount += 4;
+        geo.addGroup(startIdx, 6, matIndex);
+      };
+
+      // Top face (materialIndex = 2 -> topMat) with exact BoxGeometry +Y UV alignment
+      pushQuad(
+        [-tw, yTop, -td],
+        [-tw, yTop, td],
+        [tw, yTop, td],
+        [tw, yTop, -td],
+        [0, 1],
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        2
+      );
+
+      // Bottom face (materialIndex = 3 -> epoxyBottomMat)
+      pushQuad(
+        [-tw, yBot, td],
+        [-tw, yBot, -td],
+        [tw, yBot, -td],
+        [tw, yBot, td],
+        [0, 1],
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        3
+      );
+
+      // Upper 4 slanted walls (waist -> top)
+      // Front (+Z), Back (-Z), Right (+X), Left (-X)
+      pushQuad([-hw, yMid, hd], [hw, yMid, hd], [tw, yTop, td], [-tw, yTop, td], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([hw, yMid, -hd], [-hw, yMid, -hd], [-tw, yTop, -td], [tw, yTop, -td], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([hw, yMid, hd], [hw, yMid, -hd], [tw, yTop, -td], [tw, yTop, td], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([-hw, yMid, -hd], [-hw, yMid, hd], [-tw, yTop, td], [-tw, yTop, -td], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+
+      // Lower 4 slanted walls (bottom -> waist)
+      pushQuad([-tw, yBot, td], [tw, yBot, td], [hw, yMid, hd], [-hw, yMid, hd], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([tw, yBot, -td], [-tw, yBot, -td], [-hw, yMid, -hd], [hw, yMid, -hd], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([tw, yBot, td], [tw, yBot, -td], [hw, yMid, -hd], [hw, yMid, hd], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+      pushQuad([-tw, yBot, -td], [-tw, yBot, td], [-hw, yMid, hd], [-hw, yMid, -hd], [0, 0], [1, 0], [1, 1], [0, 1], 0);
+
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Helper: solid black molded epoxy IC body (slanted double-bevel or crisp box) + top laser marking
     const addCompactBlackEpoxyBody = (
       bodyW: number,
       bodyH: number,
       bodyD: number,
       bottomY: number,
-      showUCharNotch = false
+      options: boolean | { showUCharNotch?: boolean; slanted?: boolean; slopeRatio?: number } = false
     ) => {
-      const lowerH = bodyH * 0.78;
-      const capH = bodyH * 0.22;
-
-      const lowerMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(bodyW, lowerH, bodyD),
-        [epoxySideMat, epoxySideMat, epoxySideMat, epoxyBottomMat, epoxySideMat, epoxySideMat]
-      );
-      lowerMesh.position.y = bottomY + lowerH / 2;
-      lowerMesh.castShadow = true;
-      chipGroup.add(lowerMesh);
+      const opts =
+        typeof options === 'boolean'
+          ? { showUCharNotch: options, slanted: false, slopeRatio: 0.08 }
+          : {
+              showUCharNotch: Boolean(options.showUCharNotch),
+              slanted: Boolean(options.slanted),
+              slopeRatio: options.slopeRatio ?? 0.08,
+            };
 
       const bodyTex = registerTex(
         createMarkingTexture(component.name, pkg, {
-          bg: '#1c2028',
-          fg: '#f1f5f9',
-          accent: '#94a3b8',
+          bg: '#1e232b',
+          fg: '#f8fafc',
+          accent: '#cbd5e1',
           showPin1Dot: true,
         })
       );
       const topMat = new THREE.MeshStandardMaterial({
         map: bodyTex,
-        roughness: 0.46,
+        roughness: 0.48,
         metalness: 0.16,
       });
 
-      const capMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(bodyW * 0.95, capH, bodyD * 0.95),
+      const slopeX = bodyW * opts.slopeRatio;
+      const slopeZ = bodyD * Math.min(opts.slopeRatio, 0.065);
+      const bodyGeo = opts.slanted
+        ? createSlantedMoldedBodyGeometry(bodyW, bodyD, bodyH, slopeX, slopeZ)
+        : new THREE.BoxGeometry(bodyW, bodyH, bodyD);
+
+      const bodyMesh = new THREE.Mesh(
+        bodyGeo,
         [epoxySideMat, epoxySideMat, topMat, epoxyBottomMat, epoxySideMat, epoxySideMat]
       );
-      capMesh.position.y = bottomY + lowerH + capH / 2;
-      capMesh.castShadow = true;
-      chipGroup.add(capMesh);
+      bodyMesh.position.y = opts.slanted ? bottomY : bottomY + bodyH / 2;
+      bodyMesh.castShadow = true;
+      chipGroup.add(bodyMesh);
 
-      if (showUCharNotch) {
+      if (opts.showUCharNotch) {
+        const frontEdgeZ = opts.slanted ? -(bodyD / 2 - Math.min(slopeZ, (bodyD / 2) * 0.25)) : -bodyD / 2;
         const notchMesh = new THREE.Mesh(
-          new THREE.CylinderGeometry(Math.min(bodyW, bodyD) * 0.12, Math.min(bodyW, bodyD) * 0.12, bodyH * 0.35, 16),
+          new THREE.CylinderGeometry(Math.min(bodyW, bodyD) * 0.11, Math.min(bodyW, bodyD) * 0.11, bodyH * 0.34, 16),
           new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8, metalness: 0.1 })
         );
-        notchMesh.position.set(0, bottomY + bodyH - 0.05, -bodyD / 2 + 0.06);
+        notchMesh.position.set(0, bottomY + bodyH - 0.04, frontEdgeZ + 0.04);
         chipGroup.add(notchMesh);
       }
     };
 
-    // Helper: realistic gull-wing SMD metallic lead sitting onto PCB copper pad (y = 0.024)
+    // Helper: smooth continuous curved gull-wing SMD metallic lead sitting onto PCB copper pad
     const addGullWingLead = (
       side: 'left' | 'right' | 'top' | 'bottom',
       coordAlongSide: number,
       bodyHalfSpan: number,
-      leadLen: number,
+      leadSpanOut: number,
       leadWidth: number,
       bodyCenterY: number
     ) => {
-      const leadThick = 0.045;
-      const shoulderLen = Math.max(0.08, leadLen * 0.28);
-      const footLen = Math.max(0.12, leadLen * 0.46);
-      const footY = 0.038;
-      const dropH = Math.max(0.06, bodyCenterY - footY);
+      const thick = 0.044;
+      const footY = 0.025;
+      const shoulderY = Math.max(footY + 0.12, bodyCenterY);
+      const totalOut = Math.max(0.24, leadSpanOut);
+      const shoulderOut = totalOut * 0.32;
+      const dropOut = totalOut * 0.28;
+      const x0 = -0.06;
+      const x1 = shoulderOut;
+      const x2 = shoulderOut + dropOut;
+      const x3 = totalOut;
 
-      const leadGroup = new THREE.Group();
+      const shape = new THREE.Shape();
+      shape.moveTo(x0, shoulderY + thick / 2);
+      shape.lineTo(x1, shoulderY + thick / 2);
+      shape.quadraticCurveTo(
+        x1 + dropOut * 0.36,
+        shoulderY + thick / 2,
+        (x1 + x2) / 2,
+        (shoulderY + footY) / 2 + thick / 2
+      );
+      shape.quadraticCurveTo(
+        x2 - dropOut * 0.18,
+        footY + thick,
+        x2 + totalOut * 0.06,
+        footY + thick
+      );
+      shape.lineTo(x3, footY + thick);
+      shape.lineTo(x3, footY);
+      shape.lineTo(x2, footY);
+      shape.quadraticCurveTo(
+        x2 - dropOut * 0.36,
+        footY,
+        (x1 + x2) / 2,
+        (shoulderY + footY) / 2 - thick / 2
+      );
+      shape.quadraticCurveTo(
+        x1 + dropOut * 0.18,
+        shoulderY - thick / 2,
+        x1 - 0.02,
+        shoulderY - thick / 2
+      );
+      shape.lineTo(x0, shoulderY - thick / 2);
+      shape.closePath();
 
-      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(shoulderLen, leadThick, leadWidth), leadMat);
-      shoulder.position.set(bodyHalfSpan + shoulderLen / 2 - 0.02, bodyCenterY, 0);
-      leadGroup.add(shoulder);
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: leadWidth,
+        bevelEnabled: false,
+        curveSegments: 8,
+      });
+      geo.translate(bodyHalfSpan, 0, -leadWidth / 2);
 
-      const legLen = Math.hypot(dropH, Math.max(0.06, leadLen * 0.24));
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(leadThick, legLen, leadWidth), leadMat);
-      leg.position.set(bodyHalfSpan + shoulderLen + leadLen * 0.11, footY + dropH / 2, 0);
-      leg.rotation.z = 0.42;
-      leadGroup.add(leg);
-
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(footLen, leadThick, leadWidth), leadMat);
-      foot.position.set(bodyHalfSpan + shoulderLen + leadLen * 0.18 + footLen / 2, footY, 0);
-      leadGroup.add(foot);
+      const leadMesh = new THREE.Mesh(geo, leadMat);
+      leadMesh.castShadow = true;
 
       if (side === 'right') {
-        leadGroup.position.z = coordAlongSide;
+        leadMesh.position.z = coordAlongSide;
       } else if (side === 'left') {
-        leadGroup.rotation.y = Math.PI;
-        leadGroup.position.z = coordAlongSide;
+        leadMesh.rotation.y = Math.PI;
+        leadMesh.position.z = coordAlongSide;
       } else if (side === 'bottom') {
-        leadGroup.rotation.y = -Math.PI / 2;
-        leadGroup.position.x = coordAlongSide;
+        leadMesh.rotation.y = -Math.PI / 2;
+        leadMesh.position.x = coordAlongSide;
       } else {
-        leadGroup.rotation.y = Math.PI / 2;
-        leadGroup.position.x = coordAlongSide;
+        leadMesh.rotation.y = Math.PI / 2;
+        leadMesh.position.x = coordAlongSide;
       }
 
-      chipGroup.add(leadGroup);
+      chipGroup.add(leadMesh);
     };
 
     if (isModuleShielded) {
@@ -414,37 +547,29 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
 
       const shieldMetalMat = new THREE.MeshStandardMaterial({
         color: 0xcbd5e1,
-        metalness: 0.9,
+        metalness: 0.88,
         roughness: 0.24,
       });
-      const shieldRim = new THREE.Mesh(
-        new THREE.BoxGeometry(bodyW * 0.9, canH * 0.82, bodyD * 0.9),
-        shieldMetalMat
-      );
-      shieldRim.position.y = 0.025 + modulePcbH + (canH * 0.82) / 2;
-      shieldRim.castShadow = true;
-      chipGroup.add(shieldRim);
-
       const topTex = registerTex(
         createMarkingTexture(component.name, `${pkg} MODULE`, {
           bg: '#cbd5e1',
-          fg: '#1e293b',
+          fg: '#0f172a',
           accent: '#334155',
           showPin1Dot: true,
         })
       );
       const shieldLidMat = new THREE.MeshStandardMaterial({
         map: topTex,
-        metalness: 0.85,
-        roughness: 0.28,
+        metalness: 0.84,
+        roughness: 0.26,
       });
-      const shieldLid = new THREE.Mesh(
-        new THREE.BoxGeometry(bodyW * 0.83, canH * 0.2, bodyD * 0.83),
+      const shieldCan = new THREE.Mesh(
+        new THREE.BoxGeometry(bodyW * 0.9, canH, bodyD * 0.9),
         [shieldMetalMat, shieldMetalMat, shieldLidMat, shieldMetalMat, shieldMetalMat, shieldMetalMat]
       );
-      shieldLid.position.y = 0.025 + modulePcbH + canH * 0.82 + (canH * 0.2) / 2;
-      shieldLid.castShadow = true;
-      chipGroup.add(shieldLid);
+      shieldCan.position.y = 0.025 + modulePcbH + canH / 2;
+      shieldCan.castShadow = true;
+      chipGroup.add(shieldCan);
     } else if (isBgaCpuX64) {
       // =========================================================================
       // 64-BIT / x64 CPU BGA on Green Reference PCB Footprint
@@ -497,26 +622,30 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
       triPin1.position.set(-bodyW / 2 + 0.22, subLiftY + subH + 0.008, -bodyD / 2 + 0.22);
       chipGroup.add(triPin1);
 
-      const dieH = Math.max(0.12, bodyH * 0.56);
+      const dieH = Math.max(0.14, bodyH * 0.58);
       const dieTex = registerTex(
-        createMarkingTexture(component.name, 'x64 CPU DIE', {
-          bg: '#0f172a',
-          fg: '#cbd5e1',
-          accent: '#38bdf8',
-          showPin1Dot: false,
-          gridLines: true,
+        createMarkingTexture(component.name, `${pkg} x64 CPU`, {
+          bg: '#181c22',
+          fg: '#f1f5f9',
+          accent: '#94a3b8',
+          showPin1Dot: true,
         })
       );
-      const siliconDieMat = new THREE.MeshPhysicalMaterial({
+      const blackChipTopMat = new THREE.MeshStandardMaterial({
         map: dieTex,
-        color: 0x334155,
-        metalness: 0.82,
-        roughness: 0.14,
-        clearcoat: 0.88,
-        clearcoatRoughness: 0.08,
+        roughness: 0.45,
+        metalness: 0.16,
+      });
+      const blackChipSideMat = new THREE.MeshStandardMaterial({
+        color: 0x181c22,
+        roughness: 0.48,
+        metalness: 0.16,
       });
 
-      const cpuDie = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.56, dieH, bodyD * 0.56), siliconDieMat);
+      const cpuDie = new THREE.Mesh(
+        new THREE.BoxGeometry(bodyW * 0.62, dieH, bodyD * 0.62),
+        [blackChipSideMat, blackChipSideMat, blackChipTopMat, epoxyBottomMat, blackChipSideMat, blackChipSideMat]
+      );
       cpuDie.position.y = subLiftY + subH + dieH / 2;
       cpuDie.castShadow = true;
       chipGroup.add(cpuDie);
@@ -608,17 +737,8 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
         });
       }
 
-      // Dark charcoal BT interposer rim + compact matte-black epoxy overmold body (NO extra substrate PCB inside chip)
-      const interposerH = Math.max(0.06, bodyH * 0.22);
-      const interposer = new THREE.Mesh(
-        new THREE.BoxGeometry(bodyW, interposerH, bodyD),
-        new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5, metalness: 0.2 })
-      );
-      interposer.position.y = liftY + interposerH / 2;
-      interposer.castShadow = true;
-      chipGroup.add(interposer);
-
-      addCompactBlackEpoxyBody(bodyW * 0.98, Math.max(0.2, bodyH * 0.78), bodyD * 0.98, liftY + interposerH, false);
+      // Single solid black compact package on solder balls / pins (NO extra PCB or stepped top layer)
+      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, liftY, false);
     } else if (isQfn) {
       // =========================================================================
       // QFN / VQFN / MLF — COMPACT BLACK PART SITTING ON GREEN PCB FOOTPRINT
@@ -713,120 +833,256 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
           : pz < 0
           ? 'top'
           : 'bottom';
-        const leadLen = Math.max(0.24, Math.min(0.55, isHorizSide ? pw * 0.72 : ph * 0.72));
-        const leadW = Math.max(0.055, Math.min(0.2, isHorizSide ? ph * 0.85 : pw * 0.85));
+        const sideHalf = isHorizSide ? bodyW / 2 : bodyD / 2;
+        const padOuterEdge = isHorizSide ? Math.abs(px) + pw * 0.44 : Math.abs(pz) + ph * 0.44;
+        const leadSpanOut = Math.max(0.24, padOuterEdge - sideHalf);
+        const leadW = Math.max(0.055, Math.min(0.2, isHorizSide ? ph * 0.82 : pw * 0.82));
 
         addGullWingLead(
           side,
-          isHorizSide ? (side === 'right' ? pz : -pz) : side === 'bottom' ? px : -px,
-          isHorizSide ? bodyW / 2 : bodyD / 2,
-          leadLen,
+          isHorizSide ? pz : px,
+          sideHalf,
+          leadSpanOut,
           leadW,
-          0.14 + bodyH * 0.45
+          0.12 + bodyH * 0.46
         );
       });
 
-      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, 0.14, false);
+      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, 0.14, { slanted: true, slopeRatio: 0.045 });
     } else if (isDip) {
       // =========================================================================
-      // DIP / THROUGH-HOLE — COMPACT BLACK PART + PINS SITTING ON GREEN PCB FOOTPRINT
+      // DIP / THROUGH-HOLE — SLANTED BLACK BODY + STEPPED WIDE-SHOULDER PINS ON GREEN PCB
       // =========================================================================
+      const isToPkg = pkgUpper.includes('TO-') || component.packageSpec?.family === 'TO';
       const D = dims?.D ?? 6.35;
       const E = dims?.E ?? 9.5;
+      const H = dims?.H ?? 3.4;
       const s = 3.2 / Math.max(D, E, 4.0);
-      const bodyW = Math.max(1.5, D * s * 0.88);
-      const bodyD = Math.max(2.2, E * s);
-      const bodyH = 0.78;
+      const bodyW = Math.max(1.55, D * s * 0.88);
+      const bodyD = Math.max(2.15, E * s * 0.96);
+      const bodyH = isToPkg ? 0.78 : Math.max(0.86, Math.min(1.18, H * s * 0.92));
+      const bottomY = 0.24;
+      const waistY = bottomY + bodyH * 0.48;
 
       const pads = component.pads || [];
       const maxPadX = Math.max(D / 2 + 1.0, ...pads.map(p => Math.abs(p.x) + p.width / 2));
       const maxPadZ = Math.max(E / 2 + 0.8, ...pads.map(p => Math.abs(p.y) + p.height / 2));
       addGreenPcbBoard(Math.max(4.8, maxPadX * 2 * s + 1.0), Math.max(4.6, maxPadZ * 2 * s + 1.0));
 
+      const silkHalfW =
+        !isToPkg && pads.length > 0
+          ? Math.min(bodyW / 2 + 0.12, Math.min(...pads.map(p => Math.abs(p.x) * s - (p.width * s) / 2)) - 0.06)
+          : bodyW / 2 + 0.18;
+      const silkHalfD = Math.max(bodyD / 2 + 0.08, ...pads.map(p => Math.abs(p.y) * s + (p.height * s) / 2 + 0.06));
+      const notchW = Math.min(0.32, silkHalfW * 0.42);
       const silkPts: THREE.Vector3[] = [
-        new THREE.Vector3(-bodyW / 2 - 0.18, 0.015, -bodyD / 2 - 0.1),
-        new THREE.Vector3(-0.32, 0.015, -bodyD / 2 - 0.1),
-        new THREE.Vector3(0, 0.015, -bodyD / 2 + 0.22),
-        new THREE.Vector3(0.32, 0.015, -bodyD / 2 - 0.1),
-        new THREE.Vector3(bodyW / 2 + 0.18, 0.015, -bodyD / 2 - 0.1),
-        new THREE.Vector3(bodyW / 2 + 0.18, 0.015, bodyD / 2 + 0.1),
-        new THREE.Vector3(-bodyW / 2 - 0.18, 0.015, bodyD / 2 + 0.1),
-        new THREE.Vector3(-bodyW / 2 - 0.18, 0.015, -bodyD / 2 - 0.1),
+        new THREE.Vector3(-silkHalfW, 0.015, -silkHalfD),
+        new THREE.Vector3(-notchW, 0.015, -silkHalfD),
+        new THREE.Vector3(0, 0.015, -silkHalfD + notchW * 0.75),
+        new THREE.Vector3(notchW, 0.015, -silkHalfD),
+        new THREE.Vector3(silkHalfW, 0.015, -silkHalfD),
+        new THREE.Vector3(silkHalfW, 0.015, silkHalfD),
+        new THREE.Vector3(-silkHalfW, 0.015, silkHalfD),
+        new THREE.Vector3(-silkHalfW, 0.015, -silkHalfD),
       ];
       pcbGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(silkPts), silkLineMat));
 
-      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.11, 16), silkDotMat);
+      const dot = new THREE.Mesh(new THREE.CircleGeometry(0.1, 16), silkDotMat);
       dot.rotation.x = -Math.PI / 2;
-      dot.position.set(-bodyW / 2 - 0.45, 0.02, -bodyD / 2 + 0.35);
+      dot.position.set(-silkHalfW + 0.22, 0.02, -silkHalfD + 0.26);
       pcbGroup.add(dot);
 
-      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, 0.24, true);
+      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, bottomY, {
+        showUCharNotch: !isToPkg,
+        slanted: !isToPkg,
+        slopeRatio: 0.08,
+      });
 
-      const pinPositions =
+      const addOblongPcbPad = (px: number, pz: number, pw: number, ph: number, yPos: number) => {
+        const radius = Math.min(pw, ph) / 2;
+        const straight = Math.max(0.01, pw - ph);
+        const padShape = new THREE.Shape();
+        padShape.absarc(straight / 2, 0, radius, -Math.PI / 2, Math.PI / 2, false);
+        padShape.absarc(-straight / 2, 0, radius, Math.PI / 2, (Math.PI * 3) / 2, false);
+        padShape.closePath();
+        const padGeo = new THREE.ExtrudeGeometry(padShape, {
+          depth: 0.024,
+          bevelEnabled: false,
+          curveSegments: 14,
+        });
+        padGeo.rotateX(Math.PI / 2);
+        const mesh = new THREE.Mesh(padGeo, goldPadMat);
+        mesh.position.set(px, yPos + 0.012, pz);
+        pcbGroup.add(mesh);
+      };
+
+      const addSteppedDipPin = (posX: number, posZ: number, padHWorld: number) => {
+        const sign = posX >= 0 ? 1 : -1;
+        const legX = Math.abs(posX);
+        const bodyHalfX = bodyW / 2;
+        const collarW = Math.min(0.42, Math.max(0.28, padHWorld * 0.56));
+        const collarHalfW = collarW / 2;
+        const legHalfW = collarHalfW * 0.44;
+        const pinThick = 0.052;
+
+        // 1. Curved upper shoulder emerging from body waist seam down to vertical knee
+        const kneeY = Math.max(bottomY + 0.05, waistY - 0.14);
+        const shoulderLen = Math.max(0.14, legX - bodyHalfX + 0.04);
+        const sx0 = bodyHalfX - 0.04;
+        const sx1 = legX;
+
+        const shoulderShape = new THREE.Shape();
+        shoulderShape.moveTo(sx0, waistY + pinThick * 0.52);
+        shoulderShape.lineTo(sx0 + shoulderLen * 0.35, waistY + pinThick * 0.52);
+        shoulderShape.quadraticCurveTo(sx1 + pinThick * 0.52, waistY + pinThick * 0.52, sx1 + pinThick * 0.52, kneeY);
+        shoulderShape.lineTo(sx1 - pinThick * 0.48, kneeY);
+        shoulderShape.quadraticCurveTo(sx1 - pinThick * 0.48, waistY - pinThick * 0.48, sx0 + shoulderLen * 0.25, waistY - pinThick * 0.48);
+        shoulderShape.lineTo(sx0, waistY - pinThick * 0.48);
+        shoulderShape.closePath();
+
+        const shoulderGeo = new THREE.ExtrudeGeometry(shoulderShape, {
+          depth: collarW,
+          bevelEnabled: false,
+          curveSegments: 8,
+        });
+        shoulderGeo.translate(0, 0, -collarHalfW);
+        const shoulderMesh = new THREE.Mesh(shoulderGeo, leadMat);
+        shoulderMesh.castShadow = true;
+        if (sign < 0) shoulderMesh.scale.x = -1;
+        shoulderMesh.position.z = posZ;
+        chipGroup.add(shoulderMesh);
+
+        // 2. Stepped flat vertical pin blade in (Z, Y) extruded across pinThick along X: wide upper collar -> 45-deg taper -> narrow THT leg
+        const stepTopY = Math.max(0.15, kneeY - 0.18);
+        const stepBotY = Math.max(0.08, stepTopY - 0.075);
+        const legBottomY = -0.5;
+        const tipY = -0.58;
+
+        const bladeShape = new THREE.Shape();
+        bladeShape.moveTo(-collarHalfW, kneeY + 0.02);
+        bladeShape.lineTo(collarHalfW, kneeY + 0.02);
+        bladeShape.lineTo(collarHalfW, stepTopY);
+        bladeShape.lineTo(legHalfW, stepBotY);
+        bladeShape.lineTo(legHalfW, legBottomY);
+        bladeShape.lineTo(legHalfW * 0.42, tipY);
+        bladeShape.lineTo(-legHalfW * 0.42, tipY);
+        bladeShape.lineTo(-legHalfW, legBottomY);
+        bladeShape.lineTo(-legHalfW, stepBotY);
+        bladeShape.lineTo(-collarHalfW, stepTopY);
+        bladeShape.closePath();
+
+        const bladeGeo = new THREE.ExtrudeGeometry(bladeShape, {
+          depth: pinThick,
+          bevelEnabled: false,
+          curveSegments: 4,
+        });
+        bladeGeo.translate(0, 0, -pinThick / 2);
+        bladeGeo.rotateY(Math.PI / 2);
+
+        const bladeMesh = new THREE.Mesh(bladeGeo, leadMat);
+        bladeMesh.castShadow = true;
+        bladeMesh.position.set(posX, 0, posZ);
+        chipGroup.add(bladeMesh);
+      };
+
+      const pinEntries =
         pads.length > 0
-          ? pads.map(p => ({ x: p.x * s, z: p.y * s }))
-          : [-1.35, -0.45, 0.45, 1.35].flatMap(z => [
-              { x: -1.5, z },
-              { x: 1.5, z },
+          ? pads.map(p => ({ x: p.x * s, z: p.y * s, w: p.width * s, h: p.height * s, shape: p.shape }))
+          : [-1.35, -0.45, 0.45, 1.35].flatMap((z, idx) => [
+              { x: -1.5, z, w: 0.72, h: 0.52, shape: idx === 0 ? ('rect' as const) : ('oblong' as const) },
+              { x: 1.5, z, w: 0.72, h: 0.52, shape: 'oblong' as const },
             ]);
 
-      pinPositions.forEach(pos => {
-        const sign = pos.x >= 0 ? 1 : -1;
-        const padRing = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.025, 20), goldPadMat);
-        padRing.position.set(pos.x, 0.012, pos.z);
-        pcbGroup.add(padRing);
+      pinEntries.forEach(pos => {
+        const minPad = Math.min(pos.w, pos.h);
+        const drillR = Math.max(0.095, minPad * 0.27);
 
-        const drill = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.03, 16), drillMat);
+        if (pos.shape === 'rect') {
+          const topPad = new THREE.Mesh(new THREE.BoxGeometry(pos.w, 0.024, pos.h), goldPadMat);
+          topPad.position.set(pos.x, 0.012, pos.z);
+          pcbGroup.add(topPad);
+          const botPad = new THREE.Mesh(new THREE.BoxGeometry(pos.w, 0.024, pos.h), goldPadMat);
+          botPad.position.set(pos.x, -0.21, pos.z);
+          pcbGroup.add(botPad);
+        } else if (pos.shape === 'oblong' || pos.shape === 'oval') {
+          addOblongPcbPad(pos.x, pos.z, pos.w, pos.h, 0.012);
+          addOblongPcbPad(pos.x, pos.z, pos.w, pos.h, -0.21);
+        } else {
+          const topPad = new THREE.Mesh(new THREE.CylinderGeometry(pos.w / 2, pos.w / 2, 0.024, 20), goldPadMat);
+          topPad.position.set(pos.x, 0.012, pos.z);
+          pcbGroup.add(topPad);
+          const botPad = new THREE.Mesh(new THREE.CylinderGeometry(pos.w / 2, pos.w / 2, 0.024, 20), goldPadMat);
+          botPad.position.set(pos.x, -0.21, pos.z);
+          pcbGroup.add(botPad);
+        }
+
+        const drill = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, 0.032, 16), drillMat);
         drill.position.set(pos.x, 0.015, pos.z);
         pcbGroup.add(drill);
 
-        const bottomPad = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.025, 20), goldPadMat);
-        bottomPad.position.set(pos.x, -0.21, pos.z);
-        pcbGroup.add(bottomPad);
-
-        const solderFillet = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.15, 16), solderMat);
+        const solderFillet = new THREE.Mesh(new THREE.ConeGeometry(Math.max(0.16, drillR * 1.65), 0.14, 16), solderMat);
         solderFillet.rotation.x = Math.PI;
         solderFillet.position.set(pos.x, -0.27, pos.z);
         pcbGroup.add(solderFillet);
 
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 1.0, 0.15), leadMat);
-        leg.position.set(pos.x, 0.04, pos.z);
-        leg.castShadow = true;
-        chipGroup.add(leg);
-
-        const pinTip = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.12, 4), leadMat);
-        pinTip.rotation.x = Math.PI;
-        pinTip.position.set(pos.x, -0.5, pos.z);
-        chipGroup.add(pinTip);
-
-        const shoulderW = Math.max(0.16, Math.abs(pos.x) - bodyW / 2 + 0.1);
-        const shoulder = new THREE.Mesh(new THREE.BoxGeometry(shoulderW, 0.09, 0.17), leadMat);
-        shoulder.position.set(
-          sign * (bodyW / 2 + shoulderW / 2 - 0.05),
-          0.54,
-          pos.z
-        );
-        shoulder.castShadow = true;
-        chipGroup.add(shoulder);
+        if (isToPkg) {
+          const sign = pos.x >= 0 ? 1 : -1;
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.0, 0.13), leadMat);
+          leg.position.set(pos.x, 0.04, pos.z);
+          leg.castShadow = true;
+          chipGroup.add(leg);
+          const shoulderW = Math.max(0.16, Math.abs(pos.x) - bodyW / 2 + 0.1);
+          const shoulder = new THREE.Mesh(new THREE.BoxGeometry(shoulderW, 0.09, 0.15), leadMat);
+          shoulder.position.set(sign * (bodyW / 2 + shoulderW / 2 - 0.05), 0.54, pos.z);
+          chipGroup.add(shoulder);
+        } else {
+          addSteppedDipPin(pos.x, pos.z, pos.h);
+        }
       });
     } else {
       // =========================================================================
-      // SOIC / SOT / TSSOP — COMPACT BLACK PART SITTING ON GREEN PCB FOOTPRINT
+      // SOP / SOIC / SOT / TSSOP — THICKER SLANTED DOUBLE-BEVEL BODY + GULL-WING LEADS ON GREEN PCB
       // =========================================================================
-      const D = dims?.D ?? (isSot ? 1.6 : 3.9);
-      const E = dims?.E ?? (isSot ? 2.9 : 4.9);
-      const H = dims?.H ?? (isSot ? 1.1 : 1.5);
+      const D = dims?.D ?? (isSot ? 1.6 : isSop ? 5.2 : 3.9);
+      const E = dims?.E ?? (isSot ? 2.9 : isSop ? 5.2 : 4.9);
+      const H = dims?.H ?? (isSot ? 1.1 : isSop ? 1.75 : 1.65);
       const s = 2.8 / Math.max(D, E, 2.5);
-      const bodyW = Math.max(1.15, D * s);
-      const bodyD = Math.max(1.4, E * s);
-      const bodyH = Math.max(0.36, H * s * 0.72);
-
       const pads = (component.pads || []).filter(p => !p.isThermalPad);
-      const maxPadX = Math.max(D / 2 + 0.8, ...pads.map(p => Math.abs(p.x) + p.width / 2));
+      const outerLeadZSpan =
+        pads.length > 0 ? Math.max(...pads.map(p => Math.abs(p.y) * s + Math.min(0.14, (p.height * s) * 0.45))) : 0.72;
+      const bodyW = Math.max(1.15, D * s);
+      const bodyD = Math.max(outerLeadZSpan * 2 + 0.24, E * s * 0.88);
+      const bodyH = Math.max(0.66, H * s * (isSot ? 1.2 : isSop ? 1.12 : 1.18));
+      const bottomY = 0.08;
+      const waistY = bottomY + bodyH * 0.48;
+
+      const maxPadX = Math.max(D / 2 + 0.9, ...pads.map(p => Math.abs(p.x) + p.width / 2));
       const maxPadZ = Math.max(E / 2 + 0.6, ...pads.map(p => Math.abs(p.y) + p.height / 2));
 
-      addGreenPcbBoard(Math.max(3.6, maxPadX * 2 * s + 1.0), Math.max(3.4, maxPadZ * 2 * s + 1.0));
-      addSilkscreenBrackets(bodyW, bodyD, 0.25);
+      addGreenPcbBoard(Math.max(3.8, maxPadX * 2 * s + 1.0), Math.max(3.6, maxPadZ * 2 * s + 1.0));
+
+      const silkHalfW =
+        pads.length > 0
+          ? Math.max(0.42, Math.min(bodyW / 2, Math.min(...pads.map(p => Math.abs(p.x) * s - (p.width * s) / 2)) - 0.06))
+          : bodyW / 2;
+      const silkHalfD = Math.max(bodyD / 2, maxPadZ * s + 0.08);
+      const notchW = Math.min(0.24, silkHalfW * 0.42);
+      const smtSilkPts: THREE.Vector3[] = [
+        new THREE.Vector3(-silkHalfW, 0.015, -silkHalfD),
+        new THREE.Vector3(-notchW, 0.015, -silkHalfD),
+        new THREE.Vector3(0, 0.015, -silkHalfD + notchW * 0.75),
+        new THREE.Vector3(notchW, 0.015, -silkHalfD),
+        new THREE.Vector3(silkHalfW, 0.015, -silkHalfD),
+        new THREE.Vector3(silkHalfW, 0.015, silkHalfD),
+        new THREE.Vector3(-silkHalfW, 0.015, silkHalfD),
+        new THREE.Vector3(-silkHalfW, 0.015, -silkHalfD),
+      ];
+      pcbGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(smtSilkPts), silkLineMat));
+
+      const smtDot = new THREE.Mesh(new THREE.CircleGeometry(0.09, 16), silkDotMat);
+      smtDot.rotation.x = -Math.PI / 2;
+      smtDot.position.set(-(maxPadX * s) - 0.22, 0.018, pads[0] ? pads[0].y * s : -bodyD / 2 + 0.28);
+      pcbGroup.add(smtDot);
 
       if (pads.length > 0) {
         pads.forEach(pad => {
@@ -840,15 +1096,16 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
           pcbGroup.add(padMesh);
 
           const side: 'left' | 'right' = px < 0 ? 'left' : 'right';
-          const leadLen = Math.max(0.28, Math.min(0.55, pw * 0.55));
-          const leadW = Math.max(0.11, Math.min(0.24, ph * 0.72));
+          const padOuterEdge = Math.abs(px) + pw * 0.44;
+          const leadSpanOut = Math.max(0.32, padOuterEdge - bodyW / 2);
+          const leadW = Math.max(0.12, Math.min(0.24, ph * 0.64));
           addGullWingLead(
             side,
-            side === 'right' ? pz : -pz,
+            pz,
             bodyW / 2,
-            leadLen,
+            leadSpanOut,
             leadW,
-            0.12 + bodyH * 0.48
+            waistY
           );
         });
       } else {
@@ -856,20 +1113,20 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
         const zSpacing = (bodyD * 0.72) / Math.max(1, leadsPerSide - 1);
         for (let i = 0; i < leadsPerSide; i++) {
           const zPos = -((leadsPerSide - 1) * zSpacing) / 2 + i * zSpacing;
-          const padL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.025, 0.24), goldPadMat);
-          padL.position.set(-(bodyW / 2 + 0.35), 0.012, zPos);
+          const padL = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.025, 0.28), goldPadMat);
+          padL.position.set(-(bodyW / 2 + 0.38), 0.012, zPos);
           pcbGroup.add(padL);
 
-          const padR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.025, 0.24), goldPadMat);
-          padR.position.set(bodyW / 2 + 0.35, 0.012, zPos);
+          const padR = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.025, 0.28), goldPadMat);
+          padR.position.set(bodyW / 2 + 0.38, 0.012, zPos);
           pcbGroup.add(padR);
 
-          addGullWingLead('left', -zPos, bodyW / 2, 0.4, 0.16, 0.12 + bodyH * 0.48);
-          addGullWingLead('right', zPos, bodyW / 2, 0.4, 0.16, 0.12 + bodyH * 0.48);
+          addGullWingLead('left', zPos, bodyW / 2, 0.56, 0.18, waistY);
+          addGullWingLead('right', zPos, bodyW / 2, 0.56, 0.18, waistY);
         }
       }
 
-      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, 0.12, false);
+      addCompactBlackEpoxyBody(bodyW, bodyH, bodyD, bottomY, { slanted: true, slopeRatio: 0.085 });
     }
 
     // Default isometric angle tilt
@@ -1003,7 +1260,7 @@ export const ThreeDModelViewer: React.FC<ThreeDModelViewerProps> = ({ component 
       }
       renderer.dispose();
     };
-  }, [component, isDip, isSot, isQfn, isQfp, isBga, isPga, isModuleShielded, isBgaBareDie, isBgaCpuX64, pkg]);
+  }, [component, isDip, isSot, isSop, isQfn, isQfp, isBga, isPga, isModuleShielded, isBgaBareDie, isBgaCpuX64, pkg]);
 
   const handleZoom = (inOut: 'in' | 'out') => {
     if (!controlsRef.current) return;

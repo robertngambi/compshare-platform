@@ -29,6 +29,7 @@ import {
   INITIAL_CHAT_MESSAGES,
 } from './utils/defaultData';
 import {
+  CAD_EXTENSIONS,
   detectCADFormat,
   formatFileSize,
   downloadBlob,
@@ -79,17 +80,46 @@ export default function App() {
       const saved = localStorage.getItem('compshare_components');
       if (!saved) return INITIAL_COMPONENTS;
       const parsed: ElectronicComponent[] = JSON.parse(saved);
-      return parsed.map(c => ({
-        ...c,
-        sourceSoftware:
-          c.sourceSoftware === 'Neutral Standard (STEP/Gerber)'
-            ? 'CompShare Format (.csf)'
-            : c.sourceSoftware,
-        destinationSoftware:
-          c.destinationSoftware === 'Neutral Standard (STEP/Gerber)'
-            ? 'CompShare Format (.csf)'
-            : c.destinationSoftware,
-      }));
+      return parsed.map(c => {
+        const pkgUpper = (c.packageType || '').toUpperCase();
+        const shouldRefreshPads =
+          pkgUpper === 'SOIC-8' ||
+          pkgUpper === 'SOIC-8N' ||
+          pkgUpper === 'SOP-8' ||
+          pkgUpper === 'SOT-23-6' ||
+          pkgUpper === 'SOT-363' ||
+          pkgUpper === 'SOT-323' ||
+          pkgUpper === 'SOT-223' ||
+          pkgUpper === 'MSOP-8' ||
+          pkgUpper === 'TSSOP-8' ||
+          pkgUpper === 'TSSOP-14' ||
+          (pkgUpper === 'DIP-8' && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
+        const refreshedSpec = shouldRefreshPads ? findPackageInLibrary(pkgUpper) : undefined;
+        const normalizedFileName =
+          c.fileName && c.fileName.toLowerCase().endsWith('.dpif')
+            ? c.fileName.replace(/\.dpif$/i, '.pdif')
+            : c.fileName;
+
+        return {
+          ...c,
+          fileName: normalizedFileName,
+          sourceSoftware:
+            c.sourceSoftware === 'Neutral Standard (STEP/Gerber)'
+              ? 'CompShare Format (.csf)'
+              : c.sourceSoftware,
+          destinationSoftware:
+            c.destinationSoftware === 'Neutral Standard (STEP/Gerber)'
+              ? 'CompShare Format (.csf)'
+              : c.destinationSoftware,
+          ...(refreshedSpec
+            ? {
+                pads: refreshedSpec.pads,
+                packageSpec: refreshedSpec,
+                drcReport: refreshedSpec.drc,
+              }
+            : {}),
+        };
+      });
     } catch {
       return INITIAL_COMPONENTS;
     }
@@ -404,10 +434,7 @@ export default function App() {
             );
 
         const taxConv = resolveComponentTaxonomy({ name: cleanName, packageType: pkg });
-        const targetExt =
-          selectedTargetFormat === 'CompShare Format (.csf)'
-            ? 'csf'
-            : selectedTargetFormat.toLowerCase().slice(0, 3);
+        const targetExt = (CAD_EXTENSIONS[selectedTargetFormat]?.[0] || '.txt').replace(/^\./, '');
         const compObj: ElectronicComponent = {
           id: `comp_conv_${Date.now()}_${idx}`,
           name: cleanName,

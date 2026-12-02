@@ -21,7 +21,7 @@ import {
   PinDefinition,
   StoredPackageDefinition,
 } from '../types';
-import { CAD_SOFTWARE_LIST } from '../utils/converterEngine';
+import { CAD_EXTENSIONS, CAD_SOFTWARE_LIST } from '../utils/converterEngine';
 import {
   ChipInputParams,
   computeSuggestedDrcFix,
@@ -377,14 +377,7 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
       });
     }
 
-    const ext =
-      selectedOutputSoftware === 'CompShare Format (.csf)'
-        ? 'csf'
-        : selectedOutputSoftware === 'KiCad'
-        ? 'kicad_sym'
-        : selectedOutputSoftware === 'Proteus professional'
-        ? 'dpif'
-        : 'lib';
+    const ext = (CAD_EXTENSIONS[selectedOutputSoftware]?.[0] || '.txt').replace(/^\./, '');
 
     const finalizedComponent: ElectronicComponent = {
       ...stagedNeutralComp,

@@ -98,7 +98,7 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
           ref={fileInputRef}
           onChange={handleFileInputChange}
           multiple
-          accept=".zip,.csf,.dpif,.kicad_sym,.kicad_mod,.SchLib,.PcbLib,.lbr,.json,.step,.stp,.gcode,.ecad,.lib,.asc"
+          accept=".zip,.csf,.pdif,.dpif,.kicad_sym,.kicad_mod,.SchLib,.PcbLib,.lbr,.json,.step,.stp,.asc,.edf,.dsl,.fzp,.lib"
           className="hidden"
         />
 
@@ -122,7 +122,7 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
         </div>
 
         <p className="text-[10px] sm:text-[11px] text-gray-600 mt-2 text-center max-w-sm sm:max-w-md">
-          Upload up to 5 zipped component archives or raw ECAD files (.csf, .dpif, .kicad_sym, .lbr, .SchLib, etc.)
+          Upload up to 5 zipped component archives or raw ECAD files (.csf, .pdif, .kicad_sym, .lbr, .SchLib, etc.)
         </p>
 
         {/* Quick Sample Presets for Fast Mobile & Desktop Testing */}
@@ -133,10 +133,10 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
           </span>
           <div className="flex flex-wrap justify-center gap-1.5">
             <button
-              onClick={() => handleLoadSampleFile('TPS6170A_Boost', 'dpif', 516812)}
+              onClick={() => handleLoadSampleFile('TPS6170A_Boost', 'pdif', 516812)}
               className="px-2 py-0.5 bg-white hover:bg-blue-50 border border-gray-400 rounded text-[11px] font-mono text-gray-800 transition shadow-2xs"
             >
-              + TPS6170A.dpif (Proteus)
+              + TPS6170A.pdif (Proteus)
             </button>
             <button
               onClick={() => handleLoadSampleFile('ESP8205H_MOSFET', 'kicad_sym', 410931)}
@@ -170,7 +170,7 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
             </button>
           </div>
           <ol className="list-decimal pl-4 space-y-1 text-[11px] leading-relaxed text-blue-900">
-            <li><strong>Ingest:</strong> Extracts uploaded `.zip` archives or raw software files (Proteus `.dpif`, KiCad `.kicad_sym`, Altium `.SchLib`, EAGLE `.lbr`, etc.).</li>
+            <li><strong>Ingest:</strong> Extracts uploaded `.zip` archives or raw software files (Proteus `.pdif`, KiCad `.kicad_sym`, Altium `.SchLib`, EAGLE `.lbr`, etc.).</li>
             <li><strong>Normalize to CompShare Format (.csf):</strong> Pin definitions (electrical types, coordinates, numbers), pad arrays (SMD/THT, mm/mils pitch), and 3D geometries are parsed into CompShare&apos;s native full-time `.csf` format.</li>
             <li><strong>Cross-Compile:</strong> Re-encodes `.csf` component data into any target PCB suite format or exports standalone `.csf` archives for CompShare PCB design.</li>
             <li><strong>Download &amp; Library Host:</strong> Packaged into a ready-to-use archive with symbols, footprints, 3D definitions, and ERC compliance report.</li>

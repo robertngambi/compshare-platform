@@ -97,6 +97,7 @@ export interface StoredPackageDefinition {
     | 'PLCC'
     | 'MLF'
     | 'SOIC'
+    | 'SOP'
     | 'SOT'
     | 'DIP'
     | 'TSSOP'

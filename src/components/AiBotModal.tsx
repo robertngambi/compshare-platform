@@ -30,7 +30,7 @@ import {
   PinDefinition,
   StoredPackageDefinition,
 } from '../types';
-import { CAD_SOFTWARE_LIST } from '../utils/converterEngine';
+import { CAD_EXTENSIONS, CAD_SOFTWARE_LIST } from '../utils/converterEngine';
 import {
   generateDetailsFromDatasheet,
   scanDatasheetForComponentCreation,
@@ -743,15 +743,7 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
       id: `comp_newborn_${Date.now()}`,
       name: baseName,
       folderName: `${baseName}_EDA_LIB`,
-      fileName: `${baseName}.${
-        createTargetCad === 'CompShare Format (.csf)'
-          ? 'csf'
-          : createTargetCad === 'KiCad'
-          ? 'kicad_sym'
-          : createTargetCad === 'Proteus professional'
-          ? 'dpif'
-          : 'lib'
-      }`,
+      fileName: `${baseName}.${(CAD_EXTENSIONS[createTargetCad]?.[0] || '.txt').replace(/^\./, '')}`,
       origin: 'CompShare AI Datasheet Builder',
       createdBySoftware: true,
       manufacturer: finalTax.manufacturer,
@@ -847,6 +839,8 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
         ? 'DIP-8'
         : family === 'SOT'
         ? 'SOT-23-6'
+        : family === 'SOP'
+        ? 'SOP-8'
         : 'SOIC-8';
 
     const saved = findPackageInLibrary(defaultName);
@@ -1706,6 +1700,7 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     <option value="BGA-ZIGZAG">BGA-ZIGZAG (Staggered BGA)</option>
                     <option value="PGA">PGA (Pin Grid Array THT)</option>
                     <option value="SOIC">SOIC (Small Outline SMD)</option>
+                    <option value="SOP">SOP (Small Outline Package - Wider EIAJ)</option>
                     <option value="SOT">SOT (Small Outline Transistor)</option>
                     <option value="DIP">DIP (Through-Hole)</option>
                     <option value="TSSOP">TSSOP (Thin Shrink)</option>

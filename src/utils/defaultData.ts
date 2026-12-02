@@ -99,7 +99,7 @@ export const INITIAL_COMPONENTS: ElectronicComponent[] = [
     conversionTimestamp: NOW - 3 * DAY_MS,
     ownerId: 'usr_john_doe',
     ownerName: 'John Doe',
-    description: 'Raw imported Proteus DPIF component package before target export.',
+    description: 'Raw imported Proteus PDIF component package before target export.',
     applicationNotes: 'Imported archive with original schematic symbols and footprint definition.',
     datasheetName: 'TPS6170A_Reference.pdf',
     packageType: 'SOT-23-6',

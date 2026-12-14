@@ -37,6 +37,7 @@ interface ViewComponentModalProps {
   availableVariants?: ElectronicComponent[];
   onClose: () => void;
   onEdit?: (comp: ElectronicComponent) => void;
+  onReconvert?: (comp: ElectronicComponent) => void;
   onUpdateComponentDetails?: (componentId: string, details: Partial<ElectronicComponent>) => void;
   canEdit?: boolean;
 }
@@ -46,6 +47,7 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
   availableVariants,
   onClose,
   onEdit,
+  onReconvert,
   onUpdateComponentDetails,
   canEdit = false,
 }) => {
@@ -112,16 +114,23 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
     if (!activePkg) return component;
 
     const targetPinCount = activePkg.totalPins || component.pins.length;
-    let adaptedPins: PinDefinition[] = component.pins;
+    const cleanedSourcePins =
+      (activePkg.family === 'QFN' || activePkg.family === 'MLF') &&
+      component.pins.length === targetPinCount + 1 &&
+      component.pins[component.pins.length - 1]?.name === 'EP_GND'
+        ? component.pins.slice(0, targetPinCount)
+        : component.pins;
 
-    if (component.pins.length === targetPinCount && component.pins.length > 0) {
-      adaptedPins = normalizePinSides(component.pins, activePkg.family);
+    let adaptedPins: PinDefinition[] = cleanedSourcePins;
+
+    if (cleanedSourcePins.length === targetPinCount && cleanedSourcePins.length > 0) {
+      adaptedPins = normalizePinSides(cleanedSourcePins, activePkg.family);
     } else if (targetPinCount > 0) {
       const generated = generateSchematicPinsForPackage(activePkg.family, targetPinCount);
       adaptedPins = normalizePinSides(
         generated.map((gp, idx) => {
-          const existing = component.pins[idx];
-          return existing && idx < Math.min(component.pins.length, targetPinCount)
+          const existing = cleanedSourcePins[idx];
+          return existing && idx < Math.min(cleanedSourcePins.length, targetPinCount)
             ? { ...gp, name: existing.name, type: existing.type }
             : gp;
         }),
@@ -580,10 +589,28 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
                   <span className="italic text-gray-700 whitespace-pre-line">{activeComponent.applicationNotes}</span>
                 </div>
               )}
-              {activeComponent.datasheetName && (
-                <div className="pt-1 text-[11px] text-gray-600 font-mono flex items-center gap-1.5 border-t border-gray-100">
-                  <FileText className="w-3.5 h-3.5 text-red-500" />
-                  <span>Attached Datasheet: <strong className="text-gray-800">{activeComponent.datasheetName}</strong></span>
+              {(activeComponent.datasheetName || activeComponent.datasheetUrl) && (
+                <div className="pt-1 text-[11px] text-gray-600 font-mono flex flex-wrap items-center justify-between gap-2 border-t border-gray-100">
+                  <div className="flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-red-500" />
+                    <span>
+                      Attached Datasheet:{' '}
+                      <strong className="text-gray-800">
+                        {activeComponent.datasheetName || `${activeComponent.name}_Datasheet.pdf`}
+                      </strong>
+                    </span>
+                  </div>
+                  {activeComponent.datasheetUrl && (
+                    <a
+                      href={activeComponent.datasheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-sans font-semibold text-[10px] transition"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open / Download Source PDF</span>
+                    </a>
+                  )}
                 </div>
               )}
             </div>
@@ -592,7 +619,10 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
             <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
               <div className="bg-gray-100 px-3 py-1.5 text-[11px] font-bold text-gray-700 uppercase flex items-center justify-between">
                 <span>Pinout Table ({activeComponent.pins.length} Pins • {activeComponent.packageType})</span>
-                <span className="text-[10px] text-gray-500 font-normal">Pads count: {activeComponent.pads.length}</span>
+                <span className="text-[10px] text-gray-500 font-normal">
+                  Pads count: {activeComponent.pads.filter(p => !p.isThermalPad).length}
+                  {activeComponent.pads.some(p => p.isThermalPad) ? ' + Thermal GND' : ''}
+                </span>
               </div>
               <div className="max-h-32 overflow-y-auto">
                 <table className="w-full text-left text-xs">
@@ -617,6 +647,24 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
                 </table>
               </div>
             </div>
+
+            {/* Reconvert CTA right below the Pinouts Table */}
+            {onReconvert && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-gray-500">
+                  Need this component in another EDA format? Paste a copy into the converter without modifying this file.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onReconvert(activeComponent)}
+                  className="px-4 py-1.5 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 active:from-indigo-800 active:to-blue-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                  title="Send a copy of this component to the New converter screen to convert to another ECAD format"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reconvert</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Web Datasheet In-Modal Document Viewer when opened */}

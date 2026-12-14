@@ -33,15 +33,15 @@ export const CAD_EXTENSIONS: Record<CADSoftware, string[]> = {
   'CompShare Format (.csf)': ['.csf', '.step'],
   'KiCad': ['.kicad_sym', '.kicad_mod', '.step'],
   'Proteus professional': ['.pdif', '.stp', '.step'],
-  'Altium Designer': ['.SchLib', '.PcbLib', '.step'],
+  'Altium Designer': ['.lia', '.step'],
   'Autodesk EAGLE': ['.lbr', '.step'],
   'Cadence OrCAD': ['.edf', '.scr', '.step'],
   'Siemens PADS': ['.asc', '.step'],
   'DesignSpark PCB': ['.dsl', '.step'],
   'DipTrace': ['.asc', '.step'],
-  'Fritzing': ['.fzp', '.svg', '.step'],
+  'Fritzing': ['.fzpz', '.step'],
   'LibrePCB': ['.lp', '.step'],
-  'CircuitMaker': ['.cmp', '.PcbLib', '.step'],
+  'CircuitMaker': ['.lia', '.step'],
   'Pulsonix': ['.plx', '.step'],
   'TARGET 3001!': ['.t3001', '.step'],
   'Siemens Xpedition': ['.hkp', '.step'],
@@ -54,7 +54,7 @@ export function detectCADFormat(filename: string): CADSoftware {
   if (lower.endsWith('.csf') || lower.endsWith('.csf.json')) return 'CompShare Format (.csf)';
   if (lower.endsWith('.pdif') || lower.endsWith('.dpif') || lower.includes('proteus')) return 'Proteus professional';
   if (lower.includes('kicad') || lower.endsWith('.kicad_sym') || lower.endsWith('.kicad_mod')) return 'KiCad';
-  if (lower.endsWith('.schlib') || lower.endsWith('.pcblib') || lower.endsWith('.intlib')) return 'Altium Designer';
+  if (lower.endsWith('.lia') || lower.endsWith('.schlib') || lower.endsWith('.pcblib') || lower.endsWith('.intlib')) return 'Altium Designer';
   if (lower.endsWith('.lbr')) return 'Autodesk EAGLE';
   if (lower.endsWith('.olb') || lower.endsWith('.dra') || lower.endsWith('.edf')) return 'Cadence OrCAD';
   if (lower.endsWith('.p') || lower.endsWith('.asc')) return 'Siemens PADS';
@@ -614,92 +614,143 @@ ${placedPins
 )`;
     zip.file(`${cleanBaseName}.kicad_sym`, kicadSym);
 
-    const kicadMod = `(footprint "${cleanBaseName}" (version 20231120) (generator "pcbnew")
+    const modSeed = `kicad_mod_${cleanBaseName}_${cleanPkgName}`;
+    const kicadMod = `(footprint "${cleanBaseName}"
+  (version 20240108)
+  (generator "pcbnew")
+  (generator_version "8.0")
   (layer "F.Cu")
   (descr "${escapeSexp(`${component.packageType} (${chipD}x${chipE}x${chipH}mm)`)}")
   (tags "${escapeSexp(component.packageType)}")
+  (property "Reference" "REF**"
+    (at 0 ${-(crtydY + 1.0).toFixed(2)} 0)
+    (layer "F.SilkS")
+    (uuid "${makeDeterministicUuid(`${modSeed}_ref`)}")
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (property "Value" "${escapeSexp(cleanBaseName)}"
+    (at 0 ${(crtydY + 1.0).toFixed(2)} 0)
+    (layer "F.Fab")
+    (uuid "${makeDeterministicUuid(`${modSeed}_val`)}")
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (property "Footprint" ""
+    (at 0 0 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "${makeDeterministicUuid(`${modSeed}_fp`)}")
+    (effects (font (size 1.27 1.27) (thickness 0.15)))
+  )
+  (property "Datasheet" "${escapeSexp(component.datasheetName || '~')}"
+    (at 0 0 0)
+    (layer "F.Fab")
+    (hide yes)
+    (uuid "${makeDeterministicUuid(`${modSeed}_ds`)}")
+    (effects (font (size 1.27 1.27) (thickness 0.15)))
+  )
   (attr ${component.mountType === 'Through-Hole' ? 'through_hole' : 'smd'})
-  (fp_text reference "REF**" (at 0 ${-(crtydY + 1.0).toFixed(2)}) (layer "F.SilkS")
-    (effects (font (size 1 1) (thickness 0.15)))
-  )
-  (fp_text value "${escapeSexp(cleanBaseName)}" (at 0 ${(crtydY + 1.0).toFixed(2)}) (layer "F.Fab")
-    (effects (font (size 1 1) (thickness 0.15)))
-  )
-  (fp_line (start -${hx} -${hy}) (end -${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start -${hx} -${hy}) (end -${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start ${hx} -${hy}) (end ${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start ${hx} -${hy}) (end ${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start -${hx} ${hy}) (end -${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start -${hx} ${hy}) (end -${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start ${hx} ${hy}) (end ${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_line (start ${hx} ${hy}) (end ${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS"))
-  (fp_rect (start -${crtydX} -${crtydY}) (end ${crtydX} ${crtydY}) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (fp_line (start -${hx} -${hy}) (end -${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l1`)}"))
+  (fp_line (start -${hx} -${hy}) (end -${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l2`)}"))
+  (fp_line (start ${hx} -${hy}) (end ${(hx - arm).toFixed(2)} -${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l3`)}"))
+  (fp_line (start ${hx} -${hy}) (end ${hx} -${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l4`)}"))
+  (fp_line (start -${hx} ${hy}) (end -${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l5`)}"))
+  (fp_line (start -${hx} ${hy}) (end -${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l6`)}"))
+  (fp_line (start ${hx} ${hy}) (end ${(hx - arm).toFixed(2)} ${hy}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l7`)}"))
+  (fp_line (start ${hx} ${hy}) (end ${hx} ${(hy - arm).toFixed(2)}) (stroke (width 0.15) (type solid)) (layer "F.SilkS") (uuid "${makeDeterministicUuid(`${modSeed}_l8`)}"))
+  (fp_rect (start -${crtydX} -${crtydY}) (end ${crtydX} ${crtydY}) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd") (uuid "${makeDeterministicUuid(`${modSeed}_cy`)}"))
 ${pads
-  .map(pad => {
+  .map((pad, pIdx) => {
+    const padUuid = makeDeterministicUuid(`${modSeed}_pad_${pIdx}_${pad.number}`);
     if (pad.type === 'tht') {
       const drill = Number((Math.min(pad.width, pad.height) * 0.56).toFixed(2));
       const thtShape = pad.shape === 'rect' ? 'rect' : pad.shape === 'oblong' || pad.shape === 'oval' ? 'oval' : 'circle';
-      return `  (pad "${escapeSexp(String(pad.number))}" thru_hole ${thtShape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (drill ${drill}) (layers "*.Cu" "*.Mask"))`;
+      return `  (pad "${escapeSexp(String(pad.number))}" thru_hole ${thtShape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (drill ${drill}) (layers "*.Cu" "*.Mask") (uuid "${padUuid}"))`;
     }
     const shape = pad.shape === 'round' ? 'circle' : 'roundrect';
-    return `  (pad "${escapeSexp(String(pad.number))}" smd ${shape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height}) (roundrect_rratio 0.1) (layers "F.Cu" "F.Paste" "F.Mask"))`;
+    const rratioClause = shape === 'roundrect' ? ' (roundrect_rratio 0.1)' : '';
+    const chamferClause =
+      shape === 'roundrect' && (pad.isThermalPad || pad.shape === 'chamfer_rect')
+        ? ' (chamfer_ratio 0.2) (chamfer top_left)'
+        : '';
+    return `  (pad "${escapeSexp(String(pad.number))}" smd ${shape} (at ${pad.x} ${pad.y}) (size ${pad.width} ${pad.height})${rratioClause}${chamferClause} (layers "F.Cu" "F.Paste" "F.Mask") (uuid "${padUuid}"))`;
   })
   .join('\n')}
-  (model "${stepFilename}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
+  (model "\${KIPRJMOD}/${stepFilename}" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))
 )`;
     zip.file(`${cleanBaseName}.kicad_mod`, kicadMod);
   } else if (targetFormat === 'Proteus professional') {
-    // Authentic S-expression Proteus Design Interchange Format (.pdif) supported by Proteus Library -> Import Parts
-    const padstackNames = new Map<string, string>();
+    // Authentic Proteus Design Interchange Format (.pdif) supported by Proteus Schematic Capture -> Library -> Import Parts
+    const padstackIds = new Map<string, number>();
     const padstackDefs: string[] = [];
 
     pads.forEach(pad => {
       const padTypeKey = `${pad.type}_${pad.shape}_${pad.width}_${pad.height}`;
-      if (!padstackNames.has(padTypeKey)) {
-        const psName = `PS_${padstackDefs.length + 1}_${pad.type.toUpperCase()}`;
-        padstackNames.set(padTypeKey, psName);
+      if (!padstackIds.has(padTypeKey)) {
+        const psId = padstackDefs.length + 1;
+        padstackIds.set(padTypeKey, psId);
         const drill = pad.type === 'tht' ? Number((Math.min(pad.width, pad.height) * 0.56).toFixed(3)) : 0;
-        const shapeKw =
+        const formatPadShape = (w: number, h: number) =>
           pad.shape === 'round'
-            ? 'round'
-            : pad.shape === 'oblong' || pad.shape === 'oval'
-            ? 'oval'
-            : 'rect';
+            ? `(round ${Number(w.toFixed(3))})`
+            : `(rectf ${Number(w).toFixed(3)} ${Number(h).toFixed(3)} 0)`;
         if (pad.type === 'tht') {
           padstackDefs.push(
-            `      (padstack "${psName}"
-        (drill ${drill})
-        (shape (layer top) (${shapeKw} ${pad.width} ${pad.height}))
-        (shape (layer bottom) (${shapeKw} ${pad.width} ${pad.height}))
+            `      (padstack ${psId}
+        (hole ${drill})
+        (plated true)
+        (pad (layer TCOP) ${formatPadShape(pad.width, pad.height)})
+        (pad (layer INNER) (round ${Number(Math.min(pad.width, pad.height).toFixed(3))}))
+        (pad (layer BCOP) ${formatPadShape(pad.width, pad.height)})
+        (pad (layer TRES) ${formatPadShape(pad.width + 0.1, pad.height + 0.1)})
+        (pad (layer BRES) ${formatPadShape(pad.width + 0.1, pad.height + 0.1)})
       )`
           );
         } else {
           padstackDefs.push(
-            `      (padstack "${psName}"
-        (shape (layer top) (${shapeKw} ${pad.width} ${pad.height}))
-        (shape (layer paste_top) (${shapeKw} ${pad.width} ${pad.height}))
-        (shape (layer mask_top) (${shapeKw} ${Number((pad.width + 0.1).toFixed(3))} ${Number((pad.height + 0.1).toFixed(3))}))
+            `      (padstack ${psId}
+        (plated false)
+        (pad (layer TCOP) ${formatPadShape(pad.width, pad.height)})
+        (pad (layer TRES) ${formatPadShape(pad.width + 0.1, pad.height + 0.1)})
+        (pad (layer TPST) ${formatPadShape(pad.width, pad.height)})
       )`
           );
         }
       }
     });
 
-    const mapProteusPinType = (t: PinDefinition['type']) => {
-      if (t === 'power') return 'POWER';
-      if (t === 'input') return 'INPUT';
-      if (t === 'output') return 'OUTPUT';
-      if (t === 'bidirectional') return 'BIDIR';
-      return 'PASSIVE';
-    };
+    const mmToThou = (mm: number) => Math.round(mm * 39.3701);
+    const symWThou = mmToThou(boxHalfW);
+    const symHThou = mmToThou(boxHalfH);
 
-    const pdifPinMappings = placedPins.map(p => {
+    const gatePinEntries = placedPins.map(p => {
       const pinKey = String(p.number);
       const mappedPad = padNumberSet.has(pinKey) ? pinKey : String(pads[0]?.number ?? pinKey);
-      return `        (pin "${escapeSexp(pinKey)}" (pcbpin "${escapeSexp(mappedPad)}"))`;
+      return `        (pin "${escapeSexp(pinKey)}" (pcbpin "${escapeSexp(mappedPad)}") (name "${escapeSexp(p.name)}"))`;
     });
 
-    const proteusPdif = `(pdif (vendor "CompShare EDA Engine") (version 1 0)
+    const terminalEntries = placedPins.map(p => {
+      const tx = mmToThou(p.xMm);
+      const ty = mmToThou(p.yMm);
+      const rot = p.angleDeg;
+      const nameOffsetX = p.side === 'left' ? tx + 130 : p.side === 'right' ? tx - 130 : tx;
+      const nameOffsetY = p.side === 'top' ? ty - 130 : p.side === 'bottom' ? ty + 130 : ty;
+      const just = p.side === 'right' ? 'MR' : p.side === 'top' ? 'TC' : p.side === 'bottom' ? 'BC' : 'ML';
+      return `      (terminal
+        (body
+          (symbol "PIN")
+          (pt ${tx} ${ty})
+          (rot ${rot})
+          (mir 0)
+          (visible true)
+        )
+        (name (pt ${nameOffsetX} ${nameOffsetY}) (rot ${rot === 90 || rot === 270 ? 90 : 0}) (just ${just}))
+        (number "${escapeSexp(String(p.number))}")
+      )`;
+    });
+
+    const proteusPdif = `(PDIF
+  (vendor "CompShare EDA Engine")
+  (version 1 0)
   (library
     (part "${escapeSexp(cleanBaseName)}"
       (description "${escapeSexp(component.description || component.name)}")
@@ -710,45 +761,44 @@ ${pads
       (attribute "Category" "${escapeSexp(component.category || 'Integrated Circuit')}")
       (attribute "Subcategory" "${escapeSexp(component.subCategory || component.packageType)}")
       (attribute "Package" "${escapeSexp(component.packageType)}")
-      (attribute "Height" "${chipH} mm")
+      (attribute "Height" "${chipH}mm")
       (attribute "3D_Model" "${escapeSexp(stepFilename)}")
       (attribute "Datasheet Link" "${escapeSexp(component.datasheetName || 'N/A')}")
-      (pinmapping
-${pdifPinMappings.join('\n')}
+      (gate
+        (symbol "${escapeSexp(cleanBaseName)}")
+${gatePinEntries.join('\n')}
       )
     )
     (symbol "${escapeSexp(cleanBaseName)}"
-      (units mm)
-      (graphics
-        (rect ${-boxHalfW} ${-boxHalfH} ${boxHalfW} ${boxHalfH})
-        (text "${escapeSexp(cleanBaseName)}" (pt 0 ${(boxHalfH + 1.5).toFixed(2)}))
+      (units THOU)
+      (origin (pt 0 0))
+      (graphic
+        (stroke 10)
+        (path (pt -${symWThou} -${symHThou}) (pt ${symWThou} -${symHThou}) (pt ${symWThou} ${symHThou}) (pt -${symWThou} ${symHThou}) (pt -${symWThou} -${symHThou}))
       )
-${placedPins
-  .map(
-    p =>
-      `      (pin "${escapeSexp(String(p.number))}" (name "${escapeSexp(p.name)}") (pt ${p.xMm} ${p.yMm}) (angle ${p.angleDeg}) (length 2.54) (type ${mapProteusPinType(p.type)}))`
-  )
-  .join('\n')}
+${terminalEntries.join('\n')}
     )
     (package "${escapeSexp(cleanPkgName)}"
-      (units mm)
-      (description "${escapeSexp(`${component.packageType} (${chipD}x${chipE}x${chipH}mm)`)}")
-      (model "${escapeSexp(stepFilename)}" (offset 0 0 0) (rotate 0 0 0))
-${padstackDefs.join('\n')}
-      (graphics
-        (line (pt -${hx} -${hy}) (pt ${hx} -${hy}) (width 0.15) (layer top_silk))
-        (line (pt ${hx} -${hy}) (pt ${hx} ${hy}) (width 0.15) (layer top_silk))
-        (line (pt ${hx} ${hy}) (pt -${hx} ${hy}) (width 0.15) (layer top_silk))
-        (line (pt -${hx} ${hy}) (pt -${hx} -${hy}) (width 0.15) (layer top_silk))
-        (rect -${crtydX} -${crtydY} ${crtydX} ${crtydY} (layer top_assembly))
+      (units MM)
+      (origin (pt 0 0))
+      (graphic
+        (layer TSILK)
+        (stroke 0.15)
+        (path (pt -${hx} -${hy}) (pt ${hx} -${hy}) (pt ${hx} ${hy}) (pt -${hx} ${hy}) (pt -${hx} -${hy}))
+      )
+      (graphic
+        (layer TASSY)
+        (stroke 0.1)
+        (path (pt -${crtydX} -${crtydY}) (pt ${crtydX} -${crtydY}) (pt ${crtydX} ${crtydY}) (pt -${crtydX} ${crtydY}) (pt -${crtydX} -${crtydY}))
+      )
 ${pads
   .map(pad => {
     const psKey = `${pad.type}_${pad.shape}_${pad.width}_${pad.height}`;
-    const psName = padstackNames.get(psKey) || 'PS_1_SMD';
-    return `        (pad "${escapeSexp(String(pad.number))}" (padstack "${psName}") (pt ${pad.x} ${pad.y}) (rot 0))`;
+    const psId = padstackIds.get(psKey) ?? 1;
+    return `      (lead "${escapeSexp(String(pad.number))}" (pt ${pad.x} ${-pad.y}) (padstack ${psId}))`;
   })
   .join('\n')}
-      )
+${padstackDefs.join('\n')}
     )
   )
 )`;
@@ -872,141 +922,239 @@ ${eaglePins
 </eagle>`;
     zip.file(`${cleanBaseName}.lbr`, eagleLbr);
   } else if (targetFormat === 'Altium Designer' || targetFormat === 'CircuitMaker') {
-    const mmToAltiumMil = (mm: number) => Math.round(mm * 3.937); // Altium schematic units = 10 mils
-    const schLines = [
-      `|RECORD=Component|LIBREFERENCE=${cleanBaseName}|MANUFACTURER=${component.manufacturer || 'Generic'}|COMPONENTDESCRIPTION=${component.description}|PARTCOUNT=1|DESIGPREFIX=U|FOOTPRINT=${cleanPkgName}|MODEL3D=${stepFilename}`,
-      `|RECORD=Rectangle|OWNERINDEX=0|ISNOTACCESIBLE=T|OWNERPARTID=1|LOCATION.X=${mmToAltiumMil(-boxHalfW)}|LOCATION.Y=${mmToAltiumMil(-boxHalfH)}|CORNER.X=${mmToAltiumMil(boxHalfW)}|CORNER.Y=${mmToAltiumMil(boxHalfH)}|LINEWIDTH=1|AREACOLOR=11599871|COLOR=128|ISSOLID=T`,
-      ...placedPins.map(
-        p =>
-          `|RECORD=Pin|OWNERINDEX=0|OWNERPARTID=1|LOCATION.X=${mmToAltiumMil(p.xMm)}|LOCATION.Y=${mmToAltiumMil(p.yMm)}|PINLENGTH=20|ORIENTATION=${p.angleDeg === 180 ? 2 : p.angleDeg === 270 ? 3 : p.angleDeg === 90 ? 1 : 0}|ELECTRICAL=${p.type === 'power' ? 7 : p.type === 'input' ? 0 : p.type === 'output' ? 2 : 4}|NAME=${p.name}|DESIGNATOR=${p.number}`
-      ),
-    ];
-    const pcbLines = [
-      `|RECORD=Footprint|PATTERN=${cleanPkgName}|HEIGHT=${chipH}mm|D=${chipD}mm|E=${chipE}mm|PADCOUNT=${pads.length}|STEP3D=${stepFilename}`,
-      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=-${hx}mm|Y1=-${hy}mm|X2=${hx}mm|Y2=-${hy}mm`,
-      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=${hx}mm|Y1=-${hy}mm|X2=${hx}mm|Y2=${hy}mm`,
-      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=${hx}mm|Y1=${hy}mm|X2=-${hx}mm|Y2=${hy}mm`,
-      `|RECORD=Track|LAYER=TOP_OVERLAY|WIDTH=0.15mm|X1=-${hx}mm|Y1=${hy}mm|X2=-${hx}mm|Y2=-${hy}mm`,
-      ...pads.map(p => {
-        const hole = p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0;
-        const shapeName = p.shape === 'round' ? 'ROUND' : p.shape === 'oblong' || p.shape === 'oval' ? 'OBLONG' : 'RECTANGLE';
-        return `|RECORD=Pad|NAME=${p.number}|LAYER=${p.type === 'tht' ? 'MULTILAYER' : 'TOPLAYER'}|SHAPE=${shapeName}|LOCATION.X=${p.x}mm|LOCATION.Y=${-p.y}mm|XSIZE=${p.width}mm|YSIZE=${p.height}mm|HOLESIZE=${hole}mm`;
-      }),
-    ];
-    if (targetFormat === 'CircuitMaker') {
-      zip.file(`${cleanBaseName}.cmp`, schLines.join('\n'));
-    } else {
-      zip.file(`${cleanBaseName}.SchLib`, schLines.join('\n'));
-    }
-    zip.file(`${cleanBaseName}.PcbLib`, pcbLines.join('\n'));
-  } else if (targetFormat === 'Siemens PADS') {
-    const mil = (mm: number) => Math.round(mm * 39.37);
-    const padsAscii = `*PADS-LIBRARY-PCB-DECALS-V9*
-*PCBDECAL* ${cleanPkgName}
-! Units: MILS | Body: ${chipD}x${chipE}x${chipH}mm | 3D: ${stepFilename}
-${cleanPkgName} M ${mil(0)} ${mil(0)} 0 1 0 1 1
-T ${mil(-hx)} ${mil(hy + 1.0)} 0 1 60 6 0 0 0 PARTTYPE
-T ${mil(-hx)} ${mil(-hy - 1.5)} 0 1 60 6 0 0 0 REF-DES
-OPEN 2 10 1 0
-${mil(-hx)} ${mil(-hy)}
-${mil(hx)} ${mil(-hy)}
-${mil(hx)} ${mil(hy)}
-${mil(-hx)} ${mil(hy)}
-${mil(-hx)} ${mil(-hy)}
-${pads
-  .map(
-    p =>
-      `PAD ${p.number} 1 ${mil(p.x)} ${mil(-p.y)} 0 ${p.type === 'tht' ? mil(Math.min(p.width, p.height) * 0.56) : 0} ${p.shape === 'round' ? 'R' : p.shape === 'oblong' || p.shape === 'oval' ? 'O' : 'S'} ${mil(p.width)} ${mil(p.height)}`
-  )
-  .join('\n')}
+    // Authentic P-CAD ACCEL_ASCII (.lia) imported directly via File -> Import Wizard -> P-CAD Libraries
+    const padStyleIds = new Map<string, string>();
+    const padStyleDefs: string[] = [];
 
-*PADS-LIBRARY-CAE-DECALS-V9*
-*CAE* ${cleanBaseName}
-${cleanBaseName} M ${mil(-boxHalfW)} ${mil(boxHalfH + 1.5)} 0 0 0 1 ${placedPins.length}
-OPEN 4 10 0 0
-${mil(-boxHalfW)} ${mil(-boxHalfH)}
-${mil(boxHalfW)} ${mil(-boxHalfH)}
-${mil(boxHalfW)} ${mil(boxHalfH)}
-${mil(-boxHalfW)} ${mil(boxHalfH)}
-${mil(-boxHalfW)} ${mil(-boxHalfH)}
-${placedPins.map(p => `T ${mil(p.xMm)} ${mil(p.yMm)} ${p.angleDeg} ${p.number} ${p.name}`).join('\n')}
+    pads.forEach(p => {
+      const key = `${p.type}_${p.shape}_${p.width}_${p.height}`;
+      if (!padStyleIds.has(key)) {
+        const psName = `PS_${padStyleDefs.length + 1}`;
+        padStyleIds.set(key, psName);
+        const hole = p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(3)) : 0;
+        const shapeKw = p.shape === 'round' ? 'Ellipse' : p.shape === 'oblong' || p.shape === 'oval' ? 'Oval' : 'Rect';
+        if (p.type === 'tht') {
+          padStyleDefs.push(
+            `    (padStyleDef "${psName}"
+      (holeDiam ${hole})
+      (isPlated True)
+      (StartRange 1)
+      (EndRange 2)
+      (padShape (layerNumRef 1) (padShapeType ${shapeKw}) (shapeWidth ${p.width}) (shapeHeight ${p.height}))
+      (padShape (layerNumRef 2) (padShapeType ${shapeKw}) (shapeWidth ${p.width}) (shapeHeight ${p.height}))
+    )`
+          );
+        } else {
+          padStyleDefs.push(
+            `    (padStyleDef "${psName}"
+      (holeDiam 0)
+      (isPlated False)
+      (StartRange 1)
+      (EndRange 1)
+      (padShape (layerNumRef 1) (padShapeType ${shapeKw}) (shapeWidth ${p.width}) (shapeHeight ${p.height}))
+    )`
+          );
+        }
+      }
+    });
+
+    const mapPcadElecType = (t: PinDefinition['type']) => {
+      if (t === 'power') return 'Power';
+      if (t === 'input') return 'Input';
+      if (t === 'output') return 'Output';
+      if (t === 'bidirectional') return 'Bidirectional';
+      return 'Passive';
+    };
+
+    const liaContent = `(ACCEL_ASCII "${cleanBaseName}.lia"
+  (asciiHeader
+    (asciiVersion 3 0)
+    (timeStamp 2026 1 1 0 0 0)
+    (program "CompShare EDA Engine" "1.0")
+    (copyright "CompShare")
+    (fileAuthor "CompShare")
+    (headerString "")
+    (fileUnits mm)
+    (guidString "{${makeDeterministicUuid(`lia_${cleanBaseName}_${cleanPkgName}`).toUpperCase()}}")
+  )
+  (library "CompShare_Lib"
+${padStyleDefs.join('\n')}
+    (textStyleDef "TS_DEFAULT"
+      (font
+        (fontType Stroke)
+        (fontFamily SanSerif)
+        (fontFace "QUALITY")
+        (fontHeight 1.5)
+        (strokeWidth 0.15)
+      )
+      (textStyleAllowTType False)
+    )
+    (patternDefExtended "${escapeSexp(cleanPkgName)}"
+      (originalName "${escapeSexp(cleanPkgName)}")
+      (patternGraphicsNameRef "Primary")
+      (patternGraphicsDef
+        (patternGraphicsNameDef "Primary")
+        (multiLayer
+${pads
+  .map((p, idx) => {
+    const key = `${p.type}_${p.shape}_${p.width}_${p.height}`;
+    const psName = padStyleIds.get(key) || 'PS_1';
+    return `          (pad (padNum ${idx + 1}) (padStyleRef "${psName}") (pt ${p.x} ${-p.y}) (defaultPinDes "${escapeSexp(String(p.number))}"))`;
+  })
+  .join('\n')}
+        )
+        (layerContents (layerNumRef 6)
+          (line (pt -${hx} -${hy}) (pt ${hx} -${hy}) (width 0.15))
+          (line (pt ${hx} -${hy}) (pt ${hx} ${hy}) (width 0.15))
+          (line (pt ${hx} ${hy}) (pt -${hx} ${hy}) (width 0.15))
+          (line (pt -${hx} ${hy}) (pt -${hx} -${hy}) (width 0.15))
+          (attr "RefDes" "" (pt 0 ${(crtydY + 0.8).toFixed(2)}) (justify Center) (isVisible True) (textStyleRef "TS_DEFAULT"))
+        )
+      )
+    )
+    (symbolDef "${escapeSexp(cleanBaseName)}"
+      (originalName "${escapeSexp(cleanBaseName)}")
+${placedPins
+  .map((p, idx) => {
+    const pinRot = p.angleDeg === 180 ? 180 : p.angleDeg === 270 ? 270 : p.angleDeg === 90 ? 90 : 0;
+    return `      (pin (pinNum ${idx + 1}) (pt ${p.xMm} ${p.yMm}) (rotation ${pinRot}) (pinLength 2.54) (pinDisplay (dispPinDes True) (dispPinName True)) (pinName (text (pt ${p.xMm} ${p.yMm}) "${escapeSexp(p.name)}" (textStyleRef "TS_DEFAULT"))))`;
+  })
+  .join('\n')}
+      (line (pt -${boxHalfW} -${boxHalfH}) (pt ${boxHalfW} -${boxHalfH}) (width 0.254))
+      (line (pt ${boxHalfW} -${boxHalfH}) (pt ${boxHalfW} ${boxHalfH}) (width 0.254))
+      (line (pt ${boxHalfW} ${boxHalfH}) (pt -${boxHalfW} ${boxHalfH}) (width 0.254))
+      (line (pt -${boxHalfW} ${boxHalfH}) (pt -${boxHalfW} -${boxHalfH}) (width 0.254))
+      (attr "RefDes" "" (pt 0 ${(boxHalfH + 2.5).toFixed(2)}) (justify Center) (isVisible True) (textStyleRef "TS_DEFAULT"))
+      (attr "Value" "" (pt 0 ${(-(boxHalfH + 2.5)).toFixed(2)}) (justify Center) (isVisible True) (textStyleRef "TS_DEFAULT"))
+    )
+    (compDef "${escapeSexp(cleanBaseName)}"
+      (originalName "${escapeSexp(cleanBaseName)}")
+      (compHeader
+        (sourceLibrary "CompShare_Lib")
+        (numPins ${placedPins.length})
+        (numParts 1)
+        (compType Normal)
+        (refDesPrefix "U")
+      )
+${placedPins
+  .map((p, idx) => {
+    const padNum = padNumberSet.has(String(p.number)) ? String(p.number) : String(pads[0]?.number ?? p.number);
+    return `      (compPin "${escapeSexp(padNum)}" (pinName "${escapeSexp(p.name)}") (partNum 1) (symPinNum ${idx + 1}) (gateEq 0) (pinEq 0) (pinType ${mapPcadElecType(p.type)}))`;
+  })
+  .join('\n')}
+      (attachedPattern (patternNum 1) (patternName "${escapeSexp(cleanPkgName)}")
+        (numPads ${pads.length})
+        (padPinMap
+${pads
+  .map((p, idx) => {
+    return `          (padNum ${idx + 1}) (compPinRef "${escapeSexp(String(p.number))}")`;
+  })
+  .join('\n')}
+        )
+      )
+      (attr "Manufacturer" "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}" (isVisible False) (textStyleRef "TS_DEFAULT"))
+      (attr "Package" "${escapeSexp(component.packageType)}" (isVisible False) (textStyleRef "TS_DEFAULT"))
+      (attr "3D_Model" "${escapeSexp(stepFilename)}" (isVisible False) (textStyleRef "TS_DEFAULT"))
+    )
+  )
+)`;
+    zip.file(`${cleanBaseName}.lia`, liaContent);
+  } else if (targetFormat === 'Siemens PADS') {
+    const padsAscii = `*PADS-LIBRARY-PCB-DECALS-V9*
+*REMARK* CompShare EDA Engine - Siemens PADS Library Export
+*UNIT* MM
+
+*DECAL* ${cleanPkgName}
+${cleanPkgName} MM 0 0 0 0 1 ${pads.length} ${pads.length}
+T 0 ${(crtydY + 0.8).toFixed(3)} 0 1 1.5 0.15 0 0 0 PARTTYPE
+T 0 ${(-(crtydY + 1.4)).toFixed(3)} 0 1 1.5 0.15 0 0 0 REF-DES
+CLOSED 5 0.15 1 0
+-${hx} -${hy}
+${hx} -${hy}
+${hx} ${hy}
+-${hx} ${hy}
+-${hx} -${hy}
+${pads
+  .map((p, idx) => `T${idx} 0 ${p.x} ${-p.y} ${p.x} ${-p.y} ${p.number}`)
+  .join('\n')}
+${pads
+  .map((p, idx) => {
+    const drill = p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(3)) : 0;
+    const shapeCode = p.shape === 'round' ? 'R' : p.shape === 'oblong' || p.shape === 'oval' ? 'O' : 'RF';
+    return `PAD ${idx} ${p.type === 'tht' ? '3' : '1'}\n${p.type === 'tht' ? '-2' : '0'} ${Number(p.width.toFixed(3))} ${shapeCode} ${Number(p.height.toFixed(3))} ${drill}`;
+  })
+  .join('\n')}
+*END_DECAL*
 
 *PADS-LIBRARY-PART-TYPES-V9*
-*PARTTYPE* ${cleanBaseName}
-ic 0
-pcbdecal ${cleanPkgName}
-caedecal ${cleanBaseName}
-pinnum ${placedPins.length}
-gate 1
-  geaten 1
-  caedecals ${cleanBaseName}
-  decals ${cleanPkgName}
-${placedPins.map(p => `  pinmap ${p.number} ${padNumberSet.has(String(p.number)) ? p.number : pads[0]?.number ?? p.number}`).join('\n')}
-attributes 3
-  "Manufacturer" "${component.manufacturer || 'Standard Semiconductor'}"
-  "Package" "${component.packageType}"
-  "3D_Model" "${stepFilename}"
+*PART* ${cleanBaseName}
+${cleanBaseName} ${cleanPkgName} IC 0 ${placedPins.length} 1 0 3
+GATE 1 ${placedPins.length} 1
+${cleanBaseName}
+${placedPins.map(p => `${p.number} ${p.type === 'power' ? 'P' : p.type === 'input' ? 'I' : p.type === 'output' ? 'O' : 'B'} 0 ${p.name}`).join('\n')}
+"Manufacturer" "${component.manufacturer || 'Standard Semiconductor'}"
+"Package" "${component.packageType}"
+"3D_Model" "${stepFilename}"
+*END_PART*
 *END*`;
     zip.file(`${cleanBaseName}.asc`, padsAscii);
   } else if (targetFormat === 'DipTrace') {
-    const dipTraceAscii = `(DipTraceVersion "5.0.0.0")
+    const dipTraceAscii = `(DipTraceVersion "4.3.0.0")
 (Library
+  (Type "Pattern")
   (Name "CompShare_${cleanBaseName}")
   (Hint "${escapeSexp(`${component.name} (${component.packageType})`)}")
-  (Patterns
-    (Pattern "${escapeSexp(cleanPkgName)}"
-      (Width ${chipD})
-      (Height ${chipE})
-      (Model3D "${escapeSexp(stepFilename)}")
-      (Pads
+  (Pattern "${escapeSexp(cleanPkgName)}"
+    (Width ${chipD})
+    (Height ${chipE})
+    (Model3D "${escapeSexp(stepFilename)}")
+    (Pads
 ${pads
   .map(
-    p => `        (Pad
-          (Number "${escapeSexp(String(p.number))}")
-          (Type "${p.type === 'tht' ? 'Through-Hole' : 'Surface'}")
-          (Shape "${p.shape === 'round' ? 'Ellipse' : p.shape === 'oblong' || p.shape === 'oval' ? 'Obround' : 'Rectangle'}")
-          (Pos ${p.x} ${p.y})
-          (Size ${p.width} ${p.height})
-          (Hole ${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(2)) : 0})
-        )`
+    p => `      (Pad ${escapeSexp(String(p.number))}
+        (Type "${p.type === 'tht' ? 'Through' : 'SMD'}")
+        (Shape "${p.shape === 'round' ? 'Ellipse' : p.shape === 'oblong' || p.shape === 'oval' ? 'Oval' : 'Rect'}")
+        (SizeX ${p.width})
+        (SizeY ${p.height})
+        (Hole ${p.type === 'tht' ? Number((Math.min(p.width, p.height) * 0.56).toFixed(3)) : 0})
+        (X ${p.x})
+        (Y ${-p.y})
+        (Rot 0)
+      )`
   )
   .join('\n')}
-      )
-      (Shapes
-        (Line (Pt -${hx} -${hy}) (Pt ${hx} -${hy}) (Width 0.15) (Layer "Top Silk"))
-        (Line (Pt ${hx} -${hy}) (Pt ${hx} ${hy}) (Width 0.15) (Layer "Top Silk"))
-        (Line (Pt ${hx} ${hy}) (Pt -${hx} ${hy}) (Width 0.15) (Layer "Top Silk"))
-        (Line (Pt -${hx} ${hy}) (Pt -${hx} -${hy}) (Width 0.15) (Layer "Top Silk"))
-      )
+    )
+    (Shapes
+      (Shape (Type "Line") (Layer "Top Silk") (X1 -${hx}) (Y1 -${hy}) (X2 ${hx}) (Y2 -${hy}) (Width 0.15))
+      (Shape (Type "Line") (Layer "Top Silk") (X1 ${hx}) (Y1 -${hy}) (X2 ${hx}) (Y2 ${hy}) (Width 0.15))
+      (Shape (Type "Line") (Layer "Top Silk") (X1 ${hx}) (Y1 ${hy}) (X2 -${hx}) (Y2 ${hy}) (Width 0.15))
+      (Shape (Type "Line") (Layer "Top Silk") (X1 -${hx}) (Y1 ${hy}) (X2 -${hx}) (Y2 -${hy}) (Width 0.15))
     )
   )
-  (Components
-    (Cmp
-      (Overview
-        (Name "${escapeSexp(cleanBaseName)}")
-        (Prefix "U")
-        (Manufacturer "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}")
-        (Datasheet "${escapeSexp(component.datasheetName || '')}")
-      )
-      (Patterns
-        (Pattern "${escapeSexp(cleanPkgName)}")
-      )
-      (Pins
+)
+(Library
+  (Type "Component")
+  (Name "CompShare_${cleanBaseName}")
+  (Component "${escapeSexp(cleanBaseName)}"
+    (RefDes "U")
+    (Pattern "${escapeSexp(cleanPkgName)}")
+    (Manufacturer "${escapeSexp(component.manufacturer || 'Standard Semiconductor')}")
+    (Datasheet "${escapeSexp(component.datasheetName || '')}")
+    (Pins
 ${placedPins
   .map(
-    p => `        (Pin
-          (Number "${escapeSexp(String(p.number))}")
-          (Name "${escapeSexp(p.name)}")
-          (Type ${p.type === 'power' ? 6 : p.type === 'input' ? 1 : p.type === 'output' ? 2 : 0})
-          (Pos ${p.xMm} ${p.yMm})
-          (Length 2.54)
-        )`
+    p => `      (Pin ${escapeSexp(String(p.number))}
+        (Name "${escapeSexp(p.name)}")
+        (Type ${p.type === 'power' ? 6 : p.type === 'input' ? 1 : p.type === 'output' ? 2 : 0})
+        (X ${p.xMm})
+        (Y ${p.yMm})
+        (Length 2.54)
+      )`
   )
   .join('\n')}
-      )
-      (Shapes
-        (Rectangle (Pt -${boxHalfW} -${boxHalfH}) (Pt ${boxHalfW} ${boxHalfH}) (Width 0.25))
-      )
+    )
+    (Shapes
+      (Shape (Type "Rect") (X1 -${boxHalfW}) (Y1 -${boxHalfH}) (X2 ${boxHalfW}) (Y2 ${boxHalfH}) (Width 0.25))
     )
   )
 )`;
@@ -1021,7 +1169,10 @@ ${placedPins
   (status (written (timeStamp 2026 1 1 0 0 0) (author "CompShare")))
   (library ${cleanBaseName}_LIB
     (edifLevel 0)
-    (technology (numberDefinition))
+    (technology
+      (numberDefinition)
+      (figureGroup DEFAULT (pathWidth 10))
+    )
     (cell ${cleanBaseName}
       (cellType GENERIC)
       (view symbol
@@ -1034,12 +1185,16 @@ ${placedPins
   )
   .join('\n')}
           (designator "U?")
-        )
-        (contents
-          (page MAIN
-            (figure SYMBOL_BODY
+          (symbol
+            (boundingBox
               (rectangle (pt ${Math.round(-boxHalfW * 10)} ${Math.round(-boxHalfH * 10)}) (pt ${Math.round(boxHalfW * 10)} ${Math.round(boxHalfH * 10)}))
             )
+${placedPins
+  .map(
+    p =>
+      `            (portImplementation ${p.name.replace(/[^a-zA-Z0-9_]/g, '_')}_${String(p.number).replace(/[^a-zA-Z0-9_]/g, '_')} (connectLocation (figure DEFAULT (dot (pt ${Math.round(p.xMm * 10)} ${Math.round(p.yMm * 10)})))))`
+  )
+  .join('\n')}
           )
         )
       )
@@ -1063,8 +1218,9 @@ ${pads
 done`
     );
   } else if (targetFormat === 'Fritzing') {
+    const partId = `${cleanBaseName}_${cleanPkgName}`;
     const fzp = `<?xml version="1.0" encoding="UTF-8"?>
-<module fritzingVersion="0.9.9" moduleId="${escapeXml(`${cleanBaseName}_${cleanPkgName}`)}">
+<module fritzingVersion="0.9.9" moduleId="${escapeXml(partId)}">
   <title>${escapeXml(component.name)}</title>
   <description>${escapeXml(component.description || component.name)}</description>
   <properties>
@@ -1073,7 +1229,8 @@ done`
     <property name="part number">${escapeXml(component.name)}</property>
   </properties>
   <views>
-    <iconView><layers image="schematic/${cleanBaseName}_schematic.svg"><layer layerId="icon"/></layers></iconView>
+    <iconView><layers image="icon/${cleanBaseName}_icon.svg"><layer layerId="icon"/></layers></iconView>
+    <breadboardView><layers image="breadboard/${cleanBaseName}_breadboard.svg"><layer layerId="breadboard"/></layers></breadboardView>
     <schematicView><layers image="schematic/${cleanBaseName}_schematic.svg"><layer layerId="schematic"/></layers></schematicView>
     <pcbView><layers image="pcb/${cleanBaseName}_pcb.svg"><layer layerId="copper1"/><layer layerId="silkscreen"/></layers></pcbView>
   </views>
@@ -1083,6 +1240,7 @@ ${placedPins
     p => `    <connector id="connector${escapeXml(String(p.number))}" name="${escapeXml(p.name)}" type="${p.type === 'power' ? 'male' : 'female'}">
       <description>${escapeXml(p.name)}</description>
       <views>
+        <breadboardView><p layer="breadboard" svgId="connector${escapeXml(String(p.number))}pin"/></breadboardView>
         <schematicView><p layer="schematic" svgId="connector${escapeXml(String(p.number))}pin" terminalId="connector${escapeXml(String(p.number))}terminal"/></schematicView>
         <pcbView><p layer="copper1" svgId="connector${escapeXml(String(p.number))}pad"/></pcbView>
       </views>
@@ -1102,18 +1260,14 @@ ${placedPins
           : `<rect id="connector${escapeXml(String(p.number))}pad" x="${(p.x - p.width / 2 + cx).toFixed(3)}" y="${(p.y - p.height / 2 + cy).toFixed(3)}" width="${p.width}" height="${p.height}" rx="${p.cornerRadius || 0.05}" fill="#F7BD13"/>`
       )
       .join('\n    ');
-    zip.file(`${cleanBaseName}.fzp`, fzp);
-    zip.file(
-      `${cleanBaseName}_pcb.svg`,
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${pcbW}mm" height="${pcbH}mm" viewBox="0 0 ${pcbW} ${pcbH}">
+    const pcbSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${pcbW}mm" height="${pcbH}mm" viewBox="0 0 ${pcbW} ${pcbH}">
   <g id="silkscreen">
     <rect x="${(cx - hx).toFixed(3)}" y="${(cy - hy).toFixed(3)}" width="${chipD}" height="${chipE}" fill="none" stroke="#FFFFFF" stroke-width="0.15"/>
   </g>
   <g id="copper1">
     ${svgPads}
   </g>
-</svg>`
-    );
+</svg>`;
     const schW = Number((boxHalfW * 2 + 12).toFixed(2));
     const schH = Number((boxHalfH * 2 + 12).toFixed(2));
     const scx = schW / 2;
@@ -1128,15 +1282,26 @@ ${placedPins
     <rect id="connector${escapeXml(String(p.number))}terminal" x="${(px - 0.2).toFixed(2)}" y="${(py - 0.2).toFixed(2)}" width="0.4" height="0.4" fill="none"/>`;
       })
       .join('\n    ');
-    zip.file(
-      `${cleanBaseName}_schematic.svg`,
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${schW}mm" height="${schH}mm" viewBox="0 0 ${schW} ${schH}">
+    const schematicSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${schW}mm" height="${schH}mm" viewBox="0 0 ${schW} ${schH}">
   <g id="schematic">
     <rect x="${(scx - boxHalfW).toFixed(2)}" y="${(scy - boxHalfH).toFixed(2)}" width="${(boxHalfW * 2).toFixed(2)}" height="${(boxHalfH * 2).toFixed(2)}" fill="#FFF8DC" stroke="#000" stroke-width="0.35"/>
     ${schPinsSvg}
   </g>
-</svg>`
-    );
+</svg>`;
+    const breadboardSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${pcbW}mm" height="${pcbH}mm" viewBox="0 0 ${pcbW} ${pcbH}">
+  <g id="breadboard">
+    <rect x="${(cx - hx).toFixed(3)}" y="${(cy - hy).toFixed(3)}" width="${chipD}" height="${chipE}" fill="#1E293B" stroke="#0F172A" stroke-width="0.15"/>
+    ${svgPads.replace(/pad"/g, 'pin"')}
+  </g>
+</svg>`;
+    const fzpzBundle = new JSZip();
+    fzpzBundle.file(`part.${partId}.fzp`, fzp);
+    fzpzBundle.file(`svg.pcb.${cleanBaseName}_pcb.svg`, pcbSvg);
+    fzpzBundle.file(`svg.schematic.${cleanBaseName}_schematic.svg`, schematicSvg);
+    fzpzBundle.file(`svg.breadboard.${cleanBaseName}_breadboard.svg`, breadboardSvg);
+    fzpzBundle.file(`svg.icon.${cleanBaseName}_icon.svg`, breadboardSvg);
+    const fzpzData = await fzpzBundle.generateAsync({ type: 'uint8array' });
+    zip.file(`${cleanBaseName}.fzpz`, fzpzData);
   } else if (targetFormat === 'LibrePCB') {
     const symUuid = makeDeterministicUuid(`sym_${cleanBaseName}`);
     const pkgUuid = makeDeterministicUuid(`pkg_${cleanPkgName}`);
@@ -1272,6 +1437,30 @@ $END`;
   // Always include the destination 3D STEP/STP view file inside every software output folder
   zip.file(stepFilename, stepContent);
 
+  const getImportGuide = (cad: CADSoftware): string => {
+    switch (cad) {
+      case 'Proteus professional':
+        return `1. Extract this ZIP into a folder first (do not open directly from inside the ZIP).\n2. In Proteus Schematic Capture (v8.9+): click Library -> Import Parts -> select ${cleanBaseName}.pdif.\n3. In the 3D Visualization step (or Package Properties -> 3D Model), link ${stepFilename}.`;
+      case 'KiCad':
+        return `1. Extract this ZIP into a project/library folder.\n2. Schematic Editor: Preferences -> Manage Symbol Libraries -> Add ${cleanBaseName}.kicad_sym.\n3. PCB Editor / Footprint Editor: Preferences -> Manage Footprint Libraries -> Add the folder containing ${cleanBaseName}.kicad_mod, and keep ${stepFilename} in \${KIPRJMOD}.`;
+      case 'Altium Designer':
+      case 'CircuitMaker':
+        return `1. Extract this ZIP into a folder.\n2. Open File -> Import Wizard -> Next -> select "P-CAD Designs and Libraries Files".\n3. Skip the Designs page (click Next) and add ${cleanBaseName}.lia on the P-CAD Libraries Files page.\n4. After generating the native library, place a 3D Body in the footprint and attach ${stepFilename}.`;
+      case 'Autodesk EAGLE':
+        return `1. Extract this ZIP.\n2. Open Autodesk EAGLE -> File -> Open -> Library -> select ${cleanBaseName}.lbr.\n3. Attach ${stepFilename} as the 3D Package via Library -> Create/Edit 3D Package.`;
+      case 'Fritzing':
+        return `1. Extract this ZIP.\n2. In Fritzing: File -> Open (or drag & drop) ${cleanBaseName}.fzpz into the Parts Bin.\n3. ${stepFilename} is provided for external MCAD/3D inspection.`;
+      case 'DipTrace':
+        return `1. Extract this ZIP.\n2. In DipTrace Pattern/Component Editor: Library -> Import -> DipTrace ASCII -> select ${cleanBaseName}.asc.\n3. Attach ${stepFilename} via Pattern -> 3D Model.`;
+      case 'Siemens PADS':
+        return `1. Extract this ZIP.\n2. Open PADS Library Manager -> Import -> select ${cleanBaseName}.asc.\n3. Map ${stepFilename} in 3D Model properties.`;
+      case 'Cadence OrCAD':
+        return `1. Extract this ZIP.\n2. OrCAD Capture: File -> Import Design -> EDIF -> select ${cleanBaseName}.edf.\n3. Allegro PCB Editor: File -> Script -> select ${cleanBaseName}.scr (keep ${stepFilename} in your steppath).`;
+      default:
+        return `1. Extract this ZIP into a dedicated folder first.\n2. Open ${cad} -> Library Manager / Import Wizard -> select ${cleanBaseName}${CAD_EXTENSIONS[cad]?.[0] || ''}.\n3. Attach ${stepFilename} when prompted for the 3D STEP model.`;
+    }
+  };
+
   const readme = `CompShare Version 1.0 - Export Package
 ============================================
 Component:    ${component.name}
@@ -1284,13 +1473,7 @@ DRC Status:   ${component.drcReport?.summary || 'DRC PASSED'}
 Date:         ${new Date().toLocaleString()}
 
 How to import into ${targetFormat}:
-1. Extract this archive into a dedicated folder.
-2. Open ${targetFormat} -> ${
-    targetFormat === 'Proteus professional'
-      ? `Library -> Import Parts -> select ${cleanBaseName}.pdif`
-      : `Library Manager / Import Wizard -> select ${cleanBaseName}${CAD_EXTENSIONS[targetFormat]?.[0] || ''}`
-  }.
-3. Attach 3D view model ${stepFilename} when prompted in the 3D package view.`;
+${getImportGuide(targetFormat)}`;
   zip.file('README_IMPORT_INSTRUCTIONS.txt', readme);
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });

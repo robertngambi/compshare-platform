@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "SharedComponent": {
+      "title": "SharedComponent",
+      "description": "Converted or created electronic component synced across all CompShare devices and accounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "folderName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "manufacturer": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "subCategory": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "formFactor": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "mountType": {
+          "type": "string",
+          "enum": ["SMT", "Through-Hole", "BGA"]
+        },
+        "packageType": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "sourceSoftware": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "destinationSoftware": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "size": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Imported", "Converted"]
+        },
+        "conversionDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "conversionTimestamp": {
+          "type": "number"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "applicationNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "datasheetName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "datasheetUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "ercVerified": {
+          "type": "boolean"
+        },
+        "pins": {
+          "type": "array"
+        },
+        "pads": {
+          "type": "array"
+        },
+        "packageSpec": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "packageType",
+        "ownerId",
+        "ownerName",
+        "visibility",
+        "type",
+        "conversionDate",
+        "conversionTimestamp",
+        "pins",
+        "pads",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Private user account metadata isolated to owner reads and writes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["email", "google", "apple"]
+        },
+        "lastLoginTimestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fullName",
+        "email",
+        "provider",
+        "lastLoginTimestamp",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/shared_components/{componentId}": {
+      "schema": { "$ref": "#/entities/SharedComponent" },
+      "description": "Cross-device shared electronic component library entries."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Owner-only private user profile document containing PII."
+    }
+  }
+}

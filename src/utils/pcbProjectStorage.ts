@@ -1,0 +1,1021 @@
+import JSZip from 'jszip';
+import {
+  ElectronicComponent,
+  PcbLayerConfig,
+  PcbPlacedComponent,
+  PcbProject,
+  PcbSetupConfig,
+} from '../types';
+import { downloadBlob } from './converterEngine';
+
+const STORAGE_KEY_PROJECTS = 'compshare_pcb_projects_v1';
+
+export const createDefaultLayers = (layerCount: 1 | 2 | 4 | 6 = 4): PcbLayerConfig[] => [
+  { id: 'top', name: 'Top Layer', color: '#e11d48', thickness: 'Auto', visible: true },
+  { id: 'bottom', name: 'Bottom Layer', color: '#2563eb', thickness: 'Auto', visible: layerCount >= 2 },
+  { id: 'inner1', name: 'Second Layer', color: '#ea580c', thickness: 'Auto', visible: layerCount >= 4 },
+  { id: 'inner2', name: 'Third Layer', color: '#eab308', thickness: 'Auto', visible: layerCount >= 4 },
+  { id: 'silkTop', name: 'Top Silkscreen', color: '#facc15', thickness: 'Auto', visible: true },
+  { id: 'silkBottom', name: 'Bottom Silkscreen', color: '#84cc16', thickness: 'Auto', visible: true },
+  { id: 'maskTop', name: 'Solder Mask', color: '#15803d', thickness: 'Auto', visible: true },
+  { id: 'outline', name: 'Board Outline', color: '#0ea5e9', thickness: 'Auto', visible: true },
+];
+
+export const createDefaultPcbSetup = (): PcbSetupConfig => ({
+  layerCount: 4,
+  boardThickness: '1.6mm',
+  copperThickness: '0.035mm',
+  pcbColor: '#0f3d1f',
+  silkscreenColor: '#ffffff',
+  silkTextSize: '12px',
+  silkTextFont: 'Mogan Gothic',
+  boardMode: 'single_layer',
+  boardWidthMm: 100,
+  boardHeightMm: 72,
+  traceWidthMm: 0.35,
+  customTraceSizesMm: [0.2, 0.35, 0.5, 0.8, 1.0, 1.5],
+  traceCornerStyle: 'miter45',
+  clearanceMm: 0.2,
+  padToTraceClearanceMm: 0.25,
+  zonalClearanceMm: 0.35,
+  viaDrillMm: 0.4,
+  layers: createDefaultLayers(4),
+});
+
+export const createNewPcbProject = (name: string, description: string): PcbProject => {
+  const now = Date.now();
+  return {
+    id: `csfo_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    name: name.trim() || 'Project 1',
+    description: description.trim() || 'CompShare PCB Design Project',
+    createdAt: now,
+    updatedAt: now,
+    setup: createDefaultPcbSetup(),
+    components: [],
+    wires: [],
+    powerPorts: [],
+    traces: [],
+    vias: [],
+    zones: [],
+    customPads: [],
+    customPadPresets: [],
+    graphics: [],
+  };
+};
+
+export interface RuleCheckIssue {
+  id: string;
+  severity: 'error' | 'warning';
+  code: string;
+  message: string;
+}
+
+export const runPcbOrSchematicChecks = (
+  project: PcbProject,
+  mode: 'schematic' | 'pcb'
+): { seriousErrors: RuleCheckIssue[]; warnings: RuleCheckIssue[] } => {
+  const seriousErrors: RuleCheckIssue[] = [];
+  const warnings: RuleCheckIssue[] = [];
+
+  if (mode === 'schematic') {
+    if (project.components.length === 0) {
+      warnings.push({
+        id: 'erc-empty-sheet',
+        severity: 'warning',
+        code: 'ERC-W01',
+        message: 'Schematic sheet has no placed components yet.',
+      });
+    }
+
+    // Check duplicate designators
+    const seenDesignators = new Set<string>();
+    project.components.forEach(c => {
+      if (seenDesignators.has(c.designator)) {
+        seriousErrors.push({
+          id: `erc-dup-${c.instanceId}`,
+          severity: 'error',
+          code: 'ERC-E01',
+          message: `Duplicate component designator "${c.designator}" on schematic sheet.`,
+        });
+      }
+      seenDesignators.add(c.designator);
+    });
+
+    // Check floating components / unconnected power pins
+    const wiredInstanceIds = new Set<string>();
+    project.wires.forEach(w => {
+      if (w.fromInstanceId) wiredInstanceIds.add(w.fromInstanceId);
+      if (w.toInstanceId) wiredInstanceIds.add(w.toInstanceId);
+    });
+
+    project.components.forEach(c => {
+      if (!wiredInstanceIds.has(c.instanceId)) {
+        seriousErrors.push({
+          id: `erc-unwired-${c.instanceId}`,
+          severity: 'error',
+          code: 'ERC-E02',
+          message: `Component ${c.designator} (${c.name}) has no wired connections.`,
+        });
+      }
+    });
+
+    project.wires.forEach((w, idx) => {
+      if (!w.toInstanceId && w.fromInstanceId) {
+        warnings.push({
+          id: `erc-dangling-${w.id}`,
+          severity: 'warning',
+          code: 'ERC-W02',
+          message: `Wire #${idx + 1} (${w.netName}) from ${w.fromPin || 'pin'} is single-ended (unterminated).`,
+        });
+      }
+    });
+
+    if (project.components.length > 0 && project.powerPorts.length === 0) {
+      warnings.push({
+        id: 'erc-no-pwr',
+        severity: 'warning',
+        code: 'ERC-W03',
+        message: 'No VCC or GND power reference symbols placed on schematic.',
+      });
+    }
+  } else {
+    const hw = project.setup.boardWidthMm / 2;
+    const hh = project.setup.boardHeightMm / 2;
+
+    if (project.components.length === 0) {
+      warnings.push({
+        id: 'drc-empty-board',
+        severity: 'warning',
+        code: 'DRC-W01',
+        message: 'No components placed on PCB layout board.',
+      });
+    }
+
+    // Compute board bounding box from user-drawn outline shapes (if any) or default centered rectangle
+    const outlines = project.graphics.filter(g => g.scope === 'pcb' && g.isBoardOutline);
+    let minBx = -hw;
+    let maxBx = hw;
+    let minBy = -hh;
+    let maxBy = hh;
+    if (outlines.length > 0) {
+      const xs: number[] = [];
+      const ys: number[] = [];
+      outlines.forEach(g => {
+        if (g.kind === 'circle') {
+          const r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+          xs.push(g.x1 - r, g.x1 + r);
+          ys.push(g.y1 - r, g.y1 + r);
+        } else if (g.kind === 'arc' && g.arcCx !== undefined && g.arcCy !== undefined && g.arcRadius !== undefined) {
+          xs.push(g.arcCx - g.arcRadius, g.arcCx + g.arcRadius);
+          ys.push(g.arcCy - g.arcRadius, g.arcCy + g.arcRadius);
+        } else if (g.kind === 'poly' && g.points?.length) {
+          g.points.forEach(p => {
+            xs.push(p.x);
+            ys.push(p.y);
+          });
+        } else {
+          xs.push(g.x1, g.x2);
+          ys.push(g.y1, g.y2);
+        }
+      });
+      if (xs.length > 0 && ys.length > 0) {
+        minBx = Math.min(...xs);
+        maxBx = Math.max(...xs);
+        minBy = Math.min(...ys);
+        maxBy = Math.max(...ys);
+      }
+    }
+
+    // Outside board check
+    project.components.forEach(c => {
+      if (c.pcbX < minBx || c.pcbX > maxBx || c.pcbY < minBy || c.pcbY > maxBy) {
+        seriousErrors.push({
+          id: `drc-oob-${c.instanceId}`,
+          severity: 'error',
+          code: 'DRC-E01',
+          message: `${c.designator} (${c.name}) extends outside the PCB board boundary.`,
+        });
+      }
+    });
+
+    // Unrouted ratsnest airwires check (supports direct, multi-trace via, & mid-trace T-junction routing)
+    const links = computeBoardRatsnest(project);
+    links.forEach((link, idx) => {
+      seriousErrors.push({
+        id: `drc-unrouted-${idx}`,
+        severity: 'error',
+        code: 'DRC-E02',
+        message: `Unrouted net "${link.netName}": ${link.fromDesignator}.${link.fromPin} -> ${link.toDesignator}.${link.toPin}.`,
+      });
+    });
+
+    // Component overlap check
+    for (let i = 0; i < project.components.length; i++) {
+      for (let j = i + 1; j < project.components.length; j++) {
+        const a = project.components[i];
+        const b = project.components[j];
+        if (a.pcbLayer === b.pcbLayer && Math.hypot(a.pcbX - b.pcbX, a.pcbY - b.pcbY) < 3.2) {
+          seriousErrors.push({
+            id: `drc-overlap-${a.instanceId}-${b.instanceId}`,
+            severity: 'error',
+            code: 'DRC-E03',
+            message: `Courtyard / pad collision detected between ${a.designator} and ${b.designator}.`,
+          });
+        }
+      }
+    }
+
+    // Check tight trace width vs clearance
+    if (project.setup.traceWidthMm < 0.15) {
+      warnings.push({
+        id: 'drc-trace-thin',
+        severity: 'warning',
+        code: 'DRC-W02',
+        message: `Configured trace width (${project.setup.traceWidthMm}mm) is below standard 0.15mm fab rule.`,
+      });
+    }
+  }
+
+  return { seriousErrors, warnings };
+};
+
+export const computeSchematicWireJunctions = (
+  wires: PcbProject['wires']
+): Array<{ x: number; y: number }> => {
+  const junctions: Array<{ x: number; y: number }> = [];
+  const seen = new Set<string>();
+
+  const pointOnSegment = (
+    px: number,
+    py: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number
+  ) => {
+    const tol = 2.5;
+    if (Math.abs(ax - bx) < tol && Math.abs(px - ax) < tol) {
+      return py > Math.min(ay, by) + tol && py < Math.max(ay, by) - tol;
+    }
+    if (Math.abs(ay - by) < tol && Math.abs(py - ay) < tol) {
+      return px > Math.min(ax, bx) + tol && px < Math.max(ax, bx) - tol;
+    }
+    return false;
+  };
+
+  for (let i = 0; i < wires.length; i++) {
+    const ptsA = wires[i].points;
+    if (ptsA.length < 2) continue;
+    const endPts = [ptsA[0], ptsA[ptsA.length - 1]];
+    for (let j = 0; j < wires.length; j++) {
+      if (i === j) continue;
+      const ptsB = wires[j].points;
+      for (const ep of endPts) {
+        for (let k = 0; k < ptsB.length - 1; k++) {
+          if (pointOnSegment(ep.x, ep.y, ptsB[k].x, ptsB[k].y, ptsB[k + 1].x, ptsB[k + 1].y)) {
+            const key = `${Math.round(ep.x)}_${Math.round(ep.y)}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              junctions.push({ x: ep.x, y: ep.y });
+            }
+          }
+        }
+      }
+    }
+  }
+  return junctions;
+};
+
+export const normalizePcbProject = (candidate: Partial<PcbProject> & { name: string }): PcbProject => {
+  const base = createNewPcbProject(candidate.name, candidate.description || '');
+  const defSetup = createDefaultPcbSetup();
+  return {
+    ...base,
+    ...candidate,
+    setup: {
+      ...defSetup,
+      ...(candidate.setup || {}),
+      layers:
+        Array.isArray(candidate.setup?.layers) && candidate.setup.layers.length > 0
+          ? candidate.setup.layers
+          : defSetup.layers,
+    },
+    components: Array.isArray(candidate.components) ? candidate.components : [],
+    wires: Array.isArray(candidate.wires) ? candidate.wires : [],
+    powerPorts: Array.isArray(candidate.powerPorts) ? candidate.powerPorts : [],
+    traces: Array.isArray(candidate.traces) ? candidate.traces : [],
+    vias: Array.isArray(candidate.vias) ? candidate.vias : [],
+    zones: Array.isArray(candidate.zones) ? candidate.zones : [],
+    customPads: Array.isArray(candidate.customPads) ? candidate.customPads : [],
+    customPadPresets: Array.isArray(candidate.customPadPresets) ? candidate.customPadPresets : [],
+    graphics: Array.isArray(candidate.graphics) ? candidate.graphics : [],
+  };
+};
+
+export const loadSavedPcbProjects = (): PcbProject[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_PROJECTS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((p): p is PcbProject => Boolean(p && typeof p.id === 'string' && typeof p.name === 'string'))
+      .map(p => normalizePcbProject(p))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch {
+    return [];
+  }
+};
+
+export const savePcbProjectToStorage = (project: PcbProject): PcbProject[] => {
+  const nextProject: PcbProject = {
+    ...project,
+    updatedAt: Date.now(),
+  };
+  const existing = loadSavedPcbProjects().filter(p => p.id !== nextProject.id);
+  const updated = [nextProject, ...existing].slice(0, 20);
+  try {
+    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(updated));
+  } catch {
+    // ignore storage quota errors gracefully
+  }
+  return updated;
+};
+
+export const getNextDesignator = (
+  component: ElectronicComponent,
+  existing: PcbPlacedComponent[]
+): string => {
+  const cat = (component.category || component.name || '').toUpperCase();
+  const prefix = cat.includes('RESIST')
+    ? 'R'
+    : cat.includes('CAPACIT')
+    ? 'C'
+    : cat.includes('INDUCT')
+    ? 'L'
+    : cat.includes('DIOD') || cat.includes('LED')
+    ? 'D'
+    : cat.includes('TRANSIST') || cat.includes('MOSFET')
+    ? 'Q'
+    : cat.includes('CONNECT') || cat.includes('HEADER') || cat.includes('USB')
+    ? 'J'
+    : 'U';
+
+  let index = 1;
+  const used = new Set(existing.map(item => item.designator));
+  while (used.has(`${prefix}${index}`)) {
+    index += 1;
+  }
+  return `${prefix}${index}`;
+};
+
+export interface RatsnestLink {
+  netName: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  fromDesignator: string;
+  fromPin: string | number;
+  toDesignator: string;
+  toPin: string | number;
+}
+
+export const rotateOffset = (
+  dx: number,
+  dy: number,
+  angleDeg: number
+): { x: number; y: number } => {
+  const rad = (angleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return {
+    x: dx * cos - dy * sin,
+    y: dx * sin + dy * cos,
+  };
+};
+
+const distPointToSegment = (
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number => {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-8) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+};
+
+const isPointOnTrace = (px: number, py: number, pts: Array<{ x: number; y: number }>, tol: number): boolean => {
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (distPointToSegment(px, py, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= tol) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const tracesTouchOrBridge = (
+  ptsA: Array<{ x: number; y: number }>,
+  ptsB: Array<{ x: number; y: number }>,
+  vias: PcbProject['vias'],
+  tol: number
+): boolean => {
+  // Any vertex/endpoint of A lies on B or vice versa
+  for (const p of ptsA) {
+    if (isPointOnTrace(p.x, p.y, ptsB, tol)) return true;
+  }
+  for (const p of ptsB) {
+    if (isPointOnTrace(p.x, p.y, ptsA, tol)) return true;
+  }
+  // Shared via bridge
+  for (const v of vias) {
+    if (isPointOnTrace(v.x, v.y, ptsA, tol) && isPointOnTrace(v.x, v.y, ptsB, tol)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isNetRoutedOnBoard = (
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  project: PcbProject
+): boolean => {
+  const tol = 1.65;
+  const validTraces = project.traces.filter(tr => tr.points.length >= 2);
+  if (validTraces.length === 0) return false;
+
+  const startIndices: number[] = [];
+  const endSet = new Set<number>();
+
+  validTraces.forEach((tr, idx) => {
+    if (isPointOnTrace(x1, y1, tr.points, tol)) startIndices.push(idx);
+    if (isPointOnTrace(x2, y2, tr.points, tol)) endSet.add(idx);
+  });
+
+  if (startIndices.length === 0 || endSet.size === 0) return false;
+
+  // BFS across connected traces (including T-junctions & via bridges)
+  const visited = new Set<number>(startIndices);
+  const queue = [...startIndices];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (endSet.has(curr)) return true;
+    for (let next = 0; next < validTraces.length; next++) {
+      if (visited.has(next)) continue;
+      if (tracesTouchOrBridge(validTraces[curr].points, validTraces[next].points, project.vias, tol)) {
+        visited.add(next);
+        queue.push(next);
+      }
+    }
+  }
+
+  return false;
+};
+
+export const computeBoardRatsnest = (project: PcbProject): RatsnestLink[] => {
+  const links: RatsnestLink[] = [];
+
+  type PadNode = {
+    key: string;
+    x: number;
+    y: number;
+    designator: string;
+    pin: string | number;
+  };
+
+  // Resolve exact schematic pin coordinates for each placed component
+  const getSchPinPos = (comp: PcbPlacedComponent, pinNum: string | number) => {
+    const pins = comp.pins || [];
+    const perLeft = pins.filter(p => p.side === 'left');
+    const perRight = pins.filter(p => p.side === 'right');
+    const perTop = pins.filter(p => p.side === 'top');
+    const perBottom = pins.filter(p => p.side === 'bottom');
+    const hasExplicitSides = perLeft.length + perRight.length + perTop.length + perBottom.length > 0;
+    const fallbackHalf = Math.ceil(pins.length / 2);
+    const leftPins = hasExplicitSides ? perLeft : pins.slice(0, fallbackHalf);
+    const rightPins = hasExplicitSides ? perRight : pins.slice(fallbackHalf);
+    const maxSide = Math.max(leftPins.length, rightPins.length, 2);
+    const boxW = Math.max(96, Math.max(perTop.length, perBottom.length) * 24 + 44);
+    const boxH = Math.max(68, maxSide * 20 + 24);
+
+    let dx = 0;
+    let dy = 0;
+    let found = false;
+    leftPins.forEach((p, i) => {
+      if (String(p.number) === String(pinNum)) {
+        dx = -boxW / 2 - 18;
+        dy = -boxH / 2 + ((i + 1) * boxH) / (leftPins.length + 1);
+        found = true;
+      }
+    });
+    if (!found) {
+      rightPins.forEach((p, i) => {
+        if (String(p.number) === String(pinNum)) {
+          dx = boxW / 2 + 18;
+          dy = -boxH / 2 + ((i + 1) * boxH) / (rightPins.length + 1);
+          found = true;
+        }
+      });
+    }
+    if (!found) {
+      perTop.forEach((p, i) => {
+        if (String(p.number) === String(pinNum)) {
+          dx = -boxW / 2 + ((i + 1) * boxW) / (perTop.length + 1);
+          dy = -boxH / 2 - 18;
+          found = true;
+        }
+      });
+    }
+    if (!found) {
+      perBottom.forEach((p, i) => {
+        if (String(p.number) === String(pinNum)) {
+          dx = -boxW / 2 + ((i + 1) * boxW) / (perBottom.length + 1);
+          dy = boxH / 2 + 18;
+          found = true;
+        }
+      });
+    }
+    if (!found) return null;
+    const rot = rotateOffset(dx, dy, comp.schRotation);
+    return { x: comp.schX + rot.x, y: comp.schY + rot.y };
+  };
+
+  // Map component pad keys and build adjacency across wires, mid-wire junctions, and same-named Net Ties / Power Ports
+  const padNodes = new Map<string, PadNode>();
+  const ensurePadNode = (comp: PcbPlacedComponent, pinNum: string | number): PadNode | null => {
+    const pad = comp.pads.find(p => String(p.number) === String(pinNum)) || comp.pads[0];
+    if (!pad) return null;
+    const key = `${comp.instanceId}::${pad.number}`;
+    const existing = padNodes.get(key);
+    if (existing) return existing;
+    const rot = rotateOffset(pad.x, pad.y, comp.pcbRotation);
+    const node: PadNode = {
+      key,
+      x: comp.pcbX + rot.x,
+      y: comp.pcbY + rot.y,
+      designator: comp.designator,
+      pin: pad.number,
+    };
+    padNodes.set(key, node);
+    return node;
+  };
+
+  // Group pads by virtual net name / Union-Find across wires and shared Net Tie names
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    if (!parent.has(id)) parent.set(id, id);
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    let curr = id;
+    while (curr !== root) {
+      const nxt = parent.get(curr)!;
+      parent.set(curr, root);
+      curr = nxt;
+    }
+    return root;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+
+  const wireGroupId = (i: number) => `wire:${i}`;
+  const portNetGroupId = (kind: string, label: string) =>
+    `net:${kind}:${(label || kind).trim().toUpperCase()}`;
+
+  const wires = project.wires;
+  wires.forEach((wire, idx) => {
+    const wNode = wireGroupId(idx);
+    find(wNode);
+
+    if (wire.fromInstanceId) {
+      const fromComp = project.components.find(c => c.instanceId === wire.fromInstanceId);
+      if (fromComp) {
+        const pn = ensurePadNode(fromComp, wire.fromPin ?? 1);
+        if (pn) union(wNode, `pad:${pn.key}`);
+      }
+    }
+    if (wire.toInstanceId) {
+      const toComp = project.components.find(c => c.instanceId === wire.toInstanceId);
+      if (toComp) {
+        const pn = ensurePadNode(toComp, wire.toPin ?? 1);
+        if (pn) union(wNode, `pad:${pn.key}`);
+      }
+    }
+
+    // Connect wire endpoints/segments touching Power Ports or Net Ties of same name
+    for (const port of project.powerPorts) {
+      if (port.kind === 'NC') continue;
+      const px = port.kind === 'PIN' ? port.x - 14 : port.x;
+      const py = port.y;
+      const touchesPort = wire.points.some(pt => Math.hypot(pt.x - px, pt.y - py) <= 10) ||
+        isPointOnTrace(px, py, wire.points, 8);
+      if (touchesPort) {
+        const tieKind = port.kind === 'NET_TIE' ? 'NET_TIE' : port.kind;
+        if (port.kind === 'NET_TIE' || port.kind === 'VCC' || port.kind === 'GND') {
+          union(wNode, portNetGroupId(tieKind, port.label));
+        }
+      }
+    }
+
+    // Check if wire directly snaps to any component schematic pin at its endpoints
+    if (wire.points.length >= 2) {
+      const ends = [wire.points[0], wire.points[wire.points.length - 1]];
+      for (const comp of project.components) {
+        for (const pin of comp.pins || []) {
+          const sp = getSchPinPos(comp, pin.number);
+          if (!sp) continue;
+          if (ends.some(ep => Math.hypot(ep.x - sp.x, ep.y - sp.y) <= 8)) {
+            const pn = ensurePadNode(comp, pin.number);
+            if (pn) union(wNode, `pad:${pn.key}`);
+          }
+        }
+      }
+    }
+  });
+
+  // Connect intersecting / T-junction schematic wires together
+  for (let i = 0; i < wires.length; i++) {
+    for (let j = i + 1; j < wires.length; j++) {
+      const aPts = wires[i].points;
+      const bPts = wires[j].points;
+      const touches =
+        aPts.some(p => isPointOnTrace(p.x, p.y, bPts, 4.5)) ||
+        bPts.some(p => isPointOnTrace(p.x, p.y, aPts, 4.5));
+      if (touches) union(wireGroupId(i), wireGroupId(j));
+    }
+  }
+
+  // Also check if a NET_TIE / VCC / GND symbol sits directly on a component schematic pin
+  for (const port of project.powerPorts) {
+    if (port.kind !== 'NET_TIE' && port.kind !== 'VCC' && port.kind !== 'GND') continue;
+    const grp = portNetGroupId(port.kind, port.label);
+    for (const comp of project.components) {
+      for (const pin of comp.pins || []) {
+        const sp = getSchPinPos(comp, pin.number);
+        if (sp && Math.hypot(sp.x - port.x, sp.y - port.y) <= 9) {
+          const pn = ensurePadNode(comp, pin.number);
+          if (pn) union(grp, `pad:${pn.key}`);
+        }
+      }
+    }
+  }
+
+  // Partition all pad nodes by Union-Find root & assign clean net names
+  const clusters = new Map<string, { netName: string; pads: PadNode[] }>();
+  const wireNamesByRoot = new Map<string, string>();
+  wires.forEach((w, idx) => {
+    const r = find(wireGroupId(idx));
+    if (!wireNamesByRoot.has(r) && w.netName) wireNamesByRoot.set(r, w.netName);
+  });
+  project.powerPorts.forEach(port => {
+    if (port.kind === 'NET_TIE' || port.kind === 'VCC' || port.kind === 'GND') {
+      const r = find(portNetGroupId(port.kind, port.label));
+      if (port.label) wireNamesByRoot.set(r, port.label);
+    }
+  });
+
+  padNodes.forEach(node => {
+    const r = find(`pad:${node.key}`);
+    const entry = clusters.get(r) || {
+      netName: wireNamesByRoot.get(r) || `NET_${node.designator}_${node.pin}`,
+      pads: [],
+    };
+    entry.pads.push(node);
+    clusters.set(r, entry);
+  });
+
+  // Connect pads within each logical net using minimum spanning chain for clean ratsnest lines
+  clusters.forEach(({ netName, pads }) => {
+    if (pads.length < 2) return;
+    const connected = [pads[0]];
+    const remaining = pads.slice(1);
+    while (remaining.length > 0) {
+      let bestFrom = connected[0];
+      let bestToIdx = 0;
+      let bestD = Infinity;
+      for (const c of connected) {
+        remaining.forEach((r, idx) => {
+          const d = Math.hypot(c.x - r.x, c.y - r.y);
+          if (d < bestD) {
+            bestD = d;
+            bestFrom = c;
+            bestToIdx = idx;
+          }
+        });
+      }
+      const nextPad = remaining.splice(bestToIdx, 1)[0];
+      connected.push(nextPad);
+      if (!isNetRoutedOnBoard(bestFrom.x, bestFrom.y, nextPad.x, nextPad.y, project)) {
+        links.push({
+          netName,
+          fromX: bestFrom.x,
+          fromY: bestFrom.y,
+          toX: nextPad.x,
+          toY: nextPad.y,
+          fromDesignator: bestFrom.designator,
+          fromPin: bestFrom.pin,
+          toDesignator: nextPad.designator,
+          toPin: nextPad.pin,
+        });
+      }
+    }
+  });
+
+  return links;
+};
+
+export const exportCsfoProjectFile = (project: PcbProject) => {
+  const payload = {
+    format: 'CompShare-PCB-CSFO',
+    version: '1.0',
+    project,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json',
+  });
+  downloadBlob(blob, `${project.name.replace(/\s+/g, '_')}.csfo`);
+};
+
+export const parseCsfoFileText = (text: string): PcbProject | null => {
+  try {
+    const parsed = JSON.parse(text);
+    const candidate = parsed?.project ? parsed.project : parsed;
+    if (!candidate || typeof candidate.name !== 'string' || !Array.isArray(candidate.components)) {
+      return null;
+    }
+    return normalizePcbProject(candidate);
+  } catch {
+    return null;
+  }
+};
+
+const toGerberCoord = (mm: number) => Math.round((mm + 100) * 10000);
+
+export const exportPcbGerberZip = async (project: PcbProject) => {
+  const zip = new JSZip();
+  const w = project.setup.boardWidthMm;
+  const h = project.setup.boardHeightMm;
+
+  const outlineGerber = [
+    '%FSLAX44Y44*%',
+    '%MOMM*%',
+    '%ADD10C,0.2000*%',
+    'G04 CompShare PCB Board Outline*',
+    'D10*',
+    `X${toGerberCoord(-w / 2)}Y${toGerberCoord(-h / 2)}D02*`,
+    `X${toGerberCoord(w / 2)}Y${toGerberCoord(-h / 2)}D01*`,
+    `X${toGerberCoord(w / 2)}Y${toGerberCoord(h / 2)}D01*`,
+    `X${toGerberCoord(-w / 2)}Y${toGerberCoord(h / 2)}D01*`,
+    `X${toGerberCoord(-w / 2)}Y${toGerberCoord(-h / 2)}D01*`,
+    'M02*',
+  ].join('\n');
+
+  const topCopperLines = [
+    '%FSLAX44Y44*%',
+    '%MOMM*%',
+    '%ADD10C,0.3500*%',
+    '%ADD11R,1.2000X0.7000*%',
+    'G04 CompShare PCB Top Copper*',
+  ];
+
+  const bottomCopperLines = [
+    '%FSLAX44Y44*%',
+    '%MOMM*%',
+    '%ADD10C,0.3500*%',
+    'G04 CompShare PCB Bottom Copper*',
+  ];
+
+  project.components.forEach(comp => {
+    comp.pads.forEach(pad => {
+      const r = rotateOffset(pad.x, pad.y, comp.pcbRotation);
+      const target = comp.pcbLayer === 'bottom' ? bottomCopperLines : topCopperLines;
+      target.push(`D11*`);
+      target.push(`X${toGerberCoord(comp.pcbX + r.x)}Y${toGerberCoord(comp.pcbY + r.y)}D03*`);
+    });
+  });
+
+  project.traces.forEach(tr => {
+    const target = tr.layer === 'bottom' ? bottomCopperLines : topCopperLines;
+    target.push('D10*');
+    tr.points.forEach((pt, idx) => {
+      target.push(`X${toGerberCoord(pt.x)}Y${toGerberCoord(pt.y)}${idx === 0 ? 'D02' : 'D01'}*`);
+    });
+  });
+
+  topCopperLines.push('M02*');
+  bottomCopperLines.push('M02*');
+
+  const drillLines = ['M48', 'METRIC,TZ', 'T1C0.400', '%', 'T1'];
+  project.vias.forEach(v => {
+    drillLines.push(`X${(v.x + 100).toFixed(3)}Y${(v.y + 100).toFixed(3)}`);
+  });
+  project.components.forEach(c => {
+    c.pads
+      .filter(p => p.type === 'tht')
+      .forEach(p => {
+        const r = rotateOffset(p.x, p.y, c.pcbRotation);
+        drillLines.push(`X${(c.pcbX + r.x + 100).toFixed(3)}Y${(c.pcbY + r.y + 100).toFixed(3)}`);
+      });
+  });
+  drillLines.push('M30');
+
+  const baseName = project.name.replace(/\s+/g, '_');
+  zip.file(`${baseName}-F_Cu.gtl`, topCopperLines.join('\n'));
+  zip.file(`${baseName}-B_Cu.gbl`, bottomCopperLines.join('\n'));
+  zip.file(`${baseName}-Edge_Cuts.gko`, outlineGerber);
+  zip.file(`${baseName}-Drill.drl`, drillLines.join('\n'));
+  zip.file(
+    'README.txt',
+    `CompShare PCB Designer Fabrication Package\nProject: ${project.name}.csfo\nLayers: ${project.setup.layerCount}\nBoard Thickness: ${project.setup.boardThickness}\n`
+  );
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  downloadBlob(blob, `${baseName}_Gerber.zip`);
+};
+
+export const exportPcbCsv = (project: PcbProject) => {
+  const rows = [
+    'Designator,ComponentName,Package,MidX_mm,MidY_mm,Rotation_deg,Layer',
+    ...project.components.map(
+      c =>
+        `"${c.designator}","${c.name}","${c.packageType}",${c.pcbX.toFixed(3)},${c.pcbY.toFixed(
+          3
+        )},${c.pcbRotation},${c.pcbLayer}`
+    ),
+  ];
+  downloadBlob(
+    new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' }),
+    `${project.name.replace(/\s+/g, '_')}_PickAndPlace.csv`
+  );
+};
+
+export const exportPcbBom = (project: PcbProject) => {
+  const grouped = new Map<string, { name: string; pkg: string; refs: string[] }>();
+  project.components.forEach(c => {
+    const key = `${c.name}__${c.packageType}`;
+    const entry = grouped.get(key) || { name: c.name, pkg: c.packageType, refs: [] };
+    entry.refs.push(c.designator);
+    grouped.set(key, entry);
+  });
+
+  const rows = ['Item,Quantity,Designators,PartName,Package'];
+  let idx = 1;
+  grouped.forEach(g => {
+    rows.push(`${idx},${g.refs.length},"${g.refs.join(' ')}","${g.name}","${g.pkg}"`);
+    idx += 1;
+  });
+
+  downloadBlob(
+    new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' }),
+    `${project.name.replace(/\s+/g, '_')}_BOM.csv`
+  );
+};
+
+export const exportPcbStepFile = (project: PcbProject) => {
+  const thick = parseFloat(project.setup.boardThickness) || 1.6;
+  const w = project.setup.boardWidthMm;
+  const h = project.setup.boardHeightMm;
+  const stepText = [
+    'ISO-10303-21;',
+    'HEADER;',
+    `FILE_DESCRIPTION(('CompShare PCB Designer 3D Assembly ${project.name}'),'2;1');`,
+    `FILE_NAME('${project.name}.step','${new Date().toISOString()}',('CompShare PCB'),('CompShare'),'STEP Writer','CompShare PCB 1.0','');`,
+    "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
+    'ENDSEC;',
+    'DATA;',
+    `#10=APPLICATION_CONTEXT('automotive_design');`,
+    `#20=PRODUCT('${project.name}_PCB','${project.name}','Board ${w}x${h}x${thick}mm',(#10));`,
+    ...project.components.map(
+      (c, i) =>
+        `#${100 + i}=AXIS2_PLACEMENT_3D('${c.designator}_${c.name}',#1${i + 1},$,$);\n#1${
+          i + 1
+        }=CARTESIAN_POINT('',(${c.pcbX.toFixed(3)},${c.pcbY.toFixed(3)},${thick.toFixed(3)}));`
+    ),
+    'ENDSEC;',
+    'END-ISO-10303-21;',
+  ].join('\n');
+
+  downloadBlob(
+    new Blob([stepText], { type: 'application/step' }),
+    `${project.name.replace(/\s+/g, '_')}_3D.step`
+  );
+};
+
+export const exportPcbDxfFile = (project: PcbProject) => {
+  const hw = project.setup.boardWidthMm / 2;
+  const hh = project.setup.boardHeightMm / 2;
+  const dxf = [
+    '0',
+    'SECTION',
+    '2',
+    'ENTITIES',
+    '0',
+    'LWPOLYLINE',
+    '8',
+    'BOARD_OUTLINE',
+    '90',
+    '4',
+    '70',
+    '1',
+    '10',
+    `${-hw}`,
+    '20',
+    `${-hh}`,
+    '10',
+    `${hw}`,
+    '20',
+    `${-hh}`,
+    '10',
+    `${hw}`,
+    '20',
+    `${hh}`,
+    '10',
+    `${-hw}`,
+    '20',
+    `${hh}`,
+    ...project.components.flatMap(c => [
+      '0',
+      'TEXT',
+      '8',
+      'SILKSCREEN',
+      '10',
+      `${c.pcbX.toFixed(2)}`,
+      '20',
+      `${c.pcbY.toFixed(2)}`,
+      '40',
+      '1.5',
+      '1',
+      `${c.designator} (${c.name})`,
+    ]),
+    '0',
+    'ENDSEC',
+    '0',
+    'EOF',
+  ].join('\n');
+
+  downloadBlob(
+    new Blob([dxf], { type: 'application/dxf' }),
+    `${project.name.replace(/\s+/g, '_')}.dxf`
+  );
+};
+
+export const exportPcbPdfReport = (project: PcbProject) => {
+  const safe = (str: string) => str.replace(/[()\\]/g, ' ');
+  const lines = [
+    `CompShare PCB Designer Fabrication & Schematic Sheet`,
+    `Project File: ${safe(project.name)}.csfo`,
+    `Description: ${safe(project.description)}`,
+    `Board Size: ${project.setup.boardWidthMm}mm x ${project.setup.boardHeightMm}mm (${project.setup.layerCount} Layers, ${project.setup.boardThickness})`,
+    `Components Placed (${project.components.length}):`,
+    ...project.components.slice(0, 24).map(
+      c => ` - ${safe(c.designator)}: ${safe(c.name)} [${safe(c.packageType)}] at (${c.pcbX.toFixed(1)}, ${c.pcbY.toFixed(1)})mm`
+    ),
+    `Nets/Wires: ${project.wires.length} | Traces: ${project.traces.length} | Vias: ${project.vias.length}`,
+  ];
+  const streamText = [
+    'BT',
+    '/F1 14 Tf',
+    '48 760 Td',
+    `(${lines[0]}) Tj`,
+    '/F1 10 Tf',
+    ...lines.slice(1).flatMap(line => ['0 -18 Td', `(${line}) Tj`]),
+    'ET',
+  ].join('\n');
+
+  const pdfBody = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length ${streamText.length} >> stream
+${streamText}
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000900 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+970
+%%EOF`;
+
+  downloadBlob(
+    new Blob([pdfBody], { type: 'application/pdf' }),
+    `${project.name.replace(/\s+/g, '_')}_Documentation.pdf`
+  );
+};

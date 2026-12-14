@@ -5,6 +5,7 @@ import { PlatformStats } from '../types';
 
 interface LandingPageViewProps {
   onStartConverting: () => void;
+  onCreatePcbs: () => void;
   onExploreAbout: () => void;
   onOpenChat: () => void;
   stats: PlatformStats;
@@ -12,6 +13,7 @@ interface LandingPageViewProps {
 
 export const LandingPageView: React.FC<LandingPageViewProps> = ({
   onStartConverting,
+  onCreatePcbs,
   onExploreAbout,
   onOpenChat,
   stats,
@@ -44,6 +46,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               className="px-6 sm:px-8 py-3 bg-[#0055d4] hover:bg-[#0044b3] active:bg-[#003399] text-white text-xs sm:text-sm font-bold rounded-full shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 cursor-pointer flex items-center gap-2"
             >
               <span>Continue to start converting</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={onCreatePcbs}
+              className="px-6 sm:px-8 py-3 bg-[#7c4a1d] hover:bg-[#643b16] active:bg-[#4e2d10] text-white text-xs sm:text-sm font-bold rounded-full shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 cursor-pointer flex items-center gap-2"
+            >
+              <span>Create PCBs</span>
               <ArrowRight className="w-4 h-4" />
             </button>
 
@@ -93,7 +103,7 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
               Ready to Convert Your Electronic Parts?
             </h3>
             <p className="text-xs sm:text-sm text-blue-200 max-w-lg">
-              Upload up to 5 zipped component files or single CAD parts, select your destination EDA software, and package your converted library instantly.
+              Upload up to 5 zipped component files or single CAD parts, select your destination EDA software, or launch CompShare PCB Designer to build complete PCBs.
             </p>
           </div>
 
@@ -105,6 +115,14 @@ export const LandingPageView: React.FC<LandingPageViewProps> = ({
             >
               <Zap className="w-4 h-4 fill-white" />
               <span>Continue to start converting</span>
+            </button>
+
+            <button
+              onClick={onCreatePcbs}
+              className="px-8 py-3 bg-[#7c4a1d] hover:bg-[#643b16] text-white font-extrabold text-sm rounded-full shadow-lg hover:shadow-xl transition transform hover:scale-105 cursor-pointer flex items-center justify-center gap-2"
+            >
+              <span>Create PCBs</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
 
             <button

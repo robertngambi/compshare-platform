@@ -40,6 +40,8 @@ export interface PadDefinition {
   type: 'smd' | 'tht';
   cornerRadius?: number;
   isThermalPad?: boolean;
+  /** Optional row tier when package uses dual concentric/staggered pad rows (e.g. DR-QFN) */
+  rowTier?: 'outer' | 'inner';
 }
 
 export interface PackageDimensions {
@@ -70,6 +72,16 @@ export interface PackageDimensions {
   derivedFromChipDimensions?: boolean;
   /** Visual origin indicator: flipped_chip (cut pads + right-side index) vs real_footprint (top-left index, no scaling) */
   datasheetViewType?: 'flipped_chip' | 'real_footprint';
+  /** True when a quad package uses a staggered inner second line of pads positioned in the outer pad gaps (DR-QFN) */
+  dualRow?: boolean;
+  /** Radial inward center-to-center distance (eR) from outer pad row to inner staggered pad row in mm */
+  innerRowOffsetMm?: number;
+  /** Center-to-center pitch along the inner staggered pad row in mm */
+  innerRowPitchMm?: number;
+  /** Inner row pad length (L1) in mm */
+  innerRowPadLenMm?: number;
+  /** Inner row pad breadth (b1) in mm */
+  innerRowPadBreadthMm?: number;
 }
 
 export interface DRCReport {
@@ -108,6 +120,10 @@ export interface StoredPackageDefinition {
   bgaRows?: number;
   bgaCols?: number;
   zigzagPattern?: boolean;
+  /** BGA/PGA ball/pin coordinates explicitly omitted (+, x, or empty cells in datasheet ball map) */
+  bgaExcludedBalls?: string[];
+  hasDualRow?: boolean;
+  dualRowSides?: Array<'left' | 'bottom' | 'right' | 'top'>;
   hasIrregularPads?: boolean;
   irregularPadWarning?: string;
   formFactor?: ChipFormFactor;
@@ -203,4 +219,197 @@ export interface PlatformStats {
   online: number;
   totalImported: number;
   totalConverted: number;
+}
+
+export type PcbLayerId =
+  | 'top'
+  | 'bottom'
+  | 'inner1'
+  | 'inner2'
+  | 'silkTop'
+  | 'silkBottom'
+  | 'maskTop'
+  | 'outline';
+
+export interface PcbLayerConfig {
+  id: PcbLayerId;
+  name: string;
+  color: string;
+  thickness: string;
+  visible: boolean;
+}
+
+export type TraceCornerStyle = 'miter45' | 'ortho90' | 'curved';
+export type GridDisplayMode = 'lines' | 'dots' | 'off';
+
+export interface PcbCustomPadPreset {
+  id: string;
+  baseKind:
+    | 'tht_rect'
+    | 'tht_chamfer'
+    | 'tht_round'
+    | 'tht_slot'
+    | 'smd_rect'
+    | 'smd_chamfer'
+    | 'smd_round';
+  name: string;
+  mountType: 'tht' | 'smd';
+  shape: 'rect' | 'round' | 'oblong' | 'chamfer_rect' | 'slot';
+  lengthMm: number;
+  breadthMm: number;
+  radiusPct?: number;
+  chamferPct?: number;
+  outerRadiusMm?: number;
+  drillRadiusMm?: number;
+}
+
+export interface PcbSetupConfig {
+  layerCount: 1 | 2 | 4 | 6;
+  boardThickness: string;
+  copperThickness: string;
+  pcbColor: string;
+  silkscreenColor: string;
+  silkTextSize: string;
+  silkTextFont: string;
+  boardMode: 'single_layer' | 'standard' | 'flexible';
+  boardWidthMm: number;
+  boardHeightMm: number;
+  traceWidthMm: number;
+  customTraceSizesMm?: number[];
+  traceCornerStyle?: TraceCornerStyle;
+  clearanceMm: number;
+  padToTraceClearanceMm?: number;
+  zonalClearanceMm?: number;
+  viaDrillMm: number;
+  layers: PcbLayerConfig[];
+}
+
+export interface PcbPlacedComponent {
+  instanceId: string;
+  componentId: string;
+  designator: string;
+  name: string;
+  packageType: string;
+  schX: number;
+  schY: number;
+  schRotation: number;
+  schRefDx?: number;
+  schRefDy?: number;
+  schValDx?: number;
+  schValDy?: number;
+  pcbX: number;
+  pcbY: number;
+  pcbRotation: number;
+  pcbLayer: 'top' | 'bottom';
+  pcbRefDx?: number;
+  pcbRefDy?: number;
+  pins: PinDefinition[];
+  pads: PadDefinition[];
+}
+
+export interface PcbWire {
+  id: string;
+  netName: string;
+  points: Array<{ x: number; y: number }>;
+  fromInstanceId?: string;
+  fromPin?: string | number;
+  toInstanceId?: string;
+  toPin?: string | number;
+}
+
+export interface PcbPowerPort {
+  id: string;
+  kind: 'VCC' | 'GND' | 'NC' | 'PIN' | 'NET_TIE';
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface PcbTrace {
+  id: string;
+  netName: string;
+  layer: PcbLayerId;
+  widthMm: number;
+  cornerStyle?: TraceCornerStyle;
+  exposed?: boolean;
+  points: Array<{ x: number; y: number }>;
+}
+
+export interface PcbVia {
+  id: string;
+  x: number;
+  y: number;
+  drillMm: number;
+  outerMm: number;
+  netName?: string;
+  styleName?: string;
+}
+
+export interface PcbZone {
+  id: string;
+  layer: PcbLayerId;
+  netName: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  shapeKind?: 'rect' | 'circle' | 'poly';
+  points?: Array<{ x: number; y: number }>;
+  isCutout?: boolean;
+}
+
+export interface PcbCustomPad {
+  id: string;
+  x: number;
+  y: number;
+  mountType: 'tht' | 'smd';
+  shape: 'rect' | 'round' | 'oblong' | 'chamfer_rect' | 'slot';
+  width: number;
+  height: number;
+  cornerRadiusPct?: number;
+  chamferPct?: number;
+  drillRadiusMm?: number;
+  layer: PcbLayerId;
+  label?: string;
+  baseKind?: PcbCustomPadPreset['baseKind'];
+}
+
+export interface PcbGraphicItem {
+  id: string;
+  scope: 'schematic' | 'pcb';
+  kind: 'rect' | 'circle' | 'arc' | 'line' | 'poly' | 'text' | 'dimension';
+  layer: PcbLayerId;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cornerRadiusMm?: number;
+  points?: Array<{ x: number; y: number }>;
+  arcCx?: number;
+  arcCy?: number;
+  arcRadius?: number;
+  arcStartAngle?: number;
+  arcEndAngle?: number;
+  arcClockwise?: boolean;
+  isBoardOutline?: boolean;
+  strokeWidthMm?: number;
+  text?: string;
+}
+
+export interface PcbProject {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  updatedAt: number;
+  setup: PcbSetupConfig;
+  components: PcbPlacedComponent[];
+  wires: PcbWire[];
+  powerPorts: PcbPowerPort[];
+  traces: PcbTrace[];
+  vias: PcbVia[];
+  zones: PcbZone[];
+  customPads: PcbCustomPad[];
+  customPadPresets?: PcbCustomPadPreset[];
+  graphics: PcbGraphicItem[];
 }

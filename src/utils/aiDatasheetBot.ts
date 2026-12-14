@@ -16,11 +16,120 @@ import {
   findPackageInLibrary,
   generateSchematicPinsForPackage,
   inferFamilyFromPackageName,
+  isGridArrayFamily,
   isQuadPerimeterFamily,
   PackageFamily,
+  parseBgaExcludedBalls,
   runFootprintDRC,
 } from './packageLibrary';
 import { detectFormFactorFromContext, resolveComponentTaxonomy } from './componentClassifier';
+
+/**
+ * Extract readable text from a PDF file's raw bytes in-browser without heavy dependencies.
+ * Decompresses FlateDecode streams via standard DecompressionStream and parses PDF text tokens.
+ */
+export async function extractReadableTextFromPdfBytes(bytes: Uint8Array): Promise<string> {
+  const latin = new TextDecoder('latin1').decode(bytes);
+  const chunks: string[] = [];
+  let totalLen = 0;
+  const MAX_LEN = 45000;
+
+  const pushChunk = (txt: string) => {
+    const cleaned = txt.replace(/[^\x20-\x7E\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (cleaned.length >= 2 && totalLen < MAX_LEN) {
+      chunks.push(cleaned);
+      totalLen += cleaned.length + 1;
+    }
+  };
+
+  // Extract PDF metadata strings (/Title, /Subject, /Author, /Keywords)
+  const metaMatches = latin.matchAll(/\/(?:Title|Subject|Author|Keywords)\s*\(([^)]{2,240})\)/g);
+  for (const m of metaMatches) {
+    pushChunk(m[1].replace(/\\([()\\])/g, '$1'));
+  }
+
+  const extractPdfTextOperators = (src: string): string => {
+    const parts: string[] = [];
+    // Match literal strings inside parentheses in Tj/TJ text operators
+    const strRegex = /\(([^()\\]{1,120}(?:\\.[^()\\]{0,80})*)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = strRegex.exec(src)) !== null) {
+      const s = match[1]
+        .replace(/\\n/g, '\n')
+        .replace(/\\r/g, ' ')
+        .replace(/\\t/g, ' ')
+        .replace(/\\([()\\])/g, '$1');
+      if (/[a-zA-Z0-9]/.test(s)) parts.push(s);
+      if (parts.length > 4000) break;
+    }
+    return parts.join(' ');
+  };
+
+  // Scan FlateDecode / content streams and decompress with Web Compression Streams API
+  const supportsDecompress = typeof DecompressionStream !== 'undefined';
+  let pos = 0;
+  let streamsScanned = 0;
+
+  while (pos < latin.length && streamsScanned < 75 && totalLen < MAX_LEN) {
+    const sIdx = latin.indexOf('stream', pos);
+    if (sIdx === -1) break;
+    let dataStart = sIdx + 6;
+    if (latin[dataStart] === '\r' && latin[dataStart + 1] === '\n') dataStart += 2;
+    else if (latin[dataStart] === '\n' || latin[dataStart] === '\r') dataStart += 1;
+    else {
+      pos = sIdx + 6;
+      continue;
+    }
+
+    const eIdx = latin.indexOf('endstream', dataStart);
+    if (eIdx === -1) break;
+    streamsScanned++;
+
+    const headerWindow = latin.slice(Math.max(0, sIdx - 220), sIdx);
+    const streamLen = eIdx - dataStart;
+
+    if (streamLen > 12 && streamLen < 512 * 1024) {
+      if (headerWindow.includes('FlateDecode') && supportsDecompress) {
+        for (const fmt of ['deflate', 'deflate-raw'] as const) {
+          try {
+            let dataEnd = eIdx;
+            while (dataEnd > dataStart && (bytes[dataEnd - 1] === 10 || bytes[dataEnd - 1] === 13)) {
+              dataEnd--;
+            }
+            const slice = bytes.subarray(dataStart, dataEnd);
+            const ds = new DecompressionStream(fmt);
+            const writer = ds.writable.getWriter();
+            writer.write(new Uint8Array(slice)).catch(() => {});
+            writer.close().catch(() => {});
+            const decompressed = await new Response(ds.readable).text();
+            if (decompressed.includes('BT') || decompressed.includes('Tj') || decompressed.includes('TJ')) {
+              pushChunk(extractPdfTextOperators(decompressed));
+            } else if (!/[\x00-\x08\x0E-\x1F]/.test(decompressed.slice(0, 120))) {
+              pushChunk(decompressed);
+            }
+            break;
+          } catch {
+            // Try next format or skip binary stream (fonts/images)
+          }
+        }
+      } else if (!headerWindow.includes('/Image') && !headerWindow.includes('/DCTDecode')) {
+        const rawStream = latin.slice(dataStart, eIdx);
+        if (rawStream.includes('Tj') || rawStream.includes('TJ')) {
+          pushChunk(extractPdfTextOperators(rawStream));
+        }
+      }
+    }
+    pos = eIdx + 9;
+  }
+
+  // Fallback if PDF is uncompressed plain ASCII
+  if (chunks.length === 0) {
+    const plainAscii = latin.replace(/stream[\s\S]*?endstream/g, ' ').replace(/[^\x20-\x7E\r\n]+/g, ' ');
+    pushChunk(plainAscii.slice(0, 20000));
+  }
+
+  return chunks.join('\n').slice(0, MAX_LEN);
+}
 
 export interface ExtractedDetails {
   description: string;
@@ -45,6 +154,25 @@ export interface DatasheetChatMessage {
   timestamp: number;
 }
 
+export interface DiscoveredDatasheetComponent {
+  partName: string;
+  manufacturer: string;
+  category: string;
+  subCategory: string;
+  formFactor: ChipFormFactor;
+  isCpuOrX64: boolean;
+  appearance3d?: string;
+  mountType: 'SMT' | 'Through-Hole' | 'BGA';
+  description: string;
+  applicationNotes: string;
+  voltageRange?: string;
+  maxCurrent?: string;
+  operatingTemp?: string;
+  totalPins: number;
+  pins: PinDefinition[];
+  packageOptions: (ChipInputParams & { savedInLibrary: boolean })[];
+}
+
 export interface DatasheetComponentAnalysis {
   partName: string;
   manufacturer: string;
@@ -63,9 +191,14 @@ export interface DatasheetComponentAnalysis {
   pins: PinDefinition[];
   /** Package sketches discovered specifically for this component in the datasheet / web */
   packageOptions: (ChipInputParams & { savedInLibrary: boolean })[];
+  /** Multiple components found when a single datasheet covers a family or multiple device variants */
+  discoveredComponents?: DiscoveredDatasheetComponent[];
   scanSource: 'gemini_web_pdf' | 'uploaded_file' | 'web_knowledge';
   scanSucceeded: boolean;
+  nameSource?: 'datasheet_text' | 'predicted_from_context' | 'part_hint';
+  predictedNameReason?: string;
   geminiError?: string;
+  datasheetUrl?: string;
   webSources?: Array<{ uri?: string; title?: string }>;
 }
 
@@ -396,6 +529,239 @@ const KNOWN_IC_PROFILES: KnownIcProfile[] = [
   },
 ];
 
+const GENERIC_DOC_WORDS = new Set([
+  'DOCUMENT',
+  'DOC',
+  'DOCS',
+  'DOWNLOAD',
+  'DOWNLOADED',
+  'DATASHEET',
+  'DATASHEETS',
+  'SPEC',
+  'SPECS',
+  'SPECIFICATION',
+  'MANUAL',
+  'SCAN',
+  'SCANNED',
+  'UNTITLED',
+  'NEW',
+  'FILE',
+  'FILES',
+  'PDF',
+  'IMAGE',
+  'IMG',
+  'PHOTO',
+  'PIC',
+  'PICTURE',
+  'SCREENSHOT',
+  'SCREEN',
+  'SHOT',
+  'WHATSAPP',
+  'CAMSCANNER',
+  'PAGE',
+  'PAGES',
+  'TEMP',
+  'TMP',
+  'ATTACHMENT',
+  'COMPONENT',
+  'CHIP',
+  'IC',
+  'PART',
+  'PARTS',
+  'DEVICE',
+  'UNKNOWN',
+  'BLANK',
+  'DRAFT',
+  'EXPORT',
+  'PRINT',
+  'COPY',
+  'FINAL',
+  'TEST',
+  'SAMPLE',
+  'SCHEMATIC',
+  'BOARD',
+  'PCB',
+  'BOOK',
+  'PAPER',
+  'REPORT',
+  'REF',
+  'NOTE',
+  'NOTES',
+  'DATA',
+  'SHEET',
+  'REV',
+  'VER',
+  'VERSION',
+  'USER',
+  'MY',
+  'THE',
+  'FOR',
+  'AND',
+]);
+
+/**
+ * Detect generic, random, timestamp, or non-engineering datasheet filenames
+ * (e.g. "document.pdf", "download(1).pdf", "scan002.pdf", "IMG_20250101.png", "12345.pdf").
+ */
+export function isMeaninglessDatasheetFilename(nameOrFilename: string): boolean {
+  const raw = String(nameOrFilename || '').trim();
+  if (!raw) return true;
+
+  const noExt = raw
+    .replace(/\.[^.]+$/, '')
+    .replace(/\(\s*\d+\s*\)|\[\s*\d+\s*\]/g, ' ')
+    .replace(/[_-]?(datasheet|manual|spec|specification|rev\d*|v\d+|copy|final|edited)$/gi, ' ')
+    .trim();
+
+  if (!noExt || noExt.length < 2) return true;
+  const upper = noExt.toUpperCase();
+  const compact = upper.replace(/[\s_.-]+/g, '');
+
+  if (!compact || !/[A-Z]/.test(compact)) return true;
+  if (/^\d[\dA-F-]{6,}$/i.test(upper) && /^[0-9A-F-]+$/i.test(upper) && !/^(74|40|2N|1N|LM|NE|AD|MC|ULN|SN)/.test(upper)) {
+    // Hex hash or UUID
+    if (compact.length >= 8 && !/[G-Z]/.test(compact)) return true;
+  }
+
+  // Camera / scanner / messenger auto-generated prefixes + digits
+  if (
+    /^(?:DOC|IMG|DSC|DCIM|PXL|CAM|SCAN|FILE|PDF|WA|PIC|SHOT|PAGE|PART|CHIP|IC|TMP|TEMP|TEST|NEW|ATTACHMENT|SCREENSHOT)[_-]?\d{0,14}$/i.test(
+      compact
+    )
+  ) {
+    return true;
+  }
+
+  if (/^(?:WHATSAPP[-_\s]*IMAGE|SCREEN[-_\s]*SHOT|CAM[-_\s]*SCANNER)/i.test(upper)) {
+    return true;
+  }
+
+  // Check if all alpha tokens are generic words (and any remaining tokens are just digits)
+  const tokens = upper.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+  const meaningfulTokens = tokens.filter(tok => {
+    if (/^\d+$/.test(tok)) return false;
+    if (GENERIC_DOC_WORDS.has(tok)) return false;
+    // Strip trailing numbers from word like DOCUMENT1, SCAN02, FILE3
+    const alphaPrefix = tok.replace(/\d+$/, '');
+    if (alphaPrefix && GENERIC_DOC_WORDS.has(alphaPrefix)) return false;
+    return true;
+  });
+
+  return meaningfulTokens.length === 0;
+}
+
+/**
+ * Scan internal datasheet text first for real semiconductor part numbers;
+ * if none exist, predict an accurate engineering component name from electrical context.
+ */
+export function extractOrPredictPartNameFromText(
+  text: string,
+  pkgName?: string
+): { partName: string; nameSource: 'datasheet_text' | 'predicted_from_context'; reason: string } {
+  const norm = String(text || '').trim();
+  const upper = norm.toUpperCase();
+
+  // 1. Exact check against curated semiconductor library inside text
+  if (norm.length >= 4) {
+    const profile = KNOWN_IC_PROFILES.find(p => p.match.test(norm));
+    if (profile) {
+      return {
+        partName: profile.partName,
+        nameSource: 'datasheet_text',
+        reason: `Identified ${profile.partName} directly from internal datasheet text.`,
+      };
+    }
+  }
+
+  // 2. Scan for commercial semiconductor part-number tokens inside text
+  if (upper.length >= 8) {
+    const excludePattern =
+      /^(?:QFN|VQFN|WQFN|UQFN|LQFN|DRQFN|TQFP|LQFP|QFP|MLF|SOIC|SOP|TSSOP|SSOP|MSOP|DIP|PDIP|SPDIP|SOT|BGA|FBGA|TFBGA|LFBGA|WLBGA|FCBGA|PGA|LCC|PLCC|TO|SC)\d*$|^(?:PIN|VCC|VDD|VSS|GND|REV|VER|FIG|TAB|PAGE|ISO|ROHS|AEC|IEEE|JEDEC|ANSI|CMOS|NMOS|PMOS|GPIO|UART|SPI|I2C|PWM|ADC|DAC|MHZ|KHZ|GHZ|MV|MA|UA|UV|OHM|DB|USB|CAN|SDIO)\d*$/i;
+
+    const headSlice = upper.slice(0, 7000);
+    const candidateScores = new Map<string, number>();
+
+    const collectMatches = (regex: RegExp, weight: number, targetText: string) => {
+      let m: RegExpExecArray | null;
+      while ((m = regex.exec(targetText)) !== null) {
+        const tok = m[1].replace(/^-+|-+$/g, '');
+        if (tok.length < 4 || tok.length > 18) continue;
+        if (excludePattern.test(tok)) continue;
+        if (/^(?:19|20)\d{2}$/.test(tok)) continue;
+        if (isMeaninglessDatasheetFilename(tok)) continue;
+        candidateScores.set(tok, (candidateScores.get(tok) || 0) + weight);
+      }
+    };
+
+    // High-confidence semiconductor families
+    collectMatches(
+      /\b((?:STM32|ESP32|ESP8266|ATMEGA|ATTINY|ATSAM|TPS|TLV|LMR|LP|LM|BQ|DRV|INA|ADS|DAC|SN74|74HC|74HCT|74LS|CD40|HEF40|TLC|NE|UCC?|OPA|REF|TMP|MAX|AD|LTC?|MCP|PIC|SY|MP|RT|AOZ|XL|AMS|XC|IRF|IRL|SI|STP|FQP|IPW|MMBT|SS8050|SS8550|S8050|BAV|BAT|MBR|W25Q|AT24C|MPU|BMI|BME|BMP|SHT|VL53|CH340|CP210|FT232|PCA9|PCF85|ULN2003|L293|L298|TB6612|TMC22|DW01|FS8205)[A-Z0-9-]{1,12})\b/g,
+      5,
+      headSlice
+    );
+
+    // General IC code shape: 2-4 letters + 2-5 digits + optional 1-4 suffix letters
+    collectMatches(/\b([A-Z]{2,4}\d{2,5}[A-Z]{0,4}(?:-[A-Z0-9]{1,4})?)\b/g, 2, headSlice);
+
+    let bestTok = '';
+    let bestScore = 0;
+    for (const [tok, score] of candidateScores.entries()) {
+      if (score > bestScore && score >= 4) {
+        bestScore = score;
+        bestTok = tok;
+      }
+    }
+
+    if (bestTok) {
+      return {
+        partName: bestTok,
+        nameSource: 'datasheet_text',
+        reason: `Extracted part number ${bestTok} from inside the datasheet contents.`,
+      };
+    }
+  }
+
+  // 3. Predict a meaningful engineering component name from internal electrical context & package
+  const pkgClean = pkgName ? pkgName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
+  const voltMatch = norm.match(/\b(\d{1,2}(?:\.\d)?)\s*V\b/i);
+  const currMatch = norm.match(/\b(\d{1,2}(?:\.\d)?)\s*A\b/i);
+  const vTag = voltMatch && Number(voltMatch[1]) > 0 && Number(voltMatch[1]) <= 80 ? `${voltMatch[1].replace('.', 'V')}V`.replace(/VV$/, 'V') : '';
+  const aTag = currMatch && Number(currMatch[1]) > 0 && Number(currMatch[1]) <= 50 ? `${currMatch[1]}A` : '';
+
+  let baseRole = 'CUSTOM-IC';
+  if (/BUCK[-\s]?BOOST/i.test(upper)) baseRole = 'BUCK-BOOST-REG';
+  else if (/STEP[-\s]?DOWN|BUCK\s+CONVERTER|SYNCHRONOUS\s+BUCK/i.test(upper)) baseRole = 'SYNC-BUCK-REG';
+  else if (/STEP[-\s]?UP|BOOST\s+CONVERTER/i.test(upper)) baseRole = 'BOOST-CONV';
+  else if (/LOW[-\s]?DROPOUT|\bLDO\b|LINEAR\s+REGULATOR/i.test(upper)) baseRole = 'LDO-REG';
+  else if (/QUAD.*OP[-\s]?AMP|QUADRUPLE.*AMPLIFIER/i.test(upper)) baseRole = 'QUAD-OPAMP';
+  else if (/DUAL.*OP[-\s]?AMP/i.test(upper)) baseRole = 'DUAL-OPAMP';
+  else if (/OPERATIONAL\s+AMPLIFIER|\bOP[-\s]?AMP\b/i.test(upper)) baseRole = 'OPAMP-IC';
+  else if (/DUAL.*MOSFET|HALF[-\s]?BRIDGE/i.test(upper)) baseRole = 'DUAL-MOSFET';
+  else if (/MOSFET|TRENCH.*FET|POWER\s+FET/i.test(upper)) baseRole = 'POWER-MOSFET';
+  else if (/MICROCONTROLLER|\bMCU\b|CORTEX-M|RISC|FLASH.*EEPROM/i.test(upper)) baseRole = 'EMBEDDED-MCU';
+  else if (/SHIFT\s+REGISTER/i.test(upper)) baseRole = 'SHIFT-REG';
+  else if (/TRANSCEIVER|RS-?485|RS-?232|CAN\s+BUS/i.test(upper)) baseRole = 'BUS-XCVR';
+  else if (/GYROSCOPE|ACCELEROMETER|\bIMU\b|MEMS\s+SENSOR/i.test(upper)) baseRole = 'MEMS-IMU';
+  else if (/TEMPERATURE\s+SENSOR|THERMISTOR/i.test(upper)) baseRole = 'TEMP-SENSOR';
+  else if (/DELTA[-\s]?SIGMA|\bADC\b|ANALOG[-\s]?TO[-\s]?DIGITAL/i.test(upper)) baseRole = 'PRECISION-ADC';
+  else if (/TIMER|OSCILLATOR|ASTABLE|MONOSTABLE/i.test(upper)) baseRole = 'TIMER-IC';
+  else if (/WI-?FI|BLUETOOTH|BLE|GSM|GPRS|LORA|RF\s+MODULE/i.test(upper)) baseRole = 'RF-MODULE';
+  else if (/SCHOTTKY|RECTIFIER|ZENER|DIODE/i.test(upper)) baseRole = 'POWER-DIODE';
+
+  const parts = [baseRole, vTag, aTag, pkgClean].filter(Boolean);
+  const predicted = parts.join('-').slice(0, 26) || 'CUSTOM-IC';
+
+  return {
+    partName: predicted,
+    nameSource: 'predicted_from_context',
+    reason:
+      norm.length >= 20
+        ? `No commercial part number found in filename/header; predicted ${predicted} from internal datasheet context.`
+        : `Filename lacked a valid engineering name; assigned contextual identifier ${predicted}.`,
+  };
+}
+
 /**
  * Intelligent Datasheet Detail Generator
  * Analyzes component name, package, and datasheet text to extract complete engineering parameters.
@@ -408,18 +774,23 @@ export async function generateDetailsFromDatasheet(
 ): Promise<ExtractedDetails> {
   // First attempt server-side Gemini endpoint (PDF + Google Search grounded)
   try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
     const res = await fetch('/api/gemini/extract-datasheet', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: ctrl?.signal,
       body: JSON.stringify({
         componentName: component.name,
         packageType: component.packageType,
         sourceSoftware: component.sourceSoftware,
         datasheetName,
-        rawText: rawText?.slice(0, 6000),
+        rawText: rawText?.slice(0, 12000),
         fileBase64: fileData?.base64,
         mimeType: fileData?.mimeType,
       }),
+    }).finally(() => {
+      if (timer) clearTimeout(timer);
     });
     if (res.ok) {
       const data = await res.json();
@@ -513,7 +884,18 @@ export async function scanDatasheetForComponentCreation(
   fileData?: { base64?: string; mimeType?: string },
   scanOpts?: { findAllPackages?: boolean }
 ): Promise<DatasheetComponentAnalysis> {
-  const cleanPart = (partNameInput || datasheetName.replace(/\.[^.]+$/, '') || 'NEW_IC')
+  const trimmedPartInput = (partNameInput || '').trim();
+  const rawFileBase = (datasheetName || '').replace(/\.[^.]+$/, '').trim();
+  const partInputMeaningless = !trimmedPartInput || isMeaninglessDatasheetFilename(trimmedPartInput);
+  const fileNameMeaningless = !rawFileBase || isMeaninglessDatasheetFilename(rawFileBase);
+
+  // Only keep a part hint if it represents a genuine engineering part name (never pass "document.pdf" / "download(1)" as a part hint)
+  const cleanPart = (!partInputMeaningless
+    ? trimmedPartInput
+    : !fileNameMeaningless
+    ? rawFileBase
+    : ''
+  )
     .replace(/[_-]?(DATASHEET|SPEC|MANUAL|REV\d*|V\d+)$/i, '')
     .trim()
     .toUpperCase();
@@ -526,9 +908,12 @@ export async function scanDatasheetForComponentCreation(
   // 1. Try real server-side Gemini PDF + Google Search grounding scan first
   let geminiErrorMsg: string | undefined;
   try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
     const res = await fetch('/api/gemini/scan-component', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: ctrl?.signal,
       body: JSON.stringify({
         partName: cleanPart,
         datasheetName,
@@ -537,29 +922,39 @@ export async function scanDatasheetForComponentCreation(
         mimeType: fileData?.mimeType,
         findAllPackages: Boolean(scanOpts?.findAllPackages),
       }),
+    }).finally(() => {
+      if (timer) clearTimeout(timer);
     });
 
     if (res.ok) {
       const data = await res.json();
-      if (!data?.usedGemini) {
-        geminiErrorMsg = data?.error || 'AI PDF/web scan returned no package matches.';
-      } else if (Array.isArray(data.packageOptions) && data.packageOptions.length > 0) {
+      const sanitizePackageOptions = (
+        rawOptions: any[],
+        targetPartName: string,
+        metaSource: any
+      ): (ChipInputParams & { savedInLibrary: boolean })[] => {
         const sanitizedPkgs: (ChipInputParams & { savedInLibrary: boolean })[] = [];
         const seenNames = new Set<string>();
 
-        for (const rawOpt of data.packageOptions) {
-          const pkgName = String(rawOpt.packageName || '').trim().toUpperCase();
+        for (const rawOpt of rawOptions) {
+          const pkgName = String(rawOpt?.packageName || '').trim().toUpperCase();
           if (!pkgName || seenNames.has(pkgName)) continue;
           seenNames.add(pkgName);
 
           const fam: PackageFamily = rawOpt.family || inferFamilyFromPackageName(pkgName);
-          const fallbackSpec = buildSpecFromPackageName(pkgName, data.partName || cleanPart);
+          const fallbackSpec = buildSpecFromPackageName(pkgName, targetPartName);
           const dVal = Number(rawOpt.D) > 0 ? Number(rawOpt.D) : fallbackSpec?.D || 5.0;
           const eVal = Number(rawOpt.E) > 0 ? Number(rawOpt.E) : fallbackSpec?.E || dVal;
           const lVal = Number(rawOpt.L) > 0 ? Number(rawOpt.L) : fallbackSpec?.L || 0.45;
           const bVal = Number(rawOpt.b) > 0 ? Number(rawOpt.b) : fallbackSpec?.b || 0.25;
-          const pitchVal = Number(rawOpt.e) > 0 ? Number(rawOpt.e) : (Number(rawOpt.breadthWidth) > 0 ? 0 : (fallbackSpec?.e || 0.5));
-          const breadthWidthVal = Number(rawOpt.breadthWidth) > 0 ? Number(rawOpt.breadthWidth) : fallbackSpec?.breadthWidth;
+          const pitchVal =
+            Number(rawOpt.e) > 0
+              ? Number(rawOpt.e)
+              : Number(rawOpt.breadthWidth) > 0
+              ? 0
+              : fallbackSpec?.e || 0.5;
+          const breadthWidthVal =
+            Number(rawOpt.breadthWidth) > 0 ? Number(rawOpt.breadthWidth) : fallbackSpec?.breadthWidth;
           const pinsVal = Number(rawOpt.totalPins) >= 2 ? Number(rawOpt.totalPins) : fallbackSpec?.totalPins || 16;
           const isNoLead = fam === 'QFN' || fam === 'MLF' || fam === 'PLCC';
           const isActualChip =
@@ -567,7 +962,6 @@ export async function scanDatasheetForComponentCreation(
               ? rawOpt.isActualChipDimensions
               : fam === 'QFN' || fam === 'MLF';
 
-          // Guard QFN/MLF span C so pads stay within 65/35% to 50/50% of D×E chip body
           const estFpL = isActualChip ? Number((lVal / 0.65).toFixed(3)) : lVal;
           let resolvedC = Number(rawOpt.C) > 0 ? Number(rawOpt.C) : fallbackSpec?.C;
           if (isNoLead && resolvedC && resolvedC > dVal) {
@@ -578,7 +972,6 @@ export async function scanDatasheetForComponentCreation(
               : Number((dVal - 0.3 * estFpL).toFixed(3));
           }
 
-          // Handle irregular / asymmetric pads (e.g. TPS63070 VQFN-15) with DRC verification & warning
           let customPads: PadDefinition[] | undefined = undefined;
           let hasIrregularPads = Boolean(rawOpt.hasIrregularPads);
           let irregularPadWarning: string | undefined = rawOpt.irregularPadWarning || undefined;
@@ -591,12 +984,13 @@ export async function scanDatasheetForComponentCreation(
               width: Math.max(0.18, Number(cp.width) || bVal),
               height: Math.max(0.18, Number(cp.height) || lVal),
               shape: cp.shape === 'round' || cp.shape === 'chamfer_rect' || cp.shape === 'oblong' ? cp.shape : 'rect',
-              type: 'smd',
+              type: cp.type === 'thru_hole' ? 'thru_hole' : 'smd',
               cornerRadius: 0.03,
               isThermalPad: Boolean(cp.isThermalPad),
+              rowTier: cp.rowTier === 'inner' || cp.rowTier === 'outer' ? cp.rowTier : undefined,
             }));
             hasIrregularPads = true;
-          } else if (/TPS63070/i.test(`${data.partName || cleanPart}`) && pkgName.includes('15')) {
+          } else if (/TPS63070/i.test(targetPartName) && pkgName.includes('15')) {
             customPads = buildTps63070AsymmetricPads();
             hasIrregularPads = true;
             irregularPadWarning =
@@ -613,16 +1007,28 @@ export async function scanDatasheetForComponentCreation(
           }
 
           const { formFactor } = detectFormFactorFromContext({
-            name: String(data.partName || cleanPart),
+            name: targetPartName,
             packageType: pkgName,
-            manufacturer: String(data.manufacturer || ''),
-            description: String(data.description || ''),
-            applicationNotes: String(data.applicationNotes || ''),
+            manufacturer: String(metaSource?.manufacturer || ''),
+            description: String(metaSource?.description || ''),
+            applicationNotes: String(metaSource?.applicationNotes || ''),
             rawText: datasheetRawText,
-            explicitFormFactor: data.formFactor,
-            isCpuOrX64Hint: data.isCpuOrX64,
+            explicitFormFactor: metaSource?.formFactor,
+            isCpuOrX64Hint: metaSource?.isCpuOrX64,
           });
 
+          const parsedExcludedBalls = parseBgaExcludedBalls(rawOpt.bgaExcludedBalls);
+          const hasDualRow =
+            Boolean(rawOpt.hasDualRow) ||
+            /^DR-?QFN|^DUAL-?QFN/i.test(pkgName) ||
+            Boolean(fallbackSpec?.hasDualRow);
+          const validDualSides = Array.isArray(rawOpt.dualRowSides)
+            ? rawOpt.dualRowSides.filter((s: any) => ['left', 'bottom', 'right', 'top'].includes(s))
+            : fallbackSpec?.dualRowSides;
+          const bgaRowsVal = Number(rawOpt.bgaRows) >= 2 ? Math.round(Number(rawOpt.bgaRows)) : fallbackSpec?.bgaRows;
+          const bgaColsVal = Number(rawOpt.bgaCols) >= 2 ? Math.round(Number(rawOpt.bgaCols)) : fallbackSpec?.bgaCols;
+
+          const isExposedPadQfp = fam !== 'QFP' || /(?:-|_)EP\b|EXPOSED/i.test(pkgName);
           let candidateInput: ChipInputParams = {
             packageName: pkgName,
             family: fam,
@@ -635,17 +1041,38 @@ export async function scanDatasheetForComponentCreation(
             e: pitchVal,
             breadthWidth: breadthWidthVal,
             C: resolvedC,
-            E2: rawOpt.E2 && Number(rawOpt.E2) > 0 ? Number(rawOpt.E2) : fallbackSpec?.E2,
-            W: rawOpt.W && Number(rawOpt.W) > 0 ? Number(rawOpt.W) : fallbackSpec?.W,
+            E2: isExposedPadQfp ? (rawOpt.E2 && Number(rawOpt.E2) > 0 ? Number(rawOpt.E2) : fallbackSpec?.E2) : undefined,
+            W: isExposedPadQfp ? (rawOpt.W && Number(rawOpt.W) > 0 ? Number(rawOpt.W) : fallbackSpec?.W) : undefined,
+            bgaRows: bgaRowsVal,
+            bgaCols: bgaColsVal,
+            zigzagPattern: fam === 'BGA-ZIGZAG' || Boolean(rawOpt.zigzagPattern),
+            bgaExcludedBalls: parsedExcludedBalls.length > 0 ? parsedExcludedBalls : fallbackSpec?.bgaExcludedBalls,
+            hasDualRow,
+            dualRowSides: validDualSides && validDualSides.length > 0 ? validDualSides : undefined,
+            innerRowOffsetMm:
+              Number(rawOpt.innerRowOffsetMm) > 0
+                ? Number(rawOpt.innerRowOffsetMm)
+                : fallbackSpec?.innerRowOffsetMm,
+            innerRowPitchMm:
+              Number(rawOpt.innerRowPitchMm) > 0
+                ? Number(rawOpt.innerRowPitchMm)
+                : fallbackSpec?.innerRowPitchMm,
+            innerRowPadLenMm:
+              Number(rawOpt.innerRowPadLenMm) > 0
+                ? Number(rawOpt.innerRowPadLenMm)
+                : fallbackSpec?.innerRowPadLenMm,
+            innerRowPadBreadthMm:
+              Number(rawOpt.innerRowPadBreadthMm) > 0
+                ? Number(rawOpt.innerRowPadBreadthMm)
+                : fallbackSpec?.innerRowPadBreadthMm,
             customPads,
             hasIrregularPads,
             irregularPadWarning,
             formFactor,
             isActualChipDimensions: isActualChip,
-            sourceComponent: (data.partName || cleanPart).toUpperCase(),
+            sourceComponent: targetPartName.toUpperCase(),
           };
 
-          // Ensure irregular estimated pads pass DRC clearance cleanly
           if (hasIrregularPads && candidateInput.customPads) {
             const checkDrc = runFootprintDRC(fam, computePackageDimensions(candidateInput), candidateInput.customPads, {
               hasIrregularPads: true,
@@ -659,33 +1086,88 @@ export async function scanDatasheetForComponentCreation(
           sanitizedPkgs.push(annotate(candidateInput));
         }
 
-        // Merge any additional verified packages from local IC profile catalog for complete coverage
         const matchedProfile = KNOWN_IC_PROFILES.find(p =>
-          p.match.test(`${data.partName || cleanPart} ${datasheetName}`.toUpperCase())
+          p.match.test(`${targetPartName} ${datasheetName}`.toUpperCase())
         );
         if (matchedProfile) {
           for (const extraPkgName of matchedProfile.packages) {
             const norm = extraPkgName.toUpperCase();
             if (seenNames.has(norm)) continue;
-            const built = buildSpecFromPackageName(norm, matchedProfile.partName);
+            const built = buildSpecFromPackageName(norm, targetPartName);
             if (built) {
               seenNames.add(norm);
               const { formFactor: pkgFf } = detectFormFactorFromContext({
-                name: matchedProfile.partName,
+                name: targetPartName,
                 packageType: norm,
                 manufacturer: matchedProfile.manufacturer,
                 description: matchedProfile.description,
-                explicitFormFactor: matchedProfile.formFactor || data.formFactor,
-                isCpuOrX64Hint: data.isCpuOrX64,
+                explicitFormFactor: matchedProfile.formFactor || metaSource?.formFactor,
+                isCpuOrX64Hint: metaSource?.isCpuOrX64,
               });
               sanitizedPkgs.push(annotate({ ...built, formFactor: pkgFf }));
             }
           }
         }
 
+        return sanitizedPkgs;
+      };
+
+      if (!data?.usedGemini) {
+        geminiErrorMsg = data?.error || 'AI PDF/web scan returned no package matches.';
+      } else if (Array.isArray(data.packageOptions) && data.packageOptions.length > 0) {
+        let primaryPartName = String(data.partName || '').trim().toUpperCase();
+        let resolvedNameSource: DatasheetComponentAnalysis['nameSource'] =
+          data.nameSource === 'datasheet_text' || data.nameSource === 'predicted_from_context' || data.nameSource === 'part_hint'
+            ? data.nameSource
+            : cleanPart
+            ? 'part_hint'
+            : 'datasheet_text';
+        let resolvedNameReason: string | undefined =
+          typeof data.predictedNameReason === 'string' && data.predictedNameReason.trim()
+            ? data.predictedNameReason.trim()
+            : undefined;
+
+        if (!primaryPartName || isMeaninglessDatasheetFilename(primaryPartName)) {
+          const fallbackResolved = extractOrPredictPartNameFromText(
+            `${data.description || ''} ${data.subCategory || ''} ${data.applicationNotes || ''} ${datasheetRawText || ''}`,
+            data.packageOptions?.[0]?.packageName
+          );
+          primaryPartName = fallbackResolved.partName;
+          resolvedNameSource = fallbackResolved.nameSource;
+          resolvedNameReason = fallbackResolved.reason;
+        } else if (fileNameMeaningless && !resolvedNameReason) {
+          resolvedNameReason =
+            resolvedNameSource === 'predicted_from_context'
+              ? `Predicted component name ${primaryPartName} from internal datasheet context.`
+              : `Extracted real part name ${primaryPartName} from inside the datasheet (ignoring generic filename).`;
+        }
+
+        const sanitizedPkgs = sanitizePackageOptions(data.packageOptions, primaryPartName, data);
         const primaryPkg = sanitizedPkgs[0];
+
+        const mapPinsForPkg = (rawPinArr: any[] | undefined, pkg: ChipInputParams): PinDefinition[] =>
+          Array.isArray(rawPinArr) && rawPinArr.length >= 2
+            ? normalizePinSides(
+                rawPinArr.map((p: any, i: number) => ({
+                  number: p.number ?? i + 1,
+                  name: String(p.name || `PIN_${i + 1}`).toUpperCase(),
+                  type: ['input', 'output', 'bidirectional', 'power', 'passive'].includes(p.type)
+                    ? p.type
+                    : 'bidirectional',
+                  side: ['left', 'right', 'top', 'bottom'].includes(p.side) ? p.side : 'left',
+                })),
+                pkg.family
+              )
+            : generateSchematicPinsForPackage(pkg.family, pkg.totalPins, undefined, {
+                bgaCols: pkg.bgaCols,
+                bgaRows: pkg.bgaRows,
+                zigzagPattern: pkg.zigzagPattern,
+                bgaExcludedBalls: pkg.bgaExcludedBalls,
+              });
+
+        const parsedGeminiPins = mapPinsForPkg(data.pins, primaryPkg);
         const taxonomy = resolveComponentTaxonomy({
-          name: String(data.partName || cleanPart),
+          name: primaryPartName,
           packageType: primaryPkg.packageName,
           manufacturer: String(data.manufacturer || ''),
           category: data.category,
@@ -696,22 +1178,74 @@ export async function scanDatasheetForComponentCreation(
           applicationNotes: data.applicationNotes,
         });
 
-        const parsedGeminiPins: PinDefinition[] = Array.isArray(data.pins) && data.pins.length >= 2
-          ? normalizePinSides(
-              data.pins.map((p: any, i: number) => ({
-                number: p.number ?? i + 1,
-                name: String(p.name || `PIN_${i + 1}`).toUpperCase(),
-                type: ['input', 'output', 'bidirectional', 'power', 'passive'].includes(p.type)
-                  ? p.type
-                  : 'bidirectional',
-                side: ['left', 'right', 'top', 'bottom'].includes(p.side) ? p.side : 'left',
-              })),
-              primaryPkg.family
-            )
-          : generateSchematicPinsForPackage(primaryPkg.family, primaryPkg.totalPins);
+        // Build all discovered components when datasheet covers multiple parts/variants
+        const discoveredList: DiscoveredDatasheetComponent[] = [];
+        const seenPartKeys = new Set<string>();
+        const pushDiscovered = (entryRaw: any, isPrimary = false) => {
+          const rawEntryName = isPrimary ? primaryPartName : String(entryRaw?.partName || '').trim().toUpperCase();
+          const pName = rawEntryName && !isMeaninglessDatasheetFilename(rawEntryName) ? rawEntryName : '';
+          if (!pName || seenPartKeys.has(pName)) return;
+          seenPartKeys.add(pName);
+
+          const rawPkgs =
+            Array.isArray(entryRaw.packageOptions) && entryRaw.packageOptions.length > 0
+              ? entryRaw.packageOptions
+              : data.packageOptions;
+          const entryPkgs = isPrimary ? sanitizedPkgs : sanitizePackageOptions(rawPkgs, pName, { ...data, ...entryRaw });
+          const firstPkg = entryPkgs[0] || primaryPkg;
+          const entryTax = resolveComponentTaxonomy({
+            name: pName,
+            packageType: firstPkg.packageName,
+            manufacturer: String(entryRaw.manufacturer || data.manufacturer || ''),
+            category: entryRaw.category || data.category,
+            subCategory: entryRaw.subCategory || data.subCategory,
+            formFactor: entryRaw.formFactor || data.formFactor || firstPkg.formFactor,
+            isCpuOrX64: Boolean(entryRaw.isCpuOrX64 ?? data.isCpuOrX64),
+            description: entryRaw.description || data.description,
+            applicationNotes: entryRaw.applicationNotes || data.applicationNotes,
+          });
+          const entryPins =
+            isPrimary
+              ? parsedGeminiPins
+              : mapPinsForPkg(
+                  Array.isArray(entryRaw.pins) && entryRaw.pins.length >= 2 ? entryRaw.pins : data.pins,
+                  firstPkg
+                );
+
+          discoveredList.push({
+            partName: pName,
+            manufacturer: entryTax.manufacturer,
+            category: entryTax.category,
+            subCategory: entryTax.subCategory,
+            formFactor: entryTax.formFactor,
+            isCpuOrX64: entryTax.isCpuOrX64,
+            appearance3d: typeof (entryRaw.appearance3d || data.appearance3d) === 'string'
+              ? entryRaw.appearance3d || data.appearance3d
+              : undefined,
+            mountType:
+              firstPkg.family === 'DIP' || firstPkg.family === 'TO' || firstPkg.family === 'PGA'
+                ? 'Through-Hole'
+                : firstPkg.family === 'BGA' || firstPkg.family === 'BGA-ZIGZAG'
+                ? 'BGA'
+                : 'SMT',
+            description: entryRaw.description || data.description || `${pName} (${firstPkg.packageName})`,
+            applicationNotes: entryRaw.applicationNotes || data.applicationNotes || 'Decoupling: 100nF near power pin.',
+            voltageRange: entryRaw.voltageRange || data.voltageRange,
+            maxCurrent: entryRaw.maxCurrent || data.maxCurrent,
+            operatingTemp: entryRaw.operatingTemp || data.operatingTemp,
+            totalPins: firstPkg.totalPins,
+            pins: entryPins,
+            packageOptions: entryPkgs,
+          });
+        };
+
+        pushDiscovered(data, true);
+        if (Array.isArray(data.discoveredComponents)) {
+          data.discoveredComponents.slice(0, 10).forEach((entry: any) => pushDiscovered(entry, false));
+        }
 
         return {
-          partName: String(data.partName || cleanPart).toUpperCase(),
+          partName: primaryPartName,
           manufacturer: taxonomy.manufacturer,
           category: taxonomy.category,
           subCategory: taxonomy.subCategory,
@@ -726,7 +1260,7 @@ export async function scanDatasheetForComponentCreation(
               : primaryPkg.family === 'BGA' || primaryPkg.family === 'BGA-ZIGZAG'
               ? 'BGA'
               : 'SMT',
-          description: data.description || `${cleanPart} (${primaryPkg.packageName})`,
+          description: data.description || `${primaryPartName} (${primaryPkg.packageName})`,
           applicationNotes: data.applicationNotes || 'Decoupling: 100nF near power pin.',
           voltageRange: data.voltageRange,
           maxCurrent: data.maxCurrent,
@@ -734,8 +1268,12 @@ export async function scanDatasheetForComponentCreation(
           totalPins: primaryPkg.totalPins,
           pins: parsedGeminiPins,
           packageOptions: sanitizedPkgs,
+          discoveredComponents: discoveredList,
           scanSource: 'gemini_web_pdf',
           scanSucceeded: true,
+          nameSource: resolvedNameSource,
+          predictedNameReason: resolvedNameReason,
+          datasheetUrl: typeof data.datasheetUrl === 'string' ? data.datasheetUrl : undefined,
           webSources: Array.isArray(data.webSources) ? data.webSources : undefined,
         };
       }
@@ -746,27 +1284,68 @@ export async function scanDatasheetForComponentCreation(
     geminiErrorMsg = err?.message || 'Unable to reach AI scan server endpoint.';
   }
 
-  // 2. Local plain-text PDF + Filename + Known-IC extraction (NEVER invent fake QFN-20 if unmatched)
-  const isRawPdfBinaryNoise = Boolean(
-    datasheetRawText &&
-      (datasheetRawText.includes('%PDF-') || datasheetRawText.includes('FLATEDECODE') || datasheetRawText.includes('ENDOBJ'))
-  );
-  const safeTextForRegex = isRawPdfBinaryNoise ? '' : datasheetRawText || '';
-  const combined = `${cleanPart} ${datasheetName} ${safeTextForRegex}`.toUpperCase();
+  // 2. Local extracted PDF text + Filename + Known-IC fallback
+  const sanitizedRawText = (datasheetRawText || '')
+    .replace(/stream[\s\S]*?endstream/gi, ' ')
+    .replace(/^%PDF-[^\r\n]+/i, '')
+    .replace(/[^\x20-\x7E\r\n]+/g, ' ')
+    .trim();
+  const isOnlyPdfNoise =
+    sanitizedRawText.length < 30 ||
+    (/FLATEDECODE|ENDOBJ|XREF|TRAILER/i.test(sanitizedRawText.slice(0, 300)) &&
+      !/\b(VCC|VDD|GND|PIN|PACKAGE|QFN|SOIC|LQFP|TQFP|BGA|DIP|SOT|TSSOP|MSOP)\b/i.test(sanitizedRawText));
+  const safeTextForRegex = isOnlyPdfNoise ? '' : sanitizedRawText;
+  const safeFileHint = fileNameMeaningless ? '' : datasheetName;
+  const combined = `${cleanPart} ${safeFileHint} ${safeTextForRegex}`.toUpperCase();
   const knownProfile = KNOWN_IC_PROFILES.find(p => p.match.test(combined));
+  const preResolvedName = knownProfile
+    ? {
+        partName: knownProfile.partName,
+        nameSource: (cleanPart === knownProfile.partName ? 'part_hint' : 'datasheet_text') as
+          | 'datasheet_text'
+          | 'predicted_from_context'
+          | 'part_hint',
+        reason: `Identified ${knownProfile.partName} from datasheet context.`,
+      }
+    : cleanPart
+    ? { partName: cleanPart, nameSource: 'part_hint' as const, reason: '' }
+    : extractOrPredictPartNameFromText(safeTextForRegex);
+  const seedPartName = preResolvedName.partName;
 
-  // Parse explicit pin rows from extracted text if available
+  // Parse explicit pin rows AND Row×Column BGA ball-map tables from extracted text if available
   const parsedPins: PinDefinition[] = [];
-  if (datasheetRawText) {
-    const lines = datasheetRawText.split(/\r?\n/);
+  const detectedBgaExcludedBalls: string[] = [];
+  let detectedBgaRowCount = 0;
+  let detectedBgaColCount = 0;
+
+  if (safeTextForRegex) {
+    const lines = safeTextForRegex.split(/\r?\n/);
+    let bgaColHeaders: number[] | null = null;
     for (const line of lines) {
+      // Detect top numeric column headers for spreadsheet-style BGA lattice tables: e.g. "1 2 3 4 5 6 7 8"
+      const colHdrMatch = line.match(/^\s*(?:1\s+2\s+3(?:\s+\d+){1,29})\s*$/);
+      if (colHdrMatch) {
+        const nums = line.trim().split(/\s+/).map(n => parseInt(n, 10)).filter(n => !Number.isNaN(n));
+        if (nums.length >= 4 && nums[0] === 1) {
+          bgaColHeaders = nums;
+          detectedBgaColCount = Math.max(detectedBgaColCount, nums.length);
+          continue;
+        }
+      }
+
+      // Check standard tabular pin row: "1 VCC POWER" or schematic-block pin label "1 VCC" / "VCC 1"
       const m = line.match(
-        /^\s*(?:PIN\s*)?(\d{1,3}|[A-J]\d{1,2})\s+([A-Z0-9_/+\\-]+)(?:\s+(INPUT|OUTPUT|POWER|BIDIRECTIONAL|PASSIVE))?/i
+        /^\s*(?:PIN\s*)?(\d{1,3}|[A-HJ-NP-RT-VY]\d{1,2})\s+([A-Z0-9_/+\\-]+)(?:\s+(INPUT|OUTPUT|POWER|BIDIRECTIONAL|PASSIVE))?/i
       );
-      if (m && parsedPins.length < 64) {
-        const pNum = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : m[1].toUpperCase();
-        const pName = m[2].toUpperCase();
-        const pDirRaw = (m[3] || '').toLowerCase();
+      const revM = !m
+        ? line.match(/^\s*([A-Z][A-Z0-9_/+\\-]{1,14})\s+(\d{1,3})\s*$/)
+        : null;
+      if ((m || revM) && parsedPins.length < 256) {
+        const rawNum = m ? m[1] : revM![2];
+        const rawName = m ? m[2] : revM![1];
+        const pNum = /^\d+$/.test(rawNum) ? parseInt(rawNum, 10) : rawNum.toUpperCase();
+        const pName = rawName.toUpperCase();
+        const pDirRaw = (m?.[3] || '').toLowerCase();
         let type: PinDefinition['type'] = 'bidirectional';
         if (pDirRaw === 'input') type = 'input';
         else if (pDirRaw === 'output') type = 'output';
@@ -774,6 +1353,33 @@ export async function scanDatasheetForComponentCreation(
         else if (pDirRaw === 'passive' || /NC|PAD|EP/.test(pName)) type = 'passive';
 
         parsedPins.push({ number: pNum, name: pName, type, side: 'left' });
+        continue;
+      }
+
+      // Check BGA spreadsheet-style Row x Column matrix line (e.g., "A  VCC  GPIO1  +  x  GND  PA0")
+      const rowMat = line.match(/^\s*([A-HJ-NP-RT-VY]{1,2})\s+((?:\S+\s+){2,}\S+)\s*$/);
+      if (rowMat) {
+        const rowChar = rowMat[1].toUpperCase();
+        const cells = rowMat[2].trim().split(/\s+/);
+        if (cells.length >= 3 && cells.length <= 32) {
+          detectedBgaRowCount += 1;
+          detectedBgaColCount = Math.max(detectedBgaColCount, cells.length);
+          cells.forEach((cellVal, cIdx) => {
+            const colNum = bgaColHeaders?.[cIdx] ?? cIdx + 1;
+            const coord = `${rowChar}${colNum}`;
+            const upperCell = cellVal.trim().toUpperCase();
+            if (/^(\+|X|×|-|--|\.|_|NONE|EMPTY|DEPOP|NO_BALL|NP)$/i.test(upperCell)) {
+              if (!detectedBgaExcludedBalls.includes(coord)) detectedBgaExcludedBalls.push(coord);
+            } else if (parsedPins.length < 256) {
+              const type: PinDefinition['type'] = /VCC|VDD|VIN|GND|VSS|VOUT/.test(upperCell)
+                ? 'power'
+                : /NC|DNU|RSVD/.test(upperCell)
+                ? 'passive'
+                : 'bidirectional';
+              parsedPins.push({ number: coord, name: upperCell.slice(0, 14), type, side: 'left' });
+            }
+          });
+        }
       }
     }
   }
@@ -796,13 +1402,13 @@ export async function scanDatasheetForComponentCreation(
       .replace(/^S?PDIP-/, 'DIP-');
 
     if (detectedMap.has(canonical)) return;
-    let spec = buildSpecFromPackageName(canonical, knownProfile?.partName || cleanPart);
+    let spec = buildSpecFromPackageName(canonical, seedPartName);
     if (!spec) {
       const qfnNormalized = canonical.replace(/^[VWUL]QFN-/, 'QFN-');
-      spec = buildSpecFromPackageName(qfnNormalized, knownProfile?.partName || cleanPart);
+      spec = buildSpecFromPackageName(qfnNormalized, seedPartName);
     }
     if (spec) {
-      const partUpper = (knownProfile?.partName || cleanPart).toUpperCase();
+      const partUpper = seedPartName.toUpperCase();
       // Special handling for asymmetric VQFN chips like TPS63070
       if (/TPS63070/i.test(partUpper) && /QFN-15/i.test(canonical)) {
         spec = {
@@ -832,6 +1438,15 @@ export async function scanDatasheetForComponentCreation(
         };
       }
 
+      if (isGridArrayFamily(spec.family) && detectedBgaExcludedBalls.length > 0) {
+        spec.bgaExcludedBalls = detectedBgaExcludedBalls;
+        if (detectedBgaRowCount >= 2 && detectedBgaColCount >= 2) {
+          spec.bgaRows = detectedBgaRowCount;
+          spec.bgaCols = detectedBgaColCount;
+          spec.totalPins = Math.max(2, detectedBgaRowCount * detectedBgaColCount - detectedBgaExcludedBalls.length);
+        }
+      }
+
       const { formFactor } = detectFormFactorFromContext({
         name: partUpper,
         packageType: spec.packageName,
@@ -850,7 +1465,7 @@ export async function scanDatasheetForComponentCreation(
 
   // Regex scan over extracted PDF strings and filename for explicit JEDEC package codes
   const pkgRegex =
-    /\b((?:[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-220|TO-92|SOT-23(?:-[56])?)\b/gi;
+    /\b((?:DR-?QFN|DUAL-?QFN|[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-220|TO-92|SOT-23(?:-[56])?)\b/gi;
   const regexMatches = combined.match(pkgRegex) || [];
   for (const m of regexMatches) {
     const numPart = m.match(/(\d+)/);
@@ -861,19 +1476,53 @@ export async function scanDatasheetForComponentCreation(
     if (detectedMap.size >= 8) break;
   }
 
-  // Note: Do NOT silently fabricate QFN-20 when neither Gemini nor known profiles/plain text matched any package!
+  // Fallback pin-count detection from text (e.g. "16-Pin", "32-Lead", "8-Pin") when Gemini had a 503 spike
+  if (detectedMap.size === 0 && safeTextForRegex) {
+    const pinHintMatch = safeTextForRegex.match(/\b(6|8|10|14|16|20|24|28|32|44|48|64|108)[-\s]?(?:pin|lead|pad)\b/i);
+    const hintedCount = pinHintMatch ? parseInt(pinHintMatch[1], 10) : 8;
+    const isDualQfnHint = /DUAL[-\s]?ROW.*QFN|DR[-\s]?QFN|STAGGERED.*QFN/i.test(safeTextForRegex);
+    const guessedPkg = isDualQfnHint
+      ? `DR-QFN-${hintedCount}`
+      : hintedCount <= 6
+      ? 'SOT-23-6'
+      : hintedCount <= 16
+      ? `SOIC-${hintedCount}`
+      : hintedCount <= 32
+      ? `QFN-${hintedCount}`
+      : `LQFP-${hintedCount}`;
+    addDetectedPackage(guessedPkg);
+  }
+
   const detectedPackages = Array.from(detectedMap.values());
   const primaryPkg = detectedPackages[0];
   const defaultPins = primaryPkg
     ? parsedPins.length >= 3
       ? normalizePinSides(parsedPins, primaryPkg.family)
-      : generateSchematicPinsForPackage(primaryPkg.family, primaryPkg.totalPins)
+      : generateSchematicPinsForPackage(primaryPkg.family, primaryPkg.totalPins, undefined, {
+          bgaCols: primaryPkg.bgaCols,
+          bgaRows: primaryPkg.bgaRows,
+          zigzagPattern: primaryPkg.zigzagPattern,
+          bgaExcludedBalls: primaryPkg.bgaExcludedBalls,
+        })
     : parsedPins;
 
+  // Extract inline datasheet electrical ratings if present in text
+  const voltMatch = safeTextForRegex.match(/(\d+(?:\.\d+)?\s*V\s*(?:to|-|–|~)\s*\d+(?:\.\d+)?\s*V)/i);
+  const tempMatch = safeTextForRegex.match(/(-\d{2,3}\s*°?\s*C\s*(?:to|-|–|~)\s*\+?\d{2,3}\s*°?\s*C)/i);
+  const mfgMatch = safeTextForRegex.match(
+    /\b(Texas Instruments|STMicroelectronics|Microchip|Espressif|Infineon|Analog Devices|NXP Semiconductors|NXP|onsemi|Quectel|TI|Nordic Semiconductor|Vishay|Diodes Incorporated|Maxim Integrated|Renesas|Silicon Labs)\b/i
+  );
+
+  const finalNameInfo =
+    knownProfile || cleanPart
+      ? preResolvedName
+      : extractOrPredictPartNameFromText(safeTextForRegex, primaryPkg?.packageName);
+  const primaryPartName = finalNameInfo.partName;
+
   const taxonomy = resolveComponentTaxonomy({
-    name: knownProfile?.partName || cleanPart,
+    name: primaryPartName,
     packageType: primaryPkg?.packageName || 'SOIC-8',
-    manufacturer: knownProfile?.manufacturer,
+    manufacturer: knownProfile?.manufacturer || mfgMatch?.[1],
     category: knownProfile?.category,
     subCategory: knownProfile?.subCategory,
     formFactor: knownProfile?.formFactor || primaryPkg?.formFactor,
@@ -892,8 +1541,83 @@ export async function scanDatasheetForComponentCreation(
 
   const matchedLocally = detectedPackages.length > 0;
 
+  // Discover multiple component variants mentioned in header / ordering info / known profiles
+  const discoveredNamesSet = new Set<string>();
+  if (primaryPartName) discoveredNamesSet.add(primaryPartName.toUpperCase());
+
+  const allMatchedProfiles = KNOWN_IC_PROFILES.filter(p => p.match.test(combined));
+  allMatchedProfiles.forEach(p => discoveredNamesSet.add(p.partName.toUpperCase()));
+
+  const headAndOrderText = `${cleanPart} ${safeFileHint} ${safeTextForRegex.slice(0, 6000)}`.toUpperCase();
+  const slashSeriesRegex =
+    /\b((?:ATMEGA|ATTINY|STM32[A-Z]*|TPS|LM|NE|SE|SA|NA|SN74|74HC|74HCT|CD40|ESP|MCP|MAX|AD|LTC|TLV|AMS|XC|MP)[A-Z0-9-]{2,14})(?:\s*[/,]\s*((?:ATMEGA|ATTINY|STM32[A-Z]*|TPS|LM|NE|SE|SA|NA|SN74|74HC|74HCT|CD40|ESP|MCP|MAX|AD|LTC|TLV|AMS|XC|MP)[A-Z0-9-]{2,14})){1,6}/g;
+  const excludePkgWord = /^(QFN|VQFN|WQFN|TQFP|LQFP|QFP|MLF|SOIC|SOP|TSSOP|SSOP|MSOP|DIP|PDIP|SOT|BGA|PGA|LCC|PLCC|TO)-?\d*$/i;
+  let famMatch: RegExpExecArray | null;
+  while ((famMatch = slashSeriesRegex.exec(headAndOrderText)) !== null && discoveredNamesSet.size < 8) {
+    const tokens = famMatch[0].split(/\s*[/,]\s*/);
+    for (const tok of tokens) {
+      const cleanedTok = tok.trim().replace(/[^A-Z0-9-]/g, '');
+      if (cleanedTok.length >= 4 && !excludePkgWord.test(cleanedTok)) {
+        discoveredNamesSet.add(cleanedTok);
+      }
+      if (discoveredNamesSet.size >= 8) break;
+    }
+  }
+
+  const localDiscoveredComponents: DiscoveredDatasheetComponent[] = Array.from(discoveredNamesSet).map(dPart => {
+    const prof = KNOWN_IC_PROFILES.find(p => p.partName.toUpperCase() === dPart || p.match.test(dPart));
+    const partPkgs =
+      prof && prof.packages.length > 0
+        ? prof.packages
+            .map(pn => buildSpecFromPackageName(pn, dPart))
+            .filter((s): s is ChipInputParams => Boolean(s))
+            .map(annotate)
+        : detectedPackages.map(pkgOpt => annotate({ ...pkgOpt, sourceComponent: dPart }));
+
+    const effectivePkgs = partPkgs.length > 0 ? partPkgs : detectedPackages;
+    const firstPkg = effectivePkgs[0] || primaryPkg;
+    const entryTax = resolveComponentTaxonomy({
+      name: dPart,
+      packageType: firstPkg?.packageName || 'SOIC-8',
+      manufacturer: prof?.manufacturer || mfgMatch?.[1] || taxonomy.manufacturer,
+      category: prof?.category || taxonomy.category,
+      subCategory: prof?.subCategory || taxonomy.subCategory,
+      formFactor: prof?.formFactor || firstPkg?.formFactor || taxonomy.formFactor,
+      description: prof?.description || safeTextForRegex,
+    });
+    const entryPins =
+      prof?.pins
+        ? normalizePinSides(
+            prof.pins.map(([num, name, type]) => ({ number: num, name, type, side: 'left' })),
+            firstPkg?.family || 'SOIC'
+          )
+        : defaultPins;
+
+    return {
+      partName: dPart,
+      manufacturer: entryTax.manufacturer,
+      category: entryTax.category,
+      subCategory: entryTax.subCategory,
+      formFactor: entryTax.formFactor,
+      isCpuOrX64: entryTax.isCpuOrX64,
+      mountType,
+      description:
+        prof?.description ||
+        (firstPkg
+          ? `${dPart} (${firstPkg.packageName}, ${entryPins.length} pins) by ${entryTax.manufacturer}.`
+          : `${dPart}: Customize or review package dimensions below.`),
+      applicationNotes: prof?.applicationNotes || `Verify decoupling and pinout against official ${dPart} datasheet.`,
+      voltageRange: prof?.voltageRange || voltMatch?.[1],
+      maxCurrent: prof?.maxCurrent,
+      operatingTemp: prof?.operatingTemp || tempMatch?.[1],
+      totalPins: firstPkg?.totalPins || entryPins.length || 8,
+      pins: entryPins,
+      packageOptions: effectivePkgs,
+    };
+  });
+
   return {
-    partName: knownProfile?.partName || cleanPart,
+    partName: primaryPartName,
     manufacturer: taxonomy.manufacturer,
     category: taxonomy.category,
     subCategory: taxonomy.subCategory,
@@ -903,23 +1627,35 @@ export async function scanDatasheetForComponentCreation(
     description:
       knownProfile?.description ||
       (primaryPkg
-        ? `${cleanPart} (${primaryPkg.packageName}, ${defaultPins.length} pins) by ${taxonomy.manufacturer}.`
-        : `${cleanPart}: Live AI datasheet/web lookup failed (${geminiErrorMsg || 'unavailable'}). Retry scan or choose a package below.`),
+        ? `${primaryPartName} (${primaryPkg.packageName}, ${defaultPins.length} pins) by ${taxonomy.manufacturer}.`
+        : `${primaryPartName}: Live AI datasheet/web lookup temporarily busy (${geminiErrorMsg || 'unavailable'}). Choose or edit a package below to build your component.`),
     applicationNotes:
-      knownProfile?.applicationNotes || `Verify decoupling and pinout against official ${cleanPart} datasheet.`,
-    voltageRange: knownProfile?.voltageRange,
+      knownProfile?.applicationNotes || `Verify decoupling and pinout against official ${primaryPartName} datasheet.`,
+    voltageRange: knownProfile?.voltageRange || voltMatch?.[1],
     maxCurrent: knownProfile?.maxCurrent,
-    operatingTemp: knownProfile?.operatingTemp,
+    operatingTemp: knownProfile?.operatingTemp || tempMatch?.[1],
     totalPins: primaryPkg?.totalPins || defaultPins.length || 8,
     pins: defaultPins,
     packageOptions: detectedPackages,
+    discoveredComponents: localDiscoveredComponents,
     scanSource: safeTextForRegex.trim().length > 20 ? 'uploaded_file' : 'web_knowledge',
     scanSucceeded: matchedLocally,
-    geminiError: matchedLocally ? undefined : geminiErrorMsg || 'AI search did not return package options. Please check part name or retry.',
+    nameSource: finalNameInfo.nameSource,
+    predictedNameReason: finalNameInfo.reason || undefined,
+    geminiError: matchedLocally
+      ? undefined
+      : geminiErrorMsg || 'AI search did not return package options. Choose a package below or retry scan.',
   };
 }
 
 export function normalizePinSides(pins: PinDefinition[], family: PackageFamily): PinDefinition[] {
+  if (isGridArrayFamily(family)) {
+    const half = Math.ceil(pins.length / 2);
+    return pins.map((p, idx) => ({
+      ...p,
+      side: idx < half ? 'left' : 'right',
+    }));
+  }
   if (isQuadPerimeterFamily(family)) {
     const perSide = Math.max(1, Math.ceil(pins.length / 4));
     return pins.map((p, idx) => {

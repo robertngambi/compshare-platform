@@ -28,7 +28,10 @@ import {
   createPackageDefinition,
   generateSchematicPinsForPackage,
   inferFamilyFromPackageName,
+  isGridArrayFamily,
+  isQuadPerimeterFamily,
   lookupPackageForManualCheck,
+  parseBgaExcludedBalls,
   savePackageToLibrary,
 } from '../utils/packageLibrary';
 import { normalizePinSides } from '../utils/aiDatasheetBot';
@@ -78,6 +81,11 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
   const [dimD, setDimD] = useState('');
   const [dimE, setDimE] = useState('');
   const [drawingMode, setDrawingMode] = useState<'flipped_chip' | 'real_footprint'>('real_footprint');
+  const [hasDualRow, setHasDualRow] = useState(false);
+  const [innerRowOffsetMm, setInnerRowOffsetMm] = useState('');
+  const [bgaRowsStr, setBgaRowsStr] = useState('');
+  const [bgaColsStr, setBgaColsStr] = useState('');
+  const [bgaExcludedStr, setBgaExcludedStr] = useState('');
 
   // Optional Datasheet attachment
   const datasheetInputRef = useRef<HTMLInputElement>(null);
@@ -137,6 +145,11 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
         ? cVal
         : undefined;
 
+    const excludedBalls = parseBgaExcludedBalls(bgaExcludedStr);
+    const parsedRows = parseInt(bgaRowsStr, 10);
+    const parsedCols = parseInt(bgaColsStr, 10);
+    const parsedOffset = parseFloat(innerRowOffsetMm);
+
     return {
       packageName: pkgClean,
       family,
@@ -151,6 +164,11 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
       C: resolvedC,
       E2: passedE2,
       W: passedE2,
+      bgaRows: !Number.isNaN(parsedRows) && parsedRows >= 2 ? parsedRows : undefined,
+      bgaCols: !Number.isNaN(parsedCols) && parsedCols >= 2 ? parsedCols : undefined,
+      bgaExcludedBalls: excludedBalls.length > 0 ? excludedBalls : undefined,
+      hasDualRow: hasDualRow || /^DR-?QFN|^DUAL-?QFN/i.test(pkgClean),
+      innerRowOffsetMm: !Number.isNaN(parsedOffset) && parsedOffset > 0 ? parsedOffset : undefined,
       isActualChipDimensions: drawingMode === 'flipped_chip',
       formFactor: formFactorSelect === 'auto' ? undefined : formFactorSelect,
       sourceComponent: partName.trim().toUpperCase() || 'MANUAL_PART',
@@ -169,6 +187,11 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
     partName,
     manualSpanC,
     formFactorSelect,
+    hasDualRow,
+    innerRowOffsetMm,
+    bgaRowsStr,
+    bgaColsStr,
+    bgaExcludedStr,
   ]);
 
   // Build live DRC & package definition whenever numeric fields exist
@@ -230,6 +253,11 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
       setDimD(String(s.D));
       setDimE(String(s.E));
       setDrawingMode(s.isActualChipDimensions ? 'flipped_chip' : 'real_footprint');
+      setHasDualRow(Boolean(s.hasDualRow));
+      setInnerRowOffsetMm(s.innerRowOffsetMm !== undefined ? String(s.innerRowOffsetMm) : '');
+      setBgaRowsStr(s.bgaRows !== undefined ? String(s.bgaRows) : '');
+      setBgaColsStr(s.bgaCols !== undefined ? String(s.bgaCols) : '');
+      setBgaExcludedStr((s.bgaExcludedBalls || []).join(', '));
       setDrcFixNote(null);
 
       const sourceLabel =
@@ -260,6 +288,9 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
     setPitchE(String(fixedParams.e));
     setBreadthWidthStr(fixedParams.breadthWidth !== undefined ? String(fixedParams.breadthWidth) : '');
     setManualSpanC(fixedParams.C);
+    if (fixedParams.innerRowOffsetMm !== undefined) {
+      setInnerRowOffsetMm(String(fixedParams.innerRowOffsetMm));
+    }
     if (fixedParams.E2 !== undefined) {
       setPadWidthDim(String(fixedParams.E2));
     } else if (fixedParams.C !== undefined) {
@@ -312,7 +343,14 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
     } else {
       finalPins = generateSchematicPinsForPackage(
         parsedPackageSpec.family,
-        parsedPackageSpec.totalPins
+        parsedPackageSpec.totalPins,
+        undefined,
+        {
+          bgaCols: parsedPackageSpec.bgaCols,
+          bgaRows: parsedPackageSpec.bgaRows,
+          zigzagPattern: parsedPackageSpec.zigzagPattern,
+          bgaExcludedBalls: parsedPackageSpec.bgaExcludedBalls,
+        }
       );
     }
 
@@ -752,6 +790,71 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
                 </div>
               </div>
             </div>
+
+            {packageName.trim() && isQuadPerimeterFamily(inferFamilyFromPackageName(packageName.trim().toUpperCase())) && (
+              <div className="p-2.5 bg-indigo-50/70 border border-indigo-200 rounded-lg flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-bold text-indigo-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hasDualRow}
+                    onChange={e => setHasDualRow(e.target.checked)}
+                  />
+                  <span>Dual-Row Staggered Pads (Inner pads aligned inside outer gaps)</span>
+                </label>
+                {hasDualRow && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-gray-700">Offset eR (mm):</span>
+                    <input
+                      type="number"
+                      step="0.02"
+                      value={innerRowOffsetMm}
+                      onChange={e => setInnerRowOffsetMm(e.target.value)}
+                      placeholder="e.g. 0.68"
+                      className="w-24 px-2 py-1 bg-white border border-indigo-300 rounded text-xs font-mono"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {packageName.trim() && isGridArrayFamily(inferFamilyFromPackageName(packageName.trim().toUpperCase())) && (
+              <div className="p-2.5 bg-sky-50/70 border border-sky-200 rounded-lg grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div>
+                  <label className="text-[10px] font-bold text-gray-700 block">BGA Rows (A..)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    value={bgaRowsStr}
+                    onChange={e => setBgaRowsStr(e.target.value)}
+                    placeholder="e.g. 8"
+                    className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-gray-700 block">BGA Cols (1..)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    value={bgaColsStr}
+                    onChange={e => setBgaColsStr(e.target.value)}
+                    placeholder="e.g. 8"
+                    className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-gray-700 block">
+                    Missing / Omitted Balls (+ / × / Empty, e.g. D4-D5, E4-E5)
+                  </label>
+                  <input
+                    type="text"
+                    value={bgaExcludedStr}
+                    onChange={e => setBgaExcludedStr(e.target.value)}
+                    placeholder="e.g. D4-D5, E4-E5, A1"
+                    className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Live Collision / DRC feedback + Suggest Fix button */}
             {parsedPackageSpec && (

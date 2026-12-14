@@ -166,8 +166,17 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
 
           {/* BGA / PGA Systematic Coordinate Row & Column Axis Labels */}
           {isBga && (() => {
-            const xCols = Array.from(new Set(pads.map(p => Number(p.x.toFixed(3))))).sort((a, b) => a - b);
-            const yRows = Array.from(new Set(pads.map(p => Number(p.y.toFixed(3))))).sort((a, b) => a - b);
+            const specCols = component.packageSpec?.bgaCols;
+            const specRows = component.packageSpec?.bgaRows;
+            const pitch = component.packageSpec?.dimensions.e || 0.8;
+            const xCols =
+              specCols && specCols >= 2 && pitch > 0
+                ? Array.from({ length: specCols }, (_, c) => Number(((c - (specCols - 1) / 2) * pitch).toFixed(3)))
+                : Array.from(new Set(pads.map(p => Number(p.x.toFixed(3))))).sort((a, b) => a - b);
+            const yRows =
+              specRows && specRows >= 2 && pitch > 0
+                ? Array.from({ length: specRows }, (_, r) => Number(((r - (specRows - 1) / 2) * pitch).toFixed(3)))
+                : Array.from(new Set(pads.map(p => Number(p.y.toFixed(3))))).sort((a, b) => a - b);
             const colLabelY = Math.min(-bodyHalfH - 5, (yRows[0] ?? 0) * mmToPx - 10);
             const rowLabelX = Math.min(-bodyHalfW - 6, (xCols[0] ?? 0) * mmToPx - 10);
             const axisFont = Math.max(3.4, Math.min(6.2, 62 / Math.max(xCols.length, yRows.length, 4)));
@@ -225,44 +234,68 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                 </text>
               </g>
             );
-          })() : isQfn || isQfp || isBga ? (
-            /* White L-Shaped Corner Silkscreen Brackets placed right along D x E + Solid White Pin 1 Index Dot */
-            <g stroke="#ffffff" strokeWidth="2.3" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              {/* Top-Left Corner Bracket */}
-              <path
-                d={`M ${-bracketHalfW} ${-bracketHalfH + bracketArm} L ${-bracketHalfW} ${-bracketHalfH} L ${
-                  -bracketHalfW + bracketArm
-                } ${-bracketHalfH}`}
-              />
-              {/* Top-Right Corner Bracket */}
-              <path
-                d={`M ${bracketHalfW - bracketArm} ${-bracketHalfH} L ${bracketHalfW} ${-bracketHalfH} L ${bracketHalfW} ${
-                  -bracketHalfH + bracketArm
-                }`}
-              />
-              {/* Bottom-Left Corner Bracket */}
-              <path
-                d={`M ${-bracketHalfW} ${bracketHalfH - bracketArm} L ${-bracketHalfW} ${bracketHalfH} L ${
-                  -bracketHalfW + bracketArm
-                } ${bracketHalfH}`}
-              />
-              {/* Bottom-Right Corner Bracket */}
-              <path
-                d={`M ${bracketHalfW - bracketArm} ${bracketHalfH} L ${bracketHalfW} ${bracketHalfH} L ${bracketHalfW} ${
-                  bracketHalfH - bracketArm
-                }`}
-              />
+          })() : isQfn || isQfp || isBga ? (() => {
+            const chamfer = isQfp ? Math.max(4, Math.min(bodyHalfW, bodyHalfH) * 0.14) : 0;
+            return (
+              /* White L-Shaped Corner Silkscreen Brackets placed right along D x E + Solid White Pin 1 Index Dot */
+              <g stroke="#ffffff" strokeWidth="2.3" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                {/* QFP 4-Corner Chamfered Package Body Outline matching physical QFP IC */}
+                {isQfp && (
+                  <polygon
+                    points={`
+                      ${-bodyHalfW + chamfer},${-bodyHalfH}
+                      ${bodyHalfW - chamfer},${-bodyHalfH}
+                      ${bodyHalfW},${-bodyHalfH + chamfer}
+                      ${bodyHalfW},${bodyHalfH - chamfer}
+                      ${bodyHalfW - chamfer},${bodyHalfH}
+                      ${-bodyHalfW + chamfer},${bodyHalfH}
+                      ${-bodyHalfW},${bodyHalfH - chamfer}
+                      ${-bodyHalfW},${-bodyHalfH + chamfer}
+                    `}
+                    stroke="#38bdf8"
+                    strokeWidth="1.4"
+                    strokeLinejoin="miter"
+                    fill="rgba(56, 189, 248, 0.05)"
+                    opacity="0.9"
+                  />
+                )}
 
-              {/* Solid White Pin 1 / A1 Index Dot (Top-Left outside Pin 1) */}
-              <circle
-                cx={isBga ? -bracketHalfW - 7 : pin1X - (firstPad.width * mmToPx) / 2 - 7}
-                cy={isBga ? -bracketHalfH + 4 : pin1Y}
-                r="4"
-                fill="#ffffff"
-                stroke="none"
-              />
-            </g>
-          ) : (() => {
+                {/* Top-Left Corner Bracket */}
+                <path
+                  d={`M ${-bracketHalfW} ${-bracketHalfH + bracketArm} L ${-bracketHalfW} ${-bracketHalfH} L ${
+                    -bracketHalfW + bracketArm
+                  } ${-bracketHalfH}`}
+                />
+                {/* Top-Right Corner Bracket */}
+                <path
+                  d={`M ${bracketHalfW - bracketArm} ${-bracketHalfH} L ${bracketHalfW} ${-bracketHalfH} L ${bracketHalfW} ${
+                    -bracketHalfH + bracketArm
+                  }`}
+                />
+                {/* Bottom-Left Corner Bracket */}
+                <path
+                  d={`M ${-bracketHalfW} ${bracketHalfH - bracketArm} L ${-bracketHalfW} ${bracketHalfH} L ${
+                    -bracketHalfW + bracketArm
+                  } ${bracketHalfH}`}
+                />
+                {/* Bottom-Right Corner Bracket */}
+                <path
+                  d={`M ${bracketHalfW - bracketArm} ${bracketHalfH} L ${bracketHalfW} ${bracketHalfH} L ${bracketHalfW} ${
+                    bracketHalfH - bracketArm
+                  }`}
+                />
+
+                {/* Solid White Pin 1 / A1 Index Dot (Top-Left outside Pin 1) */}
+                <circle
+                  cx={isBga ? -bracketHalfW - 7 : pin1X - (firstPad.width * mmToPx) / 2 - 7}
+                  cy={isBga ? -bracketHalfH + 4 : pin1Y}
+                  r="4"
+                  fill="#ffffff"
+                  stroke="none"
+                />
+              </g>
+            );
+          })() : (() => {
             /* SMT Silkscreen (SOIC / SOP / TSSOP / SOT) — closed U-notch outline cleanly inside enlarged copper pads (Image 3 Pic B) */
             const minInnerPadPx =
               leftRightPads.length > 0
@@ -412,17 +445,24 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                       <line x1={px} y1={py - 1.8} x2={px} y2={py + 1.8} stroke="#475569" strokeWidth="0.55" />
                     </>
                   )}
-                  <text
-                    x={isPga ? px : px + (px < 0 ? -padW / 2 - 9 : padW / 2 + 9)}
-                    y={isPga ? py + thtFont * 0.35 : py + 3}
-                    fontSize={thtFont}
-                    fontFamily="monospace"
-                    fill={isPga ? '#ffffff' : '#f87171'}
-                    textAnchor="middle"
-                    fontWeight="bold"
-                  >
-                    {isPga ? labelStr : `#${labelStr}`}
-                  </text>
+                  {(() => {
+                    const isHorizontalRow = !isPga && Math.abs(py) < 0.01 && pads.filter(p => !p.isThermalPad).every(p => Math.abs(p.y) < 0.01);
+                    const labelX = isPga ? px : isHorizontalRow ? px : px + (px < 0 ? -padW / 2 - 9 : padW / 2 + 9);
+                    const labelY = isPga ? py + thtFont * 0.35 : isHorizontalRow ? py - padH / 2 - 5.5 : py + 3;
+                    return (
+                      <text
+                        x={labelX}
+                        y={labelY}
+                        fontSize={thtFont}
+                        fontFamily="monospace"
+                        fill={isPga ? '#ffffff' : '#f87171'}
+                        textAnchor="middle"
+                        fontWeight="bold"
+                      >
+                        {isPga ? labelStr : `#${labelStr}`}
+                      </text>
+                    );
+                  })()}
                 </g>
               );
             }
@@ -466,6 +506,18 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                 : pad.cornerRadius
                 ? Math.max(1, pad.cornerRadius * mmToPx)
                 : Math.max(1.2, Math.min(padW, padH) * 0.1);
+            const labelStr = String(pad.number);
+            const isVerticalPad = padH > padW * 1.35;
+            const majorAxis = Math.max(padW, padH);
+            const minorAxis = Math.min(padW, padH);
+            const fitFont = Math.max(
+              1.6,
+              Math.min(
+                9.5,
+                minorAxis * 0.68,
+                (majorAxis * 0.82) / Math.max(1, labelStr.length * 0.62)
+              )
+            );
 
             return (
               <g key={`pad-${pad.number}-${idx}`}>
@@ -479,19 +531,19 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                   stroke="#ef4444"
                   strokeWidth="0.9"
                 />
-                {pads.length <= 40 && (
-                  <text
-                    x={px}
-                    y={py + 2.8}
-                    fontSize={pads.length > 14 ? '6.5' : '9.5'}
-                    fontFamily="monospace"
-                    fill="#ffffff"
-                    textAnchor="middle"
-                    fontWeight="bold"
-                  >
-                    {pad.number}
-                  </text>
-                )}
+                <text
+                  x={px}
+                  y={py}
+                  dy={fitFont * 0.34}
+                  transform={isVerticalPad ? `rotate(-90 ${px} ${py})` : undefined}
+                  fontSize={fitFont}
+                  fontFamily="monospace"
+                  fill="#ffffff"
+                  textAnchor="middle"
+                  fontWeight="bold"
+                >
+                  {labelStr}
+                </text>
               </g>
             );
           })}

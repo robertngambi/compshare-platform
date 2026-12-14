@@ -9,6 +9,7 @@ interface QueuedFile {
   size: string;
   sizeBytes: number;
   detectedFormat: CADSoftware;
+  reconvertFrom?: ElectronicComponent;
 }
 
 interface NewConvertViewProps {
@@ -199,6 +200,11 @@ export const NewConvertView: React.FC<NewConvertViewProps> = ({
                   <span className="text-[10px] bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded hidden sm:inline shrink-0">
                     {q.detectedFormat}
                   </span>
+                  {q.reconvertFrom && (
+                    <span className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded font-semibold shrink-0">
+                      Reconvert ({q.reconvertFrom.packageType}) • Original preserved
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">

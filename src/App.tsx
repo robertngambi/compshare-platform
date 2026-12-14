@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   ArrowRight,
+  Cpu,
 } from 'lucide-react';
 import {
   ElectronicComponent,
@@ -30,6 +31,8 @@ import {
 } from './utils/defaultData';
 import {
   CAD_EXTENSIONS,
+  CAD_SOFTWARE_LIST,
+  buildCompShareFileContent,
   detectCADFormat,
   formatFileSize,
   downloadBlob,
@@ -41,6 +44,7 @@ import {
   findPackageInLibrary,
   registerPackageFromComponent,
   runFootprintDRC,
+  savePackageToLibrary,
 } from './utils/packageLibrary';
 import { resolveComponentTaxonomy } from './utils/componentClassifier';
 import { Sidebar, NavTab } from './components/Sidebar';
@@ -59,10 +63,19 @@ import { LandingPageView } from './components/LandingPageView';
 import { WebsiteFooter } from './components/WebsiteFooter';
 import { AiBotModal } from './components/AiBotModal';
 import { ManualCreateComponentModal } from './components/ManualCreateComponentModal';
+import { PcbDesignerModule } from './components/pcbDesigner/PcbDesignerModule';
+import { onAuthStateChanged } from 'firebase/auth';
+import {
+  auth,
+  syncComponentToCloud,
+  syncUserProfileToCloud,
+  subscribeSharedComponents,
+  toFirestoreSafeId,
+} from './firebase';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-export type SiteSection = 'landing' | 'platform' | 'about' | 'chat';
+export type SiteSection = 'landing' | 'platform' | 'about' | 'chat' | 'pcbDesigner';
 
 export default function App() {
   // 1. Persistent State Initialization
@@ -80,8 +93,9 @@ export default function App() {
       const saved = localStorage.getItem('compshare_components');
       if (!saved) return INITIAL_COMPONENTS;
       const parsed: ElectronicComponent[] = JSON.parse(saved);
-      return parsed.map(c => {
+      const mappedList: ElectronicComponent[] = parsed.map(c => {
         const pkgUpper = (c.packageType || '').toUpperCase();
+        const isQfnOrMlf = pkgUpper.includes('QFN') || pkgUpper.includes('MLF');
         const shouldRefreshPads =
           pkgUpper === 'SOIC-8' ||
           pkgUpper === 'SOIC-8N' ||
@@ -105,8 +119,17 @@ export default function App() {
           pkgUpper === 'TSSOP-8' ||
           pkgUpper === 'TSSOP-14' ||
           pkgUpper === 'TSSOP-20' ||
+          pkgUpper.startsWith('QFN-') ||
+          pkgUpper.startsWith('MLF-') ||
           (pkgUpper === 'DIP-8' && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
         const refreshedSpec = shouldRefreshPads ? findPackageInLibrary(pkgUpper) : undefined;
+        const cleanedPins =
+          isQfnOrMlf &&
+          c.pins &&
+          c.pins.length % 4 === 1 &&
+          c.pins[c.pins.length - 1]?.name === 'EP_GND'
+            ? c.pins.slice(0, c.pins.length - 1)
+            : c.pins;
         const normalizedFileName =
           c.fileName && c.fileName.toLowerCase().endsWith('.dpif')
             ? c.fileName.replace(/\.dpif$/i, '.pdif')
@@ -115,6 +138,7 @@ export default function App() {
         return {
           ...c,
           fileName: normalizedFileName,
+          pins: cleanedPins,
           sourceSoftware:
             c.sourceSoftware === 'Neutral Standard (STEP/Gerber)'
               ? 'CompShare Format (.csf)'
@@ -132,6 +156,14 @@ export default function App() {
             : {}),
         };
       });
+      const gndBuiltin = INITIAL_COMPONENTS.find(ic => ic.id === 'comp_gnd_symbol');
+      if (
+        gndBuiltin &&
+        !mappedList.some(c => c.id === 'comp_gnd_symbol' || c.name.trim().toUpperCase() === 'GND')
+      ) {
+        return [...mappedList, gndBuiltin];
+      }
+      return mappedList;
     } catch {
       return INITIAL_COMPONENTS;
     }
@@ -234,6 +266,7 @@ export default function App() {
       size: string;
       sizeBytes: number;
       detectedFormat: CADSoftware;
+      reconvertFrom?: ElectronicComponent;
     }[]
   >([]);
   const [isConverting, setIsConverting] = useState(false);
@@ -266,6 +299,88 @@ export default function App() {
       localStorage.removeItem('compshare_authenticated');
     }
   }, [currentUser.lastLoginTimestamp]);
+
+  // Firebase Auth readiness & automatic sync of local user-created components to Firestore cloud
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, fbUser => {
+      if (!fbUser) return;
+      const resolvedProfile: UserProfile = {
+        ...currentUser,
+        id: fbUser.uid,
+        fullName: fbUser.displayName || currentUser.fullName || 'CompShare Engineer',
+        email: fbUser.email || currentUser.email,
+        avatarUrl: fbUser.photoURL || currentUser.avatarUrl,
+        lastLoginTimestamp: Date.now(),
+        provider: fbUser.providerData.some(p => p.providerId === 'google.com')
+          ? 'google'
+          : 'email',
+      };
+      setCurrentUser(prev => ({
+        ...prev,
+        ...resolvedProfile,
+        role: prev.role,
+      }));
+      setIsAuthenticated(true);
+      localStorage.setItem('compshare_authenticated', 'true');
+      localStorage.setItem('compshare_last_login', Date.now().toString());
+
+      if (fbUser.emailVerified) {
+        void syncUserProfileToCloud(resolvedProfile).catch(err =>
+          console.warn('Cloud profile sync skipped:', err)
+        );
+        const builtinIds = new Set(INITIAL_COMPONENTS.map(ic => ic.id));
+        const localOwned = components.filter(
+          c =>
+            !builtinIds.has(c.id) &&
+            c.id !== 'comp_gnd_symbol' &&
+            (c.ownerId === fbUser.uid || c.ownerId === currentUser.id || c.createdBySoftware)
+        );
+        localOwned.slice(0, 25).forEach(comp => {
+          void syncComponentToCloud(comp).catch(err =>
+            console.warn('Background component cloud sync skipped:', err)
+          );
+        });
+      }
+    });
+    return () => unsubAuth();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Live Cross-Device / Multi-Account Cloud Library Subscription
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = subscribeSharedComponents(cloudItems => {
+        if (!cloudItems || cloudItems.length === 0) return;
+        cloudItems.forEach(item => {
+          if (item.packageSpec) {
+            savePackageToLibrary(item.packageSpec);
+          } else {
+            registerPackageFromComponent(item);
+          }
+        });
+        setComponents(prev => {
+          const map = new Map<string, ElectronicComponent>();
+          prev.forEach(item => map.set(toFirestoreSafeId(item.id), item));
+          cloudItems.forEach(cloudItem => {
+            const key = toFirestoreSafeId(cloudItem.id);
+            const existing = map.get(key);
+            if (!existing || (cloudItem.conversionTimestamp || 0) >= (existing.conversionTimestamp || 0)) {
+              map.set(key, existing ? { ...existing, ...cloudItem } : cloudItem);
+            }
+          });
+          return Array.from(map.values()).sort(
+            (a, b) => (b.conversionTimestamp || 0) - (a.conversionTimestamp || 0)
+          );
+        });
+      });
+    } catch (err) {
+      console.warn('Cloud subscription unavailable:', err);
+    }
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
 
   // Secret passcode trigger in search bar: typing 'compshare.admin' allows admin access
   const handleSearchChange = (val: string) => {
@@ -393,6 +508,44 @@ export default function App() {
     setQueuedFiles(prev => prev.filter(q => q.id !== id));
   };
 
+  // Reconvert an existing library component: paste a cloned .csf snapshot into the 'New' converter queue without altering the original
+  const handleReconvertComponent = (comp: ElectronicComponent) => {
+    const csfContent = buildCompShareFileContent(comp, comp.destinationSoftware || 'CompShare Format (.csf)');
+    const blob = new Blob([csfContent], { type: 'application/json' });
+    const fileName = `${comp.name.replace(/\s+/g, '_')}.csf`;
+    const csfFile = new File([blob], fileName, { type: 'application/json' });
+
+    const queuedEntry = {
+      id: `q_reconv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      file: csfFile,
+      name: fileName,
+      size: formatFileSize(csfFile.size),
+      sizeBytes: csfFile.size,
+      detectedFormat: 'CompShare Format (.csf)' as CADSoftware,
+      reconvertFrom: comp,
+    };
+
+    setQueuedFiles(prev => {
+      const withoutDup = prev.filter(q => q.reconvertFrom?.id !== comp.id);
+      if (withoutDup.length >= 5) {
+        return [queuedEntry, ...withoutDup.slice(0, 4)];
+      }
+      return [queuedEntry, ...withoutDup];
+    });
+
+    if (selectedTargetFormat === comp.destinationSoftware) {
+      const altCad =
+        CAD_SOFTWARE_LIST.find(
+          c => c !== comp.destinationSoftware && c !== 'CompShare Format (.csf)'
+        ) || 'KiCad';
+      setSelectedTargetFormat(altCad);
+    }
+
+    setViewingComponent(null);
+    setCurrentSection('platform');
+    setCurrentTab('new');
+  };
+
   // Trigger Conversion Engine with live percentage progress bar
   const handleTriggerConvert = async () => {
     if (queuedFiles.length === 0) {
@@ -421,6 +574,32 @@ export default function App() {
       const dateStr = new Date(now).toISOString().split('T')[0];
 
       const newConvertedList: ElectronicComponent[] = queuedFiles.map((q, idx) => {
+        if (q.reconvertFrom) {
+          const src = q.reconvertFrom;
+          const targetExt = (CAD_EXTENSIONS[selectedTargetFormat]?.[0] || '.txt').replace(/^\./, '');
+          const reconvObj: ElectronicComponent = {
+            ...src,
+            id: `comp_reconv_${now}_${idx}`,
+            folderName: `${src.name}_Converted`,
+            fileName: `${src.name}.${targetExt}`,
+            origin: `Reconverted from ${src.destinationSoftware || src.sourceSoftware}`,
+            sourceSoftware: 'CompShare Format (.csf)',
+            destinationSoftware: selectedTargetFormat,
+            size: q.size,
+            sizeBytes: q.sizeBytes,
+            type: 'Converted',
+            conversionDate: dateStr,
+            conversionTimestamp: now,
+            ownerId: currentUser.id,
+            ownerName: currentUser.fullName,
+            ercVerified: checkComponents,
+          };
+          const persistedPkg = registerPackageFromComponent(reconvObj);
+          reconvObj.packageSpec = src.packageSpec || persistedPkg;
+          reconvObj.drcReport = reconvObj.packageSpec.drc;
+          return reconvObj;
+        }
+
         const cleanName = q.name.replace(/\.[^/.]+$/, '');
         const upper = cleanName.toUpperCase();
         const pkg = upper.includes('QFN20') || upper.includes('QFN-20')
@@ -482,7 +661,8 @@ export default function App() {
         return compObj;
       });
 
-      const newImportedList: ElectronicComponent[] = queuedFiles.map((q, idx) => {
+      const directUploadQueue = queuedFiles.filter(q => !q.reconvertFrom);
+      const newImportedList: ElectronicComponent[] = directUploadQueue.map((q, idx) => {
         const cleanName = q.name.replace(/\.[^/.]+$/, '');
         const upper = cleanName.toUpperCase();
         const pkg = upper.includes('QFN20') || upper.includes('QFN-20')
@@ -536,6 +716,9 @@ export default function App() {
       });
 
       setComponents(prev => [...newConvertedList, ...newImportedList, ...prev]);
+      [...newConvertedList, ...newImportedList].forEach(c => {
+        void syncComponentToCloud(c).catch(err => console.warn('Cloud sync failed:', err));
+      });
       setStats(prev => ({
         ...prev,
         totalConverted: prev.totalConverted + newConvertedList.length,
@@ -619,6 +802,9 @@ export default function App() {
     });
 
     setComponents(prev => [...newImportedList, ...prev]);
+    newImportedList.forEach(c => {
+      void syncComponentToCloud(c).catch(err => console.warn('Cloud sync failed:', err));
+    });
     setStats(prev => ({
       ...prev,
       totalImported: prev.totalImported + newImportedList.length,
@@ -636,6 +822,7 @@ export default function App() {
 
   const handleSaveManagedComponent = (updated: ElectronicComponent) => {
     setComponents(prev => prev.map(c => (c.id === updated.id ? updated : c)));
+    void syncComponentToCloud(updated).catch(err => console.warn('Cloud update sync failed:', err));
     if (viewingComponent && viewingComponent.id === updated.id) {
       setViewingComponent(updated);
     }
@@ -687,6 +874,20 @@ export default function App() {
     green: 'from-white from-0% via-[#bbf7d0] via-30% to-[#15803d] to-90%',
     brown: 'from-white from-0% via-[#fde68a] via-30% to-[#78350f] to-90%',
   };
+
+  if (currentSection === 'pcbDesigner') {
+    return (
+      <PcbDesignerModule
+        libraryComponents={components}
+        onExitToCompShare={() => setCurrentSection('landing')}
+        onRequestNewComponentInCompShare={() => {
+          setCurrentSection('platform');
+          setCurrentTab('myLibrary');
+          setIsAiBotOpen(true);
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -765,7 +966,7 @@ export default function App() {
 
             <button
               onClick={() => setCurrentSection('chat')}
-              className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                 currentSection === 'chat'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-gray-700 hover:bg-gray-100'
@@ -775,8 +976,16 @@ export default function App() {
               <span>Chat</span>
             </button>
 
+            <button
+              onClick={() => setCurrentSection('pcbDesigner')}
+              className="px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 bg-[#7c4a1d] hover:bg-[#643b16] text-white shadow-xs"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Create PCBs</span>
+            </button>
+
             {currentSection === 'platform' && (
-              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 shadow-2xs">
+              <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300 shadow-2xs whitespace-nowrap shrink-0">
                 <Layers className="w-3.5 h-3.5 text-blue-700" />
                 <span>Converter Platform</span>
               </span>
@@ -887,6 +1096,17 @@ export default function App() {
                   <MessageSquare className="w-4 h-4" />
                   <span>Engineer Community Chat</span>
                 </button>
+
+                <button
+                  onClick={() => {
+                    setCurrentSection('pcbDesigner');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition text-left cursor-pointer bg-[#7c4a1d] hover:bg-[#643b16] text-white"
+                >
+                  <Cpu className="w-4 h-4" />
+                  <span>Create PCBs</span>
+                </button>
               </div>
 
               {/* Account Status / Sign In */}
@@ -915,6 +1135,7 @@ export default function App() {
             <div className="w-full flex-1 flex flex-col overflow-y-auto">
               <LandingPageView
                 onStartConverting={attemptNavigateToPlatform}
+                onCreatePcbs={() => setCurrentSection('pcbDesigner')}
                 onExploreAbout={() => setCurrentSection('about')}
                 onOpenChat={() => setCurrentSection('chat')}
                 stats={stats}
@@ -1161,9 +1382,15 @@ export default function App() {
           availableVariants={getComponentVariantsByName(components, viewingComponent.name)}
           onClose={() => setViewingComponent(null)}
           onEdit={comp => setManagingComponent(comp)}
+          onReconvert={handleReconvertComponent}
           onUpdateComponentDetails={(compId, details) => {
             setComponents(prev =>
-              prev.map(c => (c.id === compId ? { ...c, ...details } : c))
+              prev.map(c => {
+                if (c.id !== compId) return c;
+                const merged = { ...c, ...details };
+                void syncComponentToCloud(merged).catch(err => console.warn('Cloud sync failed:', err));
+                return merged;
+              })
             );
             setViewingComponent(prev => (prev && prev.id === compId ? { ...prev, ...details } : prev));
           }}
@@ -1188,6 +1415,7 @@ export default function App() {
         <AiBotModal
           isOpen={isAiBotOpen}
           onClose={() => setIsAiBotOpen(false)}
+          isAdmin={currentUser.role === 'admin'}
           components={components}
           selectedComponent={
             selectedComponentId ? components.find(c => c.id === selectedComponentId) || null : null
@@ -1195,7 +1423,12 @@ export default function App() {
           onSelectComponent={comp => setSelectedComponentId(comp.id)}
           onUpdateComponentDetails={(compId, details) => {
             setComponents(prev =>
-              prev.map(c => (c.id === compId ? { ...c, ...details } : c))
+              prev.map(c => {
+                if (c.id !== compId) return c;
+                const merged = { ...c, ...details };
+                void syncComponentToCloud(merged).catch(err => console.warn('Cloud sync failed:', err));
+                return merged;
+              })
             );
             if (viewingComponent && viewingComponent.id === compId) {
               setViewingComponent(prev => (prev ? { ...prev, ...details } : null));
@@ -1203,13 +1436,73 @@ export default function App() {
           }}
           onCreateComponent={newComp => {
             const persistedPkg = registerPackageFromComponent(newComp);
+            if (Array.isArray(newComp.availablePackages)) {
+              newComp.availablePackages.forEach(pkg => savePackageToLibrary(pkg));
+            }
             const enrichedComp = {
               ...newComp,
+              ownerId: auth.currentUser?.uid || newComp.ownerId,
+              ownerName: auth.currentUser?.displayName || newComp.ownerName,
               packageSpec: newComp.packageSpec || persistedPkg,
               drcReport: newComp.drcReport || persistedPkg.drc,
             };
-            setComponents(prev => [enrichedComp, ...prev]);
+            setComponents(prev => {
+              const idx = prev.findIndex(
+                c =>
+                  c.name.toUpperCase() === enrichedComp.name.toUpperCase() &&
+                  c.origin === 'CompShare AI Datasheet Builder' &&
+                  (!enrichedComp.datasheetName || c.datasheetName === enrichedComp.datasheetName)
+              );
+              if (idx >= 0) {
+                const updatedComp = { ...enrichedComp, id: prev[idx].id };
+                void syncComponentToCloud(updatedComp).catch(err => console.warn('Cloud sync failed:', err));
+                const updated = [...prev];
+                updated[idx] = updatedComp;
+                return updated;
+              }
+              void syncComponentToCloud(enrichedComp).catch(err => console.warn('Cloud sync failed:', err));
+              return [enrichedComp, ...prev];
+            });
             setSelectedComponentId(enrichedComp.id);
+          }}
+          onCreateComponentsBatch={newComps => {
+            if (!newComps || newComps.length === 0) return;
+            const enrichedList = newComps.map(comp => {
+              const persistedPkg = registerPackageFromComponent(comp);
+              if (Array.isArray(comp.availablePackages)) {
+                comp.availablePackages.forEach(pkg => savePackageToLibrary(pkg));
+              }
+              return {
+                ...comp,
+                ownerId: auth.currentUser?.uid || comp.ownerId,
+                ownerName: auth.currentUser?.displayName || comp.ownerName,
+                packageSpec: comp.packageSpec || persistedPkg,
+                drcReport: comp.drcReport || persistedPkg.drc,
+              };
+            });
+            setComponents(prev => {
+              const next = [...prev];
+              // Prepend in reverse order so enrichedList[0] stays at top
+              for (let i = enrichedList.length - 1; i >= 0; i--) {
+                const item = enrichedList[i];
+                const idx = next.findIndex(
+                  c =>
+                    c.name.toUpperCase() === item.name.toUpperCase() &&
+                    c.origin === 'CompShare AI Datasheet Builder' &&
+                    (!item.datasheetName || c.datasheetName === item.datasheetName)
+                );
+                if (idx >= 0) {
+                  const merged = { ...item, id: next[idx].id };
+                  next[idx] = merged;
+                  void syncComponentToCloud(merged).catch(err => console.warn('Cloud sync failed:', err));
+                } else {
+                  next.unshift(item);
+                  void syncComponentToCloud(item).catch(err => console.warn('Cloud sync failed:', err));
+                }
+              }
+              return next;
+            });
+            setSelectedComponentId(enrichedList[0].id);
           }}
           onOpenManualCreate={() => setIsManualCreateOpen(true)}
         />
@@ -1226,10 +1519,13 @@ export default function App() {
             const persistedPkg = registerPackageFromComponent(newComp);
             const enrichedComp = {
               ...newComp,
+              ownerId: auth.currentUser?.uid || newComp.ownerId,
+              ownerName: auth.currentUser?.displayName || newComp.ownerName,
               packageSpec: newComp.packageSpec || persistedPkg,
               drcReport: newComp.drcReport || persistedPkg.drc,
             };
             setComponents(prev => [enrichedComp, ...prev]);
+            void syncComponentToCloud(enrichedComp).catch(err => console.warn('Cloud sync failed:', err));
             setSelectedComponentId(enrichedComp.id);
           }}
         />

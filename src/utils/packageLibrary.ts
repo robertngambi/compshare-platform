@@ -7,8 +7,9 @@ import {
   StoredPackageDefinition,
 } from '../types';
 
-const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v10';
+const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v11';
 const PACKAGE_LIB_LEGACY_KEYS = [
+  'compshare_backend_package_library_v10',
   'compshare_backend_package_library_v9',
   'compshare_backend_package_library_v8',
   'compshare_backend_package_library_v7',
@@ -61,6 +62,20 @@ export interface ChipInputParams {
   bgaCols?: number;
   bgaRows?: number;
   zigzagPattern?: boolean;
+  /** Depopulated / omitted BGA ball positions indicated by '+', 'x', or empty cell in datasheet ball map */
+  bgaExcludedBalls?: string[];
+  /** True when a quad package has an inner staggered second line of pads positioned in the outer pad gaps (DR-QFN) */
+  hasDualRow?: boolean;
+  /** Optional subset of sides that carry a staggered inner row (defaults to all 4 sides when hasDualRow is true) */
+  dualRowSides?: Array<'left' | 'bottom' | 'right' | 'top'>;
+  /** Radial inward center-to-center distance (eR) from outer pad row to inner staggered pad row in mm */
+  innerRowOffsetMm?: number;
+  /** Inner row center-to-center pitch along side (mm) */
+  innerRowPitchMm?: number;
+  /** Inner row pad length L1 (mm) */
+  innerRowPadLenMm?: number;
+  /** Inner row pad breadth b1 (mm) */
+  innerRowPadBreadthMm?: number;
   /** Custom per-pad geometries for asymmetric / irregular chips (e.g. TPS63070 VQFN-15 power bars) */
   customPads?: PadDefinition[];
   /** True when pads vary in length/shape across pins */
@@ -71,6 +86,75 @@ export interface ChipInputParams {
   formFactor?: ChipFormFactor;
   /** Optional source component name */
   sourceComponent?: string;
+}
+
+const JEDEC_ROW_ALPHABET = 'ABCDEFGHJKLMNPRTUVWY';
+
+export function getBgaRowLabel(rIdx: number): string {
+  if (rIdx < JEDEC_ROW_ALPHABET.length) return JEDEC_ROW_ALPHABET[rIdx];
+  const first =
+    JEDEC_ROW_ALPHABET[Math.floor((rIdx - JEDEC_ROW_ALPHABET.length) / JEDEC_ROW_ALPHABET.length)] || 'A';
+  const second = JEDEC_ROW_ALPHABET[(rIdx - JEDEC_ROW_ALPHABET.length) % JEDEC_ROW_ALPHABET.length];
+  return `${first}${second}`;
+}
+
+/**
+ * Parse excluded/missing BGA ball coordinates from comma/space strings or arrays.
+ * Supports single cells ("A1", "+D4", "xE5") and axis ranges ("D4-D7", "C2-F2").
+ */
+export function parseBgaExcludedBalls(raw: string | string[] | undefined): string[] {
+  if (!raw) return [];
+  const rawTokens = Array.isArray(raw)
+    ? raw
+    : String(raw).split(/[\s,;]+/);
+  const out = new Set<string>();
+
+  const parseCoord = (tok: string): { row: string; col: number } | null => {
+    const clean = tok.trim().toUpperCase().replace(/^[+X*]+/, '');
+    const m = clean.match(/^([A-Z]{1,2})(\d{1,3})$/);
+    if (!m) return null;
+    return { row: m[1], col: parseInt(m[2], 10) };
+  };
+
+  for (const rawTok of rawTokens) {
+    const token = String(rawTok || '').trim().toUpperCase().replace(/^[+X*]+/, '');
+    if (!token) continue;
+    const rangeMatch = token.match(/^([A-Z]{1,2}\d{1,3})[-:]([A-Z]{1,2}\d{1,3})$/);
+    if (rangeMatch) {
+      const a = parseCoord(rangeMatch[1]);
+      const b = parseCoord(rangeMatch[2]);
+      if (a && b) {
+        if (a.row === b.row) {
+          const cMin = Math.min(a.col, b.col);
+          const cMax = Math.max(a.col, b.col);
+          for (let c = cMin; c <= cMax; c++) {
+            out.add(`${a.row}${c}`);
+          }
+          continue;
+        }
+        const rA = JEDEC_ROW_ALPHABET.indexOf(a.row);
+        const rB = JEDEC_ROW_ALPHABET.indexOf(b.row);
+        if (rA >= 0 && rB >= 0) {
+          const rMin = Math.min(rA, rB);
+          const rMax = Math.max(rA, rB);
+          const cMin = Math.min(a.col, b.col);
+          const cMax = Math.max(a.col, b.col);
+          for (let r = rMin; r <= rMax; r++) {
+            for (let c = cMin; c <= cMax; c++) {
+              out.add(`${JEDEC_ROW_ALPHABET[r]}${c}`);
+            }
+          }
+          continue;
+        }
+      }
+    }
+    const single = parseCoord(token);
+    if (single) {
+      out.add(`${single.row}${single.col}`);
+    }
+  }
+
+  return Array.from(out);
 }
 
 export function isQuadPerimeterFamily(family: PackageFamily): boolean {
@@ -112,13 +196,37 @@ export function inferFamilyFromPackageName(pkgName: string): PackageFamily {
  * - Exposed Thermal Pad (D2/E2/W): Gently auto-reduced if needed so perimeter pad clearance stays >= 0.35mm.
  */
 export function computePackageDimensions(params: ChipInputParams): PackageDimensions {
-  const { D, E, H, L, b, e, breadthWidth, gap, C, E2, W, Z, isActualChipDimensions, family, totalPins } = params;
+  const {
+    D,
+    E,
+    H,
+    L,
+    b,
+    e,
+    breadthWidth,
+    gap,
+    C,
+    E2,
+    W,
+    Z,
+    isActualChipDimensions,
+    family,
+    totalPins,
+    hasDualRow,
+    innerRowOffsetMm,
+    innerRowPitchMm,
+    innerRowPadLenMm,
+    innerRowPadBreadthMm,
+  } = params;
 
   const isGrid = isGridArrayFamily(family);
   const isTht = family === 'DIP' || family === 'TO' || family === 'PGA';
+  const isDualQuad = Boolean(hasDualRow && isQuadPerimeterFamily(family));
 
   const pinsPerLine = isQuadPerimeterFamily(family)
-    ? Math.max(2, Math.round(totalPins / 4))
+    ? isDualQuad
+      ? Math.max(2, Math.round(totalPins / 8))
+      : Math.max(2, Math.round(totalPins / 4))
     : Math.max(2, Math.ceil(totalPins / 2));
 
   let centerPitch = e;
@@ -203,20 +311,44 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
       ? Number((D + 0.65 * fpL).toFixed(3))
       : Number((D + 0.5 * fpL).toFixed(3));
 
-  // Auto-reduce exposed thermal pad E2/W slightly if raw datasheet D2/E2 encroaches within 0.35mm of surrounding pads
+  const resolvedInnerPadLen =
+    innerRowPadLenMm !== undefined && innerRowPadLenMm > 0
+      ? Number(innerRowPadLenMm.toFixed(3))
+      : fpL;
+  const resolvedInnerPadBreadth =
+    innerRowPadBreadthMm !== undefined && innerRowPadBreadthMm > 0
+      ? Number(innerRowPadBreadthMm.toFixed(3))
+      : fpB;
+  const minSafeDualRadialOffset = Number(((fpL + resolvedInnerPadLen) / 2 + 0.22).toFixed(3));
+  const resolvedInnerRowOffset = isDualQuad
+    ? innerRowOffsetMm !== undefined && innerRowOffsetMm > 0
+      ? Number(Math.max(minSafeDualRadialOffset, innerRowOffsetMm).toFixed(3))
+      : Math.max(minSafeDualRadialOffset, 0.68)
+    : undefined;
+  const resolvedInnerRowPitch = isDualQuad
+    ? innerRowPitchMm !== undefined && innerRowPitchMm > 0
+      ? Number(innerRowPitchMm.toFixed(3))
+      : Number(centerPitch.toFixed(3))
+    : undefined;
+
+  // Auto-reduce exposed thermal pad E2/W slightly if raw datasheet D2/E2 encroaches within 0.35mm of surrounding pads (or inner staggered row)
   let safeE2 = E2 !== undefined && E2 > 0 ? Number(E2.toFixed(3)) : undefined;
   let safeW = W !== undefined && W > 0 ? Number(W.toFixed(3)) : undefined;
-  if ((family === 'QFN' || family === 'MLF') && (safeE2 !== undefined || safeW !== undefined)) {
+  if ((isQuadPerimeterFamily(family) || family === 'SOIC' || family === 'SOP' || family === 'TSSOP') && (safeE2 !== undefined || safeW !== undefined)) {
     const padCenterHalfX = calculatedC / 2;
     const padCenterHalfY = E / 2 + (padCenterHalfX - D / 2);
-    const innerEdgeX = padCenterHalfX - fpL / 2;
-    const innerEdgeY = padCenterHalfY - fpL / 2;
+    const innerEdgeX = isDualQuad && resolvedInnerRowOffset
+      ? padCenterHalfX - resolvedInnerRowOffset - resolvedInnerPadLen / 2
+      : padCenterHalfX - fpL / 2;
+    const innerEdgeY = isDualQuad && resolvedInnerRowOffset
+      ? padCenterHalfY - resolvedInnerRowOffset - resolvedInnerPadLen / 2
+      : padCenterHalfY - fpL / 2;
     const maxSafeE2 = Number(Math.max(0.5, (innerEdgeX - 0.35) * 2).toFixed(3));
     const maxSafeW = Number(Math.max(0.5, (innerEdgeY - 0.35) * 2).toFixed(3));
     if (safeE2 !== undefined && safeE2 > maxSafeE2) {
       safeE2 = maxSafeE2;
     }
-    if (safeW !== undefined && safeW > maxSafeW) {
+    if (safeW !== undefined && safeW > maxSafeW && isQuadPerimeterFamily(family)) {
       safeW = maxSafeW;
     }
   }
@@ -242,6 +374,11 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
     cornerRadiusRatio: 0.1,
     derivedFromChipDimensions: isActualChipDimensions,
     datasheetViewType: isActualChipDimensions ? 'flipped_chip' : 'real_footprint',
+    dualRow: isDualQuad || undefined,
+    innerRowOffsetMm: resolvedInnerRowOffset,
+    innerRowPitchMm: resolvedInnerRowPitch,
+    innerRowPadLenMm: isDualQuad ? resolvedInnerPadLen : undefined,
+    innerRowPadBreadthMm: isDualQuad ? resolvedInnerPadBreadth : undefined,
   };
 }
 
@@ -252,30 +389,30 @@ export function generatePadsFromSpec(
   family: PackageFamily,
   totalPins: number,
   dims: PackageDimensions,
-  options?: { bgaCols?: number; bgaRows?: number; zigzagPattern?: boolean }
+  options?: {
+    bgaCols?: number;
+    bgaRows?: number;
+    zigzagPattern?: boolean;
+    bgaExcludedBalls?: string[];
+    dualRowSides?: Array<'left' | 'bottom' | 'right' | 'top'>;
+  }
 ): PadDefinition[] {
   const pads: PadDefinition[] = [];
   const cornerRadius = Number((dims.b * dims.cornerRadiusRatio).toFixed(3));
 
   if (family === 'BGA' || family === 'BGA-ZIGZAG' || family === 'PGA') {
-    const inferredSide = Math.max(2, Math.ceil(Math.sqrt(Math.max(4, totalPins))));
+    const excludedSet = new Set(parseBgaExcludedBalls(options?.bgaExcludedBalls));
+    const inferredSide = Math.max(2, Math.ceil(Math.sqrt(Math.max(4, totalPins + excludedSet.size))));
     const cols = options?.bgaCols || (totalPins >= 100 ? 10 : inferredSide);
-    const rows = options?.bgaRows || (totalPins >= 100 ? 12 : Math.ceil(totalPins / cols));
+    const rows = options?.bgaRows || (totalPins >= 100 ? 12 : Math.ceil((totalPins + excludedSet.size) / cols));
     const zigzag = Boolean(options?.zigzagPattern || family === 'BGA-ZIGZAG');
     const isPga = family === 'PGA';
-    const rowAlphabet = 'ABCDEFGHJKLMNPRTUVWY';
-    const getRowLabel = (rIdx: number): string => {
-      if (rIdx < rowAlphabet.length) return rowAlphabet[rIdx];
-      const first = rowAlphabet[Math.floor((rIdx - rowAlphabet.length) / rowAlphabet.length)] || 'A';
-      const second = rowAlphabet[(rIdx - rowAlphabet.length) % rowAlphabet.length];
-      return `${first}${second}`;
-    };
 
     const totalW = (cols - 1) * dims.e;
     const totalH = (rows - 1) * dims.e;
 
     for (let r = 0; r < rows; r++) {
-      const rowChar = getRowLabel(r);
+      const rowChar = getBgaRowLabel(r);
       for (let c = 0; c < cols; c++) {
         if (zigzag) {
           const isBottomRightZone = r >= rows - 4 && c >= cols - 2;
@@ -284,6 +421,10 @@ export function generatePadsFromSpec(
           }
         }
         const pinLabel = `${rowChar}${c + 1}`;
+        // Skip omitted/depopulated BGA positions marked '+', 'x', or blank in datasheet drawings
+        if (excludedSet.has(pinLabel)) {
+          continue;
+        }
         const x = Number((-totalW / 2 + c * dims.e).toFixed(3));
         const y = Number((-totalH / 2 + r * dims.e).toFixed(3));
 
@@ -303,8 +444,12 @@ export function generatePadsFromSpec(
   }
 
   if (isQuadPerimeterFamily(family)) {
-    const basePerSide = Math.floor(totalPins / 4);
-    const rem = totalPins % 4;
+    const normalizedPerimeter =
+      (family === 'QFN' || family === 'MLF') && totalPins % 4 === 1 && totalPins > 8
+        ? totalPins - 1
+        : totalPins;
+    const basePerSide = Math.floor(normalizedPerimeter / 4);
+    const rem = normalizedPerimeter % 4;
     const leftCount = basePerSide + (rem >= 1 ? 1 : 0);
     const bottomCount = basePerSide + (rem >= 2 ? 1 : 0);
     const rightCount = basePerSide + (rem >= 3 ? 1 : 0);
@@ -329,6 +474,132 @@ export function generatePadsFromSpec(
       dims.C && dims.C >= dims.D * 0.75
         ? Number((dims.E / 2 + deltaFromBodyX).toFixed(3))
         : defaultOffsetY;
+
+    if (dims.dualRow) {
+      // Staggered Dual-Row Quad Perimeter (e.g. DR-QFN): inner line sits straight in the outer inter-pad gaps
+      const activeDualSides = new Set<'left' | 'bottom' | 'right' | 'top'>(
+        options?.dualRowSides && options.dualRowSides.length > 0
+          ? options.dualRowSides
+          : ['left', 'bottom', 'right', 'top']
+      );
+      const innerL = dims.innerRowPadLenMm ?? dims.L;
+      const innerB = dims.innerRowPadBreadthMm ?? dims.b;
+      const innerOffset = dims.innerRowOffsetMm ?? Math.max(dims.L + 0.22, 0.68);
+      const innerCornerR = Number((innerB * dims.cornerRadiusRatio).toFixed(3));
+      const innerPitch = dims.innerRowPitchMm ?? dims.e;
+
+      let pinNum = 1;
+      const pushSideStaggered = (side: 'left' | 'bottom' | 'right' | 'top', sideTotal: number) => {
+        if (!activeDualSides.has(side)) {
+          const span = ((sideTotal - 1) * dims.e) / 2;
+          for (let i = 0; i < sideTotal; i++) {
+            const coord =
+              side === 'left'
+                ? -span + i * dims.e
+                : side === 'bottom'
+                ? -span + i * dims.e
+                : side === 'right'
+                ? span - i * dims.e
+                : span - i * dims.e;
+            const isVert = side === 'bottom' || side === 'top';
+            pads.push({
+              number: pinNum++,
+              x: side === 'left' ? -offsetX : side === 'right' ? offsetX : Number(coord.toFixed(3)),
+              y: side === 'bottom' ? offsetY : side === 'top' ? -offsetY : Number(coord.toFixed(3)),
+              width: isVert ? dims.b : dims.L,
+              height: isVert ? dims.L : dims.b,
+              shape: 'rect',
+              type: 'smd',
+              cornerRadius,
+              rowTier: 'outer',
+            });
+          }
+          return;
+        }
+
+        const outerCount = Math.ceil(sideTotal / 2);
+        const innerCount = sideTotal - outerCount;
+        const stepPitch = innerPitch;
+        // Center combined staggered array cleanly around 0 so inner pads always sit centered in outer gaps
+        const baseShift =
+          outerCount === innerCount
+            ? ((outerCount - 0.5) * stepPitch) / 2
+            : ((outerCount - 1) * stepPitch) / 2;
+
+        const isHorizSide = side === 'left' || side === 'right';
+        const dirSign = side === 'left' || side === 'bottom' ? 1 : -1;
+
+        for (let i = 0; i < outerCount; i++) {
+          const alongOuter = dirSign * (-baseShift + i * stepPitch);
+          const outerX =
+            side === 'left' ? -offsetX : side === 'right' ? offsetX : Number(alongOuter.toFixed(3));
+          const outerY =
+            side === 'bottom' ? offsetY : side === 'top' ? -offsetY : Number(alongOuter.toFixed(3));
+
+          pads.push({
+            number: pinNum++,
+            x: outerX,
+            y: outerY,
+            width: isHorizSide ? dims.L : dims.b,
+            height: isHorizSide ? dims.b : dims.L,
+            shape: 'rect',
+            type: 'smd',
+            cornerRadius,
+            rowTier: 'outer',
+          });
+
+          if (i < innerCount) {
+            // Place inner pad halfway between outer[i] and outer[i+1], offset radially inward by eR
+            const alongInner = dirSign * (-baseShift + (i + 0.5) * stepPitch);
+            const innerX =
+              side === 'left'
+                ? Number((-offsetX + innerOffset).toFixed(3))
+                : side === 'right'
+                ? Number((offsetX - innerOffset).toFixed(3))
+                : Number(alongInner.toFixed(3));
+            const innerY =
+              side === 'bottom'
+                ? Number((offsetY - innerOffset).toFixed(3))
+                : side === 'top'
+                ? Number((-offsetY + innerOffset).toFixed(3))
+                : Number(alongInner.toFixed(3));
+
+            pads.push({
+              number: pinNum++,
+              x: innerX,
+              y: innerY,
+              width: isHorizSide ? innerL : innerB,
+              height: isHorizSide ? innerB : innerL,
+              shape: 'rect',
+              type: 'smd',
+              cornerRadius: innerCornerR,
+              rowTier: 'inner',
+            });
+          }
+        }
+      };
+
+      pushSideStaggered('left', leftCount);
+      pushSideStaggered('bottom', bottomCount);
+      pushSideStaggered('right', rightCount);
+      pushSideStaggered('top', topCount);
+
+      if (dims.E2 && dims.W && dims.E2 > 0 && dims.W > 0) {
+        pads.push({
+          number: 'GND',
+          x: 0,
+          y: 0,
+          width: dims.E2,
+          height: dims.W,
+          shape: 'chamfer_rect',
+          type: 'smd',
+          cornerRadius: Number((Math.min(dims.E2, dims.W) * 0.08).toFixed(2)),
+          isThermalPad: true,
+        });
+      }
+
+      return pads;
+    }
 
     const spanOffsetLeft = ((leftCount - 1) * dims.e) / 2;
     const spanOffsetBottom = ((bottomCount - 1) * dims.e) / 2;
@@ -392,8 +663,8 @@ export function generatePadsFromSpec(
       });
     }
 
-    // 5. Center Exposed Thermal / GND Pad (with chamfer pointing to Pin 1 index!)
-    if ((family === 'QFN' || family === 'MLF') && dims.E2 && dims.W) {
+    // 5. Center Exposed Thermal / GND Pad (with Pin 1 corner chamfer index indicator)
+    if (dims.E2 && dims.W && dims.E2 > 0 && dims.W > 0) {
       pads.push({
         number: 'GND',
         x: 0,
@@ -530,6 +801,21 @@ export function generatePadsFromSpec(
       cornerRadius,
     });
   }
+  // Optional Center Exposed Thermal / GND Pad (with Pin 1 corner chamfer) for SOIC-EP / SOP-EP / TSSOP-EP
+  if ((family === 'SOIC' || family === 'SOP' || family === 'TSSOP') && dims.E2 && dims.W && dims.E2 > 0 && dims.W > 0) {
+    pads.push({
+      number: 'GND',
+      x: 0,
+      y: 0,
+      width: dims.E2,
+      height: dims.W,
+      shape: 'chamfer_rect',
+      type: 'smd',
+      cornerRadius: Number((Math.min(dims.E2, dims.W) * 0.08).toFixed(2)),
+      isThermalPad: true,
+    });
+  }
+
   return pads;
 }
 
@@ -539,21 +825,26 @@ export function generatePadsFromSpec(
 export function generateSchematicPinsForPackage(
   family: PackageFamily,
   totalPins: number,
-  customNames?: string[]
+  customNames?: string[],
+  options?: { bgaCols?: number; bgaRows?: number; zigzagPattern?: boolean; bgaExcludedBalls?: string[] }
 ): PinDefinition[] {
   const pins: PinDefinition[] = [];
 
   if (isQuadPerimeterFamily(family)) {
-    const perSide = Math.max(1, Math.round(totalPins / 4));
-    for (let i = 0; i < totalPins; i++) {
-      const sideIdx = Math.floor(i / perSide);
+    const normalizedPerimeter =
+      (family === 'QFN' || family === 'MLF') && totalPins % 4 === 1 && totalPins > 8
+        ? totalPins - 1
+        : totalPins;
+    const perSide = Math.max(1, Math.round(normalizedPerimeter / 4));
+    for (let i = 0; i < normalizedPerimeter; i++) {
+      const sideIdx = Math.min(3, Math.floor(i / perSide));
       const side: PinDefinition['side'] =
         sideIdx === 0 ? 'left' : sideIdx === 1 ? 'bottom' : sideIdx === 2 ? 'right' : 'top';
       const num = i + 1;
       const defaultName =
         num === 1
           ? 'VIN'
-          : num === totalPins
+          : num === normalizedPerimeter
           ? 'GND'
           : num === perSide
           ? 'EN'
@@ -569,34 +860,46 @@ export function generateSchematicPinsForPackage(
         side,
       });
     }
-    if (family === 'QFN' || family === 'MLF') {
-      pins.push({
-        number: totalPins + 1,
-        name: 'EP_GND',
-        type: 'power',
-        side: 'bottom',
-      });
-    }
     return pins;
   }
 
   if (isGridArrayFamily(family)) {
-    const sampleCount = Math.min(totalPins, 24);
-    const colLetters = 'ABCDEFGHJKLM';
-    for (let i = 0; i < sampleCount; i++) {
-      const col = colLetters[i % 10];
-      const row = Math.floor(i / 10) + 1;
-      const pinNum = `${col}${row}`;
+    const excludedSet = new Set(parseBgaExcludedBalls(options?.bgaExcludedBalls));
+    const inferredSide = Math.max(2, Math.ceil(Math.sqrt(Math.max(4, totalPins + excludedSet.size))));
+    const cols = options?.bgaCols || (totalPins >= 100 ? 10 : inferredSide);
+    const rows = options?.bgaRows || (totalPins >= 100 ? 12 : Math.ceil((totalPins + excludedSet.size) / cols));
+    const zigzag = Boolean(options?.zigzagPattern || family === 'BGA-ZIGZAG');
+
+    const labels: string[] = [];
+    for (let r = 0; r < rows; r++) {
+      const rowChar = getBgaRowLabel(r);
+      for (let c = 0; c < cols; c++) {
+        if (zigzag) {
+          const isBottomRightZone = r >= rows - 4 && c >= cols - 2;
+          if (isBottomRightZone && (r + c) % 2 === 1) {
+            continue;
+          }
+        }
+        const pinLabel = `${rowChar}${c + 1}`;
+        if (excludedSet.has(pinLabel)) {
+          continue;
+        }
+        labels.push(pinLabel);
+      }
+    }
+
+    const half = Math.ceil(labels.length / 2);
+    labels.forEach((pinNum, i) => {
       const pinName =
         customNames?.[i] ||
-        (i === 0 ? 'VDD_CORE' : i === 1 ? 'GND' : i < sampleCount / 2 ? `GPIO_${pinNum}` : `SER_${pinNum}`);
+        (i === 0 ? 'VDD_CORE' : i === 1 ? 'GND' : i < half ? `GPIO_${pinNum}` : `SER_${pinNum}`);
       pins.push({
         number: pinNum,
         name: pinName,
-        type: i < 2 ? 'power' : i < sampleCount / 2 ? 'input' : 'bidirectional',
-        side: i < sampleCount / 2 ? 'left' : 'right',
+        type: i < 2 ? 'power' : i < half ? 'input' : 'bidirectional',
+        side: i < half ? 'left' : 'right',
       });
-    }
+    });
     return pins;
   }
 
@@ -741,11 +1044,11 @@ export function runFootprintDRC(
     }
   }
 
-  // 65/35% to 50/50% Rule Check: pads on quad perimeter packages must reach chip pins cleanly
-  // Skip uniform perimeter ratio check on asymmetric custom-pad packages (e.g. TPS63070 VQFN-15)
+  // 65/35% to 50/50% Rule Check: outer perimeter pads on quad packages must reach chip pins cleanly
+  // Skip check for inner staggered row (rowTier === 'inner') and asymmetric custom-pad packages
   let protrusionPct: number | undefined = undefined;
   if (isQuadPerimeterFamily(family) && !irregularContext?.hasIrregularPads) {
-    const outerPads = pads.filter(p => !p.isThermalPad);
+    const outerPads = pads.filter(p => !p.isThermalPad && p.rowTier !== 'inner');
     if (outerPads.length > 0 && dims.L > 0) {
       const horizPads = outerPads.filter(p => p.width >= p.height);
       const vertPads = outerPads.filter(p => p.height > p.width);
@@ -879,7 +1182,9 @@ export function computeSuggestedDrcFix(params: ChipInputParams): {
     const curDims = computePackageDimensions(next);
     const lengthScale = next.isActualChipDimensions ? 1 / 0.65 : 1.0;
     let fpL = curDims.L;
-    const perSide = Math.max(1, Math.ceil(next.totalPins / 4));
+    const perSide = next.hasDualRow
+      ? Math.max(2, Math.ceil(next.totalPins / 8))
+      : Math.max(1, Math.ceil(next.totalPins / 4));
     const sideHalfSpan = ((perSide - 1) * next.e) / 2 + curDims.b / 2;
     const minDim = Math.min(next.D, next.E);
 
@@ -947,9 +1252,19 @@ export function computeSuggestedDrcFix(params: ChipInputParams): {
         changes.push(`Pulled pads onto chip edge (C=${maxAllowedC}mm, 50% on chip / 50% outside)`);
       }
 
+      if (next.hasDualRow) {
+        const minSafeOff = Number((((updatedDims.L + (updatedDims.innerRowPadLenMm ?? updatedDims.L)) / 2) + 0.24).toFixed(3));
+        if (!next.innerRowOffsetMm || next.innerRowOffsetMm < minSafeOff) {
+          next.innerRowOffsetMm = minSafeOff;
+          changes.push(`Adjusted staggered inner-row offset eR to ${minSafeOff}mm to clear outer row`);
+        }
+      }
+
       if (next.E2 || next.W) {
-        const innerEdgeX = next.C / 2 - updatedDims.L / 2;
-        const innerEdgeY = (next.E / 2 + (next.C / 2 - next.D / 2)) - updatedDims.L / 2;
+        const innerLen = updatedDims.innerRowPadLenMm ?? updatedDims.L;
+        const innerOff = next.hasDualRow ? (next.innerRowOffsetMm ?? (updatedDims.L + 0.25)) : 0;
+        const innerEdgeX = next.C / 2 - (next.hasDualRow ? innerOff + innerLen / 2 : updatedDims.L / 2);
+        const innerEdgeY = (next.E / 2 + (next.C / 2 - next.D / 2)) - (next.hasDualRow ? innerOff + innerLen / 2 : updatedDims.L / 2);
         const maxE2 = Number(Math.max(0.5, (innerEdgeX - 0.35) * 2).toFixed(3));
         const maxW = Number(Math.max(0.5, (innerEdgeY - 0.35) * 2).toFixed(3));
         if (next.E2 && next.E2 > maxE2) {
@@ -1092,6 +1407,52 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       W: 2.1,
       isActualChipDimensions: true,
       sourceComponent: 'ATMEGA_QFN16',
+    },
+    {
+      // Dual-Row Staggered QFN-64 (DR-QFN-64): inner pad row sits directly in outer inter-pad gaps
+      packageName: 'DR-QFN-64',
+      family: 'QFN',
+      totalPins: 64,
+      D: 7.0,
+      E: 7.0,
+      H: 0.85,
+      L: 0.44,
+      b: 0.24,
+      e: 0.6,
+      gap: 0.36,
+      C: 6.84,
+      E2: 3.5,
+      W: 3.5,
+      hasDualRow: true,
+      dualRowSides: ['left', 'bottom', 'right', 'top'],
+      innerRowOffsetMm: 0.72,
+      innerRowPadLenMm: 0.44,
+      innerRowPadBreadthMm: 0.24,
+      isActualChipDimensions: false,
+      sourceComponent: 'DR_QFN64_TEMPLATE',
+    },
+    {
+      // Dual-Row Staggered QFN-108 matching datasheet dual-row layout with Pin 1 corner chamfer GND pad
+      packageName: 'DR-QFN-108',
+      family: 'QFN',
+      totalPins: 108,
+      D: 9.0,
+      E: 9.0,
+      H: 0.85,
+      L: 0.42,
+      b: 0.22,
+      e: 0.5,
+      gap: 0.28,
+      C: 8.84,
+      E2: 5.3,
+      W: 5.3,
+      hasDualRow: true,
+      dualRowSides: ['left', 'bottom', 'right', 'top'],
+      innerRowOffsetMm: 0.68,
+      innerRowPadLenMm: 0.42,
+      innerRowPadBreadthMm: 0.22,
+      isActualChipDimensions: false,
+      sourceComponent: 'DR_QFN108_TEMPLATE',
     },
     {
       packageName: 'MLF-20',
@@ -2021,7 +2382,43 @@ export function buildSpecFromPackageName(
       ? 64
       : 16;
 
+  const isDualRowPkg = /^(?:DR[-_]?QFN|DUAL[-_]?QFN)/i.test(upper);
   if (family === 'QFN' || family === 'MLF') {
+    if (isDualRowPkg) {
+      const perSideTotal = Math.max(4, Math.ceil(totalPins / 4));
+      const outerPerSide = Math.ceil(perSideTotal / 2);
+      const e = 0.5;
+      const b = 0.22;
+      const L = 0.42;
+      const innerOff = 0.68;
+      const sideHalfSpan = ((outerPerSide - 0.5) * e) / 2 + 0.16;
+      const minBody = Math.ceil((2 * (sideHalfSpan + 0.25 + innerOff + L / 2)) * 2) / 2;
+      const D = Math.max(7.0, minBody);
+      const C = Number((D - 0.16).toFixed(2));
+      const thermal = Number(Math.max(1.2, C - 2 * (innerOff + L / 2) - 0.8).toFixed(1));
+      return {
+        packageName: upper,
+        family,
+        totalPins,
+        D,
+        E: D,
+        H: 0.85,
+        L,
+        b,
+        e,
+        C,
+        E2: thermal,
+        W: thermal,
+        hasDualRow: true,
+        dualRowSides: ['left', 'bottom', 'right', 'top'],
+        innerRowOffsetMm: innerOff,
+        innerRowPadLenMm: L,
+        innerRowPadBreadthMm: b,
+        isActualChipDimensions: false,
+        sourceComponent,
+      };
+    }
+
     const perSide = Math.max(2, Math.ceil(totalPins / 4));
     const e = totalPins >= 48 ? 0.5 : 0.5;
     const b = 0.25;
@@ -2323,6 +2720,7 @@ export function createPackageDefinition(
   persistToBackend = true
 ): StoredPackageDefinition {
   const dimensions = computePackageDimensions(params);
+  const excludedBalls = parseBgaExcludedBalls(params.bgaExcludedBalls);
   const hasCustomPads = Boolean(params.customPads && params.customPads.length >= 2);
   const pads = hasCustomPads
     ? params.customPads!.map(p => ({ ...p }))
@@ -2330,6 +2728,8 @@ export function createPackageDefinition(
         bgaCols: params.bgaCols,
         bgaRows: params.bgaRows,
         zigzagPattern: params.zigzagPattern,
+        bgaExcludedBalls: excludedBalls,
+        dualRowSides: params.dualRowSides,
       });
   const isIrregular = Boolean(params.hasIrregularPads || hasCustomPads);
   const drc = runFootprintDRC(params.family, dimensions, pads, {
@@ -2354,6 +2754,9 @@ export function createPackageDefinition(
     bgaCols: params.bgaCols,
     bgaRows: params.bgaRows,
     zigzagPattern: params.zigzagPattern,
+    bgaExcludedBalls: excludedBalls.length > 0 ? excludedBalls : undefined,
+    hasDualRow: Boolean(params.hasDualRow || dimensions.dualRow),
+    dualRowSides: params.dualRowSides,
     hasIrregularPads: isIrregular,
     irregularPadWarning: params.irregularPadWarning || drc.irregularPadWarning,
     formFactor: params.formFactor,

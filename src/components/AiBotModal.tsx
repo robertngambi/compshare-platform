@@ -22,6 +22,10 @@ import {
   Search,
   Ruler,
   Wrench,
+  Grid,
+  Plus,
+  Trash2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   ChipFormFactor,
@@ -35,8 +39,11 @@ import {
   generateDetailsFromDatasheet,
   scanDatasheetForComponentCreation,
   normalizePinSides,
+  extractReadableTextFromPdfBytes,
+  isMeaninglessDatasheetFilename,
   ExtractedDetails,
   DatasheetComponentAnalysis,
+  DiscoveredDatasheetComponent,
 } from '../utils/aiDatasheetBot';
 import {
   ChipInputParams,
@@ -44,23 +51,30 @@ import {
   createPackageDefinition,
   findPackageInLibrary,
   generateSchematicPinsForPackage,
+  getBgaRowLabel,
   getPackageLibrary,
+  isGridArrayFamily,
+  isQuadPerimeterFamily,
   PackageFamily,
+  parseBgaExcludedBalls,
   savePackageToLibrary,
 } from '../utils/packageLibrary';
 import { resolveComponentTaxonomy } from '../utils/componentClassifier';
 import { SchematicSymbolViewer } from './SchematicSymbolViewer';
+import { WiredSchematicViewer } from './WiredSchematicViewer';
 import { FootprintViewer } from './FootprintViewer';
 import { ThreeDModelViewer } from './ThreeDModelViewer';
 
 interface AiBotModalProps {
   isOpen: boolean;
   onClose: () => void;
+  isAdmin?: boolean;
   components: ElectronicComponent[];
   selectedComponent?: ElectronicComponent | null;
   onSelectComponent?: (comp: ElectronicComponent) => void;
   onUpdateComponentDetails?: (componentId: string, details: Partial<ElectronicComponent>) => void;
   onCreateComponent?: (newComp: ElectronicComponent) => void;
+  onCreateComponentsBatch?: (newComps: ElectronicComponent[]) => void;
   onOpenManualCreate?: () => void;
 }
 
@@ -69,14 +83,18 @@ type BotMode = 'about' | 'schematic' | 'create';
 export const AiBotModal: React.FC<AiBotModalProps> = ({
   isOpen,
   onClose,
+  isAdmin = false,
   components,
   selectedComponent,
   onUpdateComponentDetails,
   onCreateComponent,
+  onCreateComponentsBatch,
   onOpenManualCreate,
 }) => {
   const [activeTab, setActiveTab] = useState<BotMode>('about');
-  const [createSubMode, setCreateSubMode] = useState<'chooser' | 'ai_bot'>('chooser');
+  const [createSubMode, setCreateSubMode] = useState<'chooser' | 'ai_bot' | 'search_by_name'>('chooser');
+  const [searchByNameQuery, setSearchByNameQuery] = useState<string>('');
+  const [searchByNameError, setSearchByNameError] = useState<string | null>(null);
 
   const fallbackComp = selectedComponent || null;
 
@@ -130,10 +148,18 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
   const [createTargetCad, setCreateTargetCad] = useState<CADSoftware>('KiCad');
   const [loadedFromBackendLib, setLoadedFromBackendLib] = useState<boolean>(false);
   const [creationSuccessNote, setCreationSuccessNote] = useState<string | null>(null);
+  const [showPadPlacementEditor, setShowPadPlacementEditor] = useState<boolean>(false);
+  const [bgaExcludedInput, setBgaExcludedInput] = useState<string>('');
+  const [discoveredComponents, setDiscoveredComponents] = useState<DiscoveredDatasheetComponent[]>([]);
+  const [autoSavedBatchInfo, setAutoSavedBatchInfo] = useState<{
+    count: number;
+    pkgCount: number;
+    names: string[];
+  } | null>(null);
 
-  // Sync initial specs locally ONLY when user explicitly selected a library component and no custom datasheet is uploaded
+  // Sync initial specs locally ONLY when user explicitly selected a library component and no custom datasheet/scan is active
   useEffect(() => {
-    if (!hasUploadedDatasheet) {
+    if (!hasUploadedDatasheet && !datasheetAnalysis) {
       if (fallbackComp) {
         const dsName = fallbackComp.datasheetName || `${fallbackComp.name}_Datasheet.pdf`;
         const tax = resolveComponentTaxonomy(fallbackComp);
@@ -168,18 +194,23 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
       activeTab === 'create' &&
       createSubMode === 'ai_bot' &&
       hasUploadedDatasheet &&
+      !isScanningDatasheet &&
       !datasheetAnalysis &&
       !scanError
     ) {
+      const fileBase = localDatasheetName.replace(/\.[^.]+$/, '');
+      const targetHint =
+        createPartName.trim() ||
+        (isMeaninglessDatasheetFilename(fileBase) ? '' : fileBase);
       handleScanDatasheet(
-        createPartName || localDatasheetName.replace(/\.[^.]+$/, ''),
+        targetHint,
         localDatasheetName,
         rawDatasheetText,
         true,
         datasheetFileData
       );
     }
-  }, [activeTab, createSubMode, hasUploadedDatasheet]);
+  }, [activeTab, createSubMode, hasUploadedDatasheet, isScanningDatasheet]);
 
   // Live parametric package definition & DRC computed from activePackageInput
   const livePackageDef: StoredPackageDefinition = useMemo(() => {
@@ -188,18 +219,27 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
 
   // Live preview ElectronicComponent passed to SchematicSymbolViewer, FootprintViewer & ThreeDModelViewer
   const livePreviewComponent: ElectronicComponent = useMemo(() => {
-    const fileDerived = localDatasheetName
+    const fileDerivedRaw = localDatasheetName
       ? localDatasheetName.replace(/\.[^.]+$/, '').replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '').trim()
       : '';
+    const fileDerived =
+      fileDerivedRaw && !isMeaninglessDatasheetFilename(fileDerivedRaw) ? fileDerivedRaw : '';
     const partName = (
       createPartName.trim() ||
       datasheetAnalysis?.partName ||
-      (hasUploadedDatasheet ? fileDerived : 'NEW_COMPONENT')
+      (hasUploadedDatasheet
+        ? fileDerived || (isScanningDatasheet ? 'SCANNING_DATASHEET' : 'EXTRACTED_COMPONENT')
+        : 'NEW_COMPONENT')
     ).toUpperCase();
     const pinsToUse =
       customPins.length > 0
         ? customPins
-        : generateSchematicPinsForPackage(activePackageInput.family, activePackageInput.totalPins);
+        : generateSchematicPinsForPackage(activePackageInput.family, activePackageInput.totalPins, undefined, {
+            bgaCols: activePackageInput.bgaCols,
+            bgaRows: activePackageInput.bgaRows,
+            zigzagPattern: activePackageInput.zigzagPattern,
+            bgaExcludedBalls: activePackageInput.bgaExcludedBalls,
+          });
 
     const resolvedTax = resolveComponentTaxonomy({
       name: partName,
@@ -240,6 +280,7 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         `Parametric ${activePackageInput.packageName} component built from datasheet dimensions.`,
       applicationNotes: datasheetAnalysis?.applicationNotes || '',
       datasheetName: localDatasheetName,
+      datasheetUrl: datasheetAnalysis?.datasheetUrl,
       packageType: activePackageInput.packageName,
       packageSpec: livePackageDef,
       pins: pinsToUse,
@@ -365,25 +406,267 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
   // All hooks above! Early return is safe here.
   if (!isOpen) return null;
 
+  // Build a complete library-ready ElectronicComponent from a discovered datasheet component entry
+  function buildComponentFromDiscovered(
+    dc: DiscoveredDatasheetComponent,
+    dsName: string,
+    targetCad: CADSoftware,
+    idxOffset = 0
+  ): { component: ElectronicComponent; savedPkgNames: string[] } {
+    const cleanPartName = (dc.partName || 'NEW_COMPONENT').toUpperCase();
+    const pkgDefs: StoredPackageDefinition[] = [];
+    const seenPkg = new Set<string>();
+
+    (dc.packageOptions || []).forEach(opt => {
+      const key = opt.packageName.toUpperCase();
+      if (seenPkg.has(key)) return;
+      seenPkg.add(key);
+      const def = createPackageDefinition(
+        {
+          ...opt,
+          formFactor: opt.formFactor || dc.formFactor,
+          sourceComponent: cleanPartName,
+        },
+        true
+      );
+      savePackageToLibrary(def);
+      pkgDefs.push(def);
+    });
+
+    if (pkgDefs.length === 0) {
+      const fallbackDef = createPackageDefinition(
+        {
+          ...activePackageInput,
+          formFactor: dc.formFactor || formFactor,
+          sourceComponent: cleanPartName,
+        },
+        true
+      );
+      savePackageToLibrary(fallbackDef);
+      pkgDefs.push(fallbackDef);
+    }
+
+    const primaryPkg = pkgDefs[0];
+    const finalTax = resolveComponentTaxonomy({
+      name: cleanPartName,
+      packageType: primaryPkg.packageName,
+      manufacturer: dc.manufacturer,
+      category: dc.category,
+      subCategory: dc.subCategory,
+      description: dc.description,
+      applicationNotes: dc.applicationNotes,
+      formFactor: dc.formFactor !== 'standard_ic' ? dc.formFactor : primaryPkg.formFactor,
+      isCpuOrX64: dc.isCpuOrX64,
+    });
+
+    const pinsToUse =
+      dc.pins && dc.pins.length > 0
+        ? normalizePinSides(dc.pins, primaryPkg.family)
+        : generateSchematicPinsForPackage(primaryPkg.family, primaryPkg.totalPins, undefined, {
+            bgaCols: primaryPkg.bgaCols,
+            bgaRows: primaryPkg.bgaRows,
+            zigzagPattern: primaryPkg.zigzagPattern,
+            bgaExcludedBalls: primaryPkg.bgaExcludedBalls,
+          });
+
+    const ts = Date.now() + idxOffset;
+    const comp: ElectronicComponent = {
+      id: `comp_newborn_${ts}_${cleanPartName.replace(/[^A-Z0-9]+/gi, '_')}`,
+      name: cleanPartName,
+      folderName: `${cleanPartName}_EDA_LIB`,
+      fileName: `${cleanPartName}.${(CAD_EXTENSIONS[targetCad]?.[0] || '.txt').replace(/^\./, '')}`,
+      origin: 'CompShare AI Datasheet Builder',
+      createdBySoftware: true,
+      manufacturer: finalTax.manufacturer,
+      category: finalTax.category,
+      subCategory: finalTax.subCategory,
+      formFactor: dc.formFactor || finalTax.formFactor,
+      isCpuOrX64: dc.isCpuOrX64 || finalTax.isCpuOrX64,
+      appearance3d: dc.appearance3d,
+      mountType: primaryPkg.mountType,
+      sourceSoftware: 'CompShare Format (.csf)',
+      destinationSoftware: targetCad,
+      size: `${(180 + primaryPkg.totalPins * 3.4).toFixed(1)}K`,
+      sizeBytes: Math.floor((180 + primaryPkg.totalPins * 3.4) * 1024),
+      type: 'Converted',
+      conversionDate: new Date().toISOString().split('T')[0],
+      conversionTimestamp: ts,
+      ownerId: activeComp?.ownerId || 'usr_default',
+      ownerName: activeComp?.ownerName || 'Engineer',
+      packageType: primaryPkg.packageName,
+      packageSpec: primaryPkg,
+      availablePackages: pkgDefs,
+      description: dc.description || `${cleanPartName} (${primaryPkg.packageName}, ${primaryPkg.mountType})`,
+      applicationNotes: dc.applicationNotes || `${primaryPkg.packageName} • ${targetCad}`,
+      datasheetName: dsName,
+      datasheetUrl: datasheetAnalysis?.datasheetUrl,
+      pins: pinsToUse,
+      pads: primaryPkg.pads,
+      ercVerified: primaryPkg.drc.passed,
+      drcReport: primaryPkg.drc,
+    };
+
+    return {
+      component: comp,
+      savedPkgNames: pkgDefs.map(p => p.packageName),
+    };
+  }
+
+  // Switch active UI view to any component discovered in a multi-component datasheet
+  function selectDiscoveredComponent(dc: DiscoveredDatasheetComponent) {
+    setCreatePartName(dc.partName);
+    if (dc.manufacturer && dc.manufacturer !== 'Unknown Manufacturer') {
+      setManufacturer(dc.manufacturer);
+    }
+    setCategory(dc.category);
+    setSubCategory(dc.subCategory);
+    setFormFactor(dc.formFactor);
+    setIsCpuOrX64(Boolean(dc.isCpuOrX64));
+    setMountType(dc.mountType);
+    setCreationSuccessNote(null);
+
+    const refreshedPkgs = (dc.packageOptions || []).map(opt => ({
+      ...opt,
+      savedInLibrary: Boolean(findPackageInLibrary(opt.packageName)) || opt.savedInLibrary,
+    }));
+    setCandidatePackages(refreshedPkgs);
+
+    setExtractedSpecs(prev => ({
+      description: dc.description || prev?.description || '',
+      applicationNotes: dc.applicationNotes || prev?.applicationNotes || '',
+      manufacturer: dc.manufacturer,
+      category: dc.category,
+      subCategory: dc.subCategory,
+      formFactor: dc.formFactor,
+      isCpuOrX64: dc.isCpuOrX64,
+      mountType: dc.mountType,
+      packageType: refreshedPkgs[0]?.packageName || prev?.packageType,
+      voltageRange: dc.voltageRange || prev?.voltageRange,
+      maxCurrent: dc.maxCurrent || prev?.maxCurrent,
+      operatingTemp: dc.operatingTemp || prev?.operatingTemp,
+    }));
+
+    setDatasheetAnalysis(prev =>
+      prev
+        ? {
+            ...prev,
+            partName: dc.partName,
+            manufacturer: dc.manufacturer,
+            category: dc.category,
+            subCategory: dc.subCategory,
+            formFactor: dc.formFactor,
+            isCpuOrX64: dc.isCpuOrX64,
+            appearance3d: dc.appearance3d,
+            mountType: dc.mountType,
+            description: dc.description,
+            applicationNotes: dc.applicationNotes,
+            voltageRange: dc.voltageRange,
+            maxCurrent: dc.maxCurrent,
+            operatingTemp: dc.operatingTemp,
+            totalPins: dc.totalPins,
+            pins: dc.pins,
+            packageOptions: refreshedPkgs,
+          }
+        : null
+    );
+
+    if (refreshedPkgs.length > 0) {
+      selectPackageOption(refreshedPkgs[0], dc.pins);
+    } else if (dc.pins && dc.pins.length > 0) {
+      setCustomPins(normalizePinSides(dc.pins, activePackageInput.family));
+    }
+  }
+
   // Handle scanning uploaded datasheet + web knowledge
   async function handleScanDatasheet(
     targetName: string,
     dsName: string,
     rawText?: string,
     forceReplacePartName = false,
-    fileDataOverride?: { base64?: string; mimeType?: string }
+    fileDataOverride?: { base64?: string; mimeType?: string },
+    findAllPackages = false
   ) {
     setIsScanningDatasheet(true);
     setScanError(null);
+    setAutoSavedBatchInfo(null);
     try {
       const analysis = await scanDatasheetForComponentCreation(
         targetName,
         dsName,
         rawText,
-        fileDataOverride ?? datasheetFileData
+        fileDataOverride ?? datasheetFileData,
+        findAllPackages ? { findAllPackages: true } : undefined
       );
       setDatasheetAnalysis(analysis);
-      setCandidatePackages(analysis.packageOptions);
+
+      const foundComps: DiscoveredDatasheetComponent[] =
+        analysis.discoveredComponents && analysis.discoveredComponents.length > 0
+          ? analysis.discoveredComponents
+          : [
+              {
+                partName: analysis.partName,
+                manufacturer: analysis.manufacturer,
+                category: analysis.category,
+                subCategory: analysis.subCategory,
+                formFactor: analysis.formFactor,
+                isCpuOrX64: analysis.isCpuOrX64,
+                appearance3d: analysis.appearance3d,
+                mountType: analysis.mountType,
+                description: analysis.description,
+                applicationNotes: analysis.applicationNotes,
+                voltageRange: analysis.voltageRange,
+                maxCurrent: analysis.maxCurrent,
+                operatingTemp: analysis.operatingTemp,
+                totalPins: analysis.totalPins,
+                pins: analysis.pins,
+                packageOptions: analysis.packageOptions,
+              },
+            ];
+
+      // Persist ALL discovered packages/footprints across every component in the datasheet
+      const savedPkgNameSet = new Set<string>();
+      const builtComponents: ElectronicComponent[] = [];
+      foundComps.forEach((dc, idx) => {
+        const { component, savedPkgNames } = buildComponentFromDiscovered(
+          dc,
+          dsName || localDatasheetName,
+          createTargetCad,
+          idx
+        );
+        savedPkgNames.forEach(n => savedPkgNameSet.add(n));
+        builtComponents.push(component);
+      });
+      setSavedPackagesCount(getPackageLibrary().length);
+
+      // Refresh savedInLibrary flags on discovered components and candidatePackages
+      const syncedFoundComps = foundComps.map(dc => ({
+        ...dc,
+        packageOptions: dc.packageOptions.map(opt => ({
+          ...opt,
+          savedInLibrary: true,
+        })),
+      }));
+      setDiscoveredComponents(syncedFoundComps);
+
+      const primaryCandidatePkgs =
+        syncedFoundComps[0]?.packageOptions && syncedFoundComps[0].packageOptions.length > 0
+          ? syncedFoundComps[0].packageOptions
+          : analysis.packageOptions.map(opt => ({ ...opt, savedInLibrary: true }));
+      setCandidatePackages(primaryCandidatePkgs);
+
+      // When multiple components are found in a datasheet, automatically create ALL of them in the library
+      if (syncedFoundComps.length > 1 && builtComponents.length > 1) {
+        if (onCreateComponentsBatch) {
+          onCreateComponentsBatch(builtComponents);
+        } else if (onCreateComponent) {
+          builtComponents.forEach(comp => onCreateComponent(comp));
+        }
+        setAutoSavedBatchInfo({
+          count: builtComponents.length,
+          pkgCount: savedPkgNameSet.size,
+          names: builtComponents.map(c => c.name),
+        });
+      }
 
       if (!analysis.scanSucceeded && analysis.geminiError) {
         setScanError(analysis.geminiError);
@@ -391,7 +674,12 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
 
       if (
         analysis.partName &&
-        (forceReplacePartName || analysis.scanSource === 'gemini_web_pdf' || !createPartName.trim())
+        (forceReplacePartName ||
+          analysis.scanSource === 'gemini_web_pdf' ||
+          analysis.nameSource === 'datasheet_text' ||
+          analysis.nameSource === 'predicted_from_context' ||
+          !createPartName.trim() ||
+          isMeaninglessDatasheetFilename(createPartName))
       ) {
         setCreatePartName(analysis.partName);
       }
@@ -421,8 +709,8 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         }));
       }
 
-      if (analysis.packageOptions.length > 0) {
-        selectPackageOption(analysis.packageOptions[0], analysis.pins);
+      if (primaryCandidatePkgs.length > 0) {
+        selectPackageOption(primaryCandidatePkgs[0], analysis.pins);
       }
       return analysis;
     } finally {
@@ -456,12 +744,20 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         bgaCols: saved.bgaCols,
         bgaRows: saved.bgaRows,
         zigzagPattern: saved.zigzagPattern,
+        bgaExcludedBalls: saved.bgaExcludedBalls,
+        hasDualRow: saved.hasDualRow,
+        dualRowSides: saved.dualRowSides,
+        innerRowOffsetMm: saved.dimensions.innerRowOffsetMm,
+        innerRowPitchMm: saved.dimensions.innerRowPitchMm,
+        innerRowPadLenMm: saved.dimensions.innerRowPadLenMm,
+        innerRowPadBreadthMm: saved.dimensions.innerRowPadBreadthMm,
         customPads: saved.hasIrregularPads ? saved.pads : undefined,
         hasIrregularPads: saved.hasIrregularPads,
         irregularPadWarning: saved.irregularPadWarning,
         formFactor: option.formFactor || saved.formFactor,
         isActualChipDimensions: false, // already saved as footprint dimensions
       });
+      setBgaExcludedInput((saved.bgaExcludedBalls || []).join(', '));
       if (option.formFactor || saved.formFactor) {
         setFormFactor(option.formFactor || saved.formFactor!);
       }
@@ -469,6 +765,7 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
     } else {
       setLoadedFromBackendLib(false);
       setActivePackageInput(option);
+      setBgaExcludedInput((option.bgaExcludedBalls || []).join(', '));
       if (option.formFactor) {
         setFormFactor(option.formFactor);
       }
@@ -483,7 +780,12 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
 
     const pins = extractedPinsOverride && extractedPinsOverride.length >= 3
       ? normalizePinSides(extractedPinsOverride, option.family)
-      : generateSchematicPinsForPackage(option.family, option.totalPins);
+      : generateSchematicPinsForPackage(option.family, option.totalPins, undefined, {
+          bgaCols: option.bgaCols,
+          bgaRows: option.bgaRows,
+          zigzagPattern: option.zigzagPattern,
+          bgaExcludedBalls: option.bgaExcludedBalls,
+        });
     setCustomPins(pins);
   }
 
@@ -497,13 +799,16 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         .replace(/\.[^.]+$/, '')
         .replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '')
         .trim() || file.name.replace(/\.[^.]+$/, '');
-    const upperBase = cleanBase.toUpperCase();
+    const isGenericFilename = isMeaninglessDatasheetFilename(cleanBase);
+    const upperBase = isGenericFilename ? '' : cleanBase.toUpperCase();
 
     setHasUploadedDatasheet(true);
     setLocalDatasheetName(file.name);
     setCreatePartName(upperBase);
     setDatasheetAnalysis(null);
     setCandidatePackages([]);
+    setDiscoveredComponents([]);
+    setAutoSavedBatchInfo(null);
     setExtractedSpecs(null);
     setScanError(null);
     setManufacturer('');
@@ -517,7 +822,10 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
     setCreationSuccessNote(null);
     setDetailsAddedSuccess(false);
 
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const lowerFileName = file.name.toLowerCase();
+    const isPdf = file.type === 'application/pdf' || lowerFileName.endsWith('.pdf');
+    const isImage =
+      file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp)$/i.test(lowerFileName);
     const reader = new FileReader();
     reader.onload = async () => {
       let readableText = '';
@@ -525,15 +833,22 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
 
       if (reader.result instanceof ArrayBuffer) {
         const bytes = new Uint8Array(reader.result);
-        const decoded = new TextDecoder('latin1').decode(bytes);
-        readableText = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').slice(0, 80000);
-        if (isPdf && bytes.byteLength <= 18 * 1024 * 1024) {
+        if (isPdf) {
+          readableText = await extractReadableTextFromPdfBytes(bytes);
+        }
+        if ((isPdf || isImage) && bytes.byteLength <= 15 * 1024 * 1024) {
           let binary = '';
           const chunk = 0x8000;
           for (let i = 0; i < bytes.length; i += chunk) {
             binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
           }
-          fileDataPayload = { base64: btoa(binary), mimeType: 'application/pdf' };
+          fileDataPayload = {
+            base64: btoa(binary),
+            mimeType: isPdf ? 'application/pdf' : file.type || 'image/png',
+          };
+        } else if (!isPdf && !isImage) {
+          const decoded = new TextDecoder('latin1').decode(bytes);
+          readableText = decoded.replace(/[^\x20-\x7E\r\n]+/g, ' ').slice(0, 80000);
         }
       } else if (typeof reader.result === 'string') {
         readableText = reader.result.replace(/[^\x20-\x7E\r\n]+/g, ' ').slice(0, 80000);
@@ -552,7 +867,7 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
       if (!analysis?.scanSucceeded || !analysis?.voltageRange) {
         const uploadedSkeleton: ElectronicComponent = {
           ...livePreviewComponent,
-          name: analysis?.partName || upperBase,
+          name: analysis?.partName || upperBase || 'EXTRACTED_COMPONENT',
           datasheetName: file.name,
           packageType: analysis?.packageOptions?.[0]?.packageName || livePackageDef.packageName,
           manufacturer: analysis?.manufacturer || manufacturer,
@@ -567,7 +882,7 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         setExtractedSpecs(details);
       }
     };
-    if (isPdf) {
+    if (isPdf || isImage) {
       reader.readAsArrayBuffer(file);
     } else {
       reader.readAsText(file);
@@ -693,18 +1008,20 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
     URL.revokeObjectURL(url);
   };
 
-  // Compile & Save Newborn Component (Tab 3)
+  // Compile & Save Newborn Component (Tab 3) — also persists all discovered components & packages
   const handleCompileNewbornComponent = () => {
-    const fileDerived = localDatasheetName
+    const fileDerivedRaw = localDatasheetName
       ? localDatasheetName.replace(/\.[^.]+$/, '').replace(/[_-]?(datasheet|manual|spec|rev\d*|v\d+)$/i, '').trim()
       : '';
+    const fileDerived =
+      fileDerivedRaw && !isMeaninglessDatasheetFilename(fileDerivedRaw) ? fileDerivedRaw : '';
     const baseName = (
       createPartName.trim() ||
       datasheetAnalysis?.partName ||
-      (hasUploadedDatasheet ? fileDerived : 'NEW_COMPONENT')
+      (hasUploadedDatasheet ? fileDerived || 'EXTRACTED_COMPONENT' : 'NEW_COMPONENT')
     ).toUpperCase();
 
-    // 1. Persist active package & any discovered candidate packages into Backend Package Library
+    // 1. Persist active package & all discovered candidate packages into Backend Package Library
     const persistedPkg = createPackageDefinition(
       { ...activePackageInput, formFactor, sourceComponent: baseName },
       true
@@ -720,11 +1037,11 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
           { ...cand, formFactor: cand.formFactor || formFactor, sourceComponent: baseName },
           true
         );
+        savePackageToLibrary(def);
         allPkgMap.set(key, def);
       }
     });
     const availablePackages = Array.from(allPkgMap.values());
-    setSavedPackagesCount(getPackageLibrary().length);
 
     const finalTax = resolveComponentTaxonomy({
       name: baseName,
@@ -771,19 +1088,48 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
         datasheetAnalysis?.applicationNotes ||
         `${persistedPkg.packageName} • ${createTargetCad}`,
       datasheetName: localDatasheetName,
+      datasheetUrl: datasheetAnalysis?.datasheetUrl,
       pins: livePreviewComponent.pins,
       pads: persistedPkg.pads,
       ercVerified: persistedPkg.drc.passed,
       drcReport: persistedPkg.drc,
     };
 
-    if (onCreateComponent) {
-      onCreateComponent(newComponent);
+    // 3. Also ensure all sibling components & packages discovered in a multi-component datasheet are persisted
+    const siblingComponents: ElectronicComponent[] = [];
+    const savedPkgNames = new Set<string>(availablePackages.map(p => p.packageName));
+    if (discoveredComponents.length > 1) {
+      discoveredComponents.forEach((dc, idx) => {
+        if (dc.partName.toUpperCase() === baseName) return;
+        const { component, savedPkgNames: sibPkgs } = buildComponentFromDiscovered(
+          dc,
+          localDatasheetName,
+          createTargetCad,
+          idx + 1
+        );
+        sibPkgs.forEach(n => savedPkgNames.add(n));
+        siblingComponents.push(component);
+      });
     }
 
-    setCreationSuccessNote(
-      `"${baseName}" (${persistedPkg.packageName}) created for ${createTargetCad} and added to My Library & Recents.`
-    );
+    setSavedPackagesCount(getPackageLibrary().length);
+
+    const allToSave = [newComponent, ...siblingComponents];
+    if (allToSave.length > 1 && onCreateComponentsBatch) {
+      onCreateComponentsBatch(allToSave);
+    } else if (onCreateComponent) {
+      allToSave.forEach(c => onCreateComponent(c));
+    }
+
+    if (siblingComponents.length > 0) {
+      setCreationSuccessNote(
+        `Saved "${baseName}" + ${siblingComponents.length} sibling components (${allToSave.map(c => c.name).join(', ')}) and ${savedPkgNames.size} footprint packages to My Library & Package Library.`
+      );
+    } else {
+      setCreationSuccessNote(
+        `"${baseName}" (${persistedPkg.packageName}) created for ${createTargetCad} and added to My Library & Recents.`
+      );
+    }
     setTimeout(() => setCreationSuccessNote(null), 6500);
   };
 
@@ -881,7 +1227,7 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
         type="file"
         ref={datasheetInputRef}
         onChange={handleBrowseDatasheet}
-        accept=".pdf,.doc,.docx,.txt,.csv"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.txt,.csv"
         className="hidden"
       />
 
@@ -1078,6 +1424,62 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     </span>
                   </div>
 
+                  {!isScanningDatasheet && datasheetAnalysis?.predictedNameReason && (
+                    <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-900 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>
+                        <strong>
+                          {datasheetAnalysis.nameSource === 'predicted_from_context'
+                            ? 'Context-Predicted Name:'
+                            : 'Extracted Internal Name:'}
+                        </strong>{' '}
+                        {datasheetAnalysis.predictedNameReason}
+                      </span>
+                    </div>
+                  )}
+
+                  {discoveredComponents.length > 1 && (
+                    <div className="bg-indigo-50/90 border border-indigo-300 rounded-xl p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                          <Cpu className="w-3.5 h-3.5 text-indigo-600" />
+                          Multiple Components in Datasheet ({discoveredComponents.length}) — Choose Component to View:
+                        </span>
+                        <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                          All {discoveredComponents.length} Components &amp; Footprints Added to Library
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {discoveredComponents.map(dc => {
+                          const isCurrent =
+                            (createPartName || datasheetAnalysis?.partName || '').toUpperCase() ===
+                            dc.partName.toUpperCase();
+                          return (
+                            <button
+                              key={dc.partName}
+                              type="button"
+                              onClick={() => selectDiscoveredComponent(dc)}
+                              className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold font-mono transition cursor-pointer flex items-center gap-1.5 ${
+                                isCurrent
+                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                                  : 'bg-white text-gray-800 border-gray-300 hover:border-indigo-400 hover:bg-indigo-50'
+                              }`}
+                            >
+                              <span>{dc.partName}</span>
+                              <span
+                                className={`text-[10px] font-sans font-semibold ${
+                                  isCurrent ? 'text-indigo-100' : 'text-gray-500'
+                                }`}
+                              >
+                                ({dc.packageOptions.length} pkg)
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {detailsAddedSuccess && (
                     <div className="p-3 bg-emerald-100 border border-emerald-300 rounded-xl text-xs font-bold text-emerald-900 flex items-center gap-2 animate-fadeIn shadow-xs">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1189,6 +1591,41 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
               </div>
             ) : (
               <>
+                {discoveredComponents.length > 1 && (
+                  <div className="bg-indigo-50/90 border border-indigo-300 rounded-xl p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-indigo-950 flex items-center gap-1.5">
+                        <Cpu className="w-3.5 h-3.5 text-indigo-600" />
+                        Select Datasheet Component ({discoveredComponents.length} Found):
+                      </span>
+                      <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                        All Saved to Library &amp; Packages
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {discoveredComponents.map(dc => {
+                        const isCurrent =
+                          (createPartName || datasheetAnalysis?.partName || '').toUpperCase() ===
+                          dc.partName.toUpperCase();
+                        return (
+                          <button
+                            key={dc.partName}
+                            type="button"
+                            onClick={() => selectDiscoveredComponent(dc)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-xs font-bold font-mono transition cursor-pointer ${
+                              isCurrent
+                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs'
+                                : 'bg-white text-gray-800 border-gray-300 hover:border-indigo-400 hover:bg-indigo-50'
+                            }`}
+                          >
+                            {dc.partName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div className="bg-white p-4 rounded-xl border border-gray-300 shadow-xs space-y-2">
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-bold text-gray-900 flex items-center gap-2">
@@ -1248,98 +1685,13 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                   {(() => {
                     const activeTopo =
                       circuitTopologies.find(t => t.id === selectedAppTopology) || circuitTopologies[0];
-                    const chipPins = activeComp.pins || [];
-                    const half = Math.ceil(chipPins.length / 2);
-                    const leftPins = chipPins.slice(0, Math.min(7, half));
-                    const rightPins = chipPins.slice(half, half + 7);
-                    const rowCount = Math.max(3, leftPins.length, rightPins.length);
-                    const boxH = Math.max(84, rowCount * 16 + 26);
-                    const svgH = boxH + 72;
-
                     return (
-                      <div className="w-full bg-[#fcfcfd] border border-gray-300 rounded-lg p-3 flex flex-col items-center justify-center overflow-x-auto min-h-[170px]">
-                        <svg viewBox={`0 0 540 ${svgH}`} className="w-full max-w-lg h-auto select-none">
-                          <defs>
-                            <pattern id="circuitBotGrid" width="10" height="10" patternUnits="userSpaceOnUse">
-                              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#e2e8f0" strokeWidth="0.5" />
-                            </pattern>
-                          </defs>
-                          <rect width="540" height={svgH} fill="url(#circuitBotGrid)" />
-
-                          {/* Top supply rail + Decoupling Cap */}
-                          <line x1="30" y1="24" x2="510" y2="24" stroke="#b91c1c" strokeWidth="2" />
-                          <text x="34" y="18" fontSize="9.5" fontWeight="bold" fill="#b91c1c">
-                            VCC ({extractedSpecs?.voltageRange || 'Nominal Supply'})
-                          </text>
-                          <line x1="85" y1="24" x2="85" y2="54" stroke="#1e293b" strokeWidth="1.5" />
-                          <line x1="76" y1="54" x2="94" y2="54" stroke="#1e293b" strokeWidth="2" />
-                          <line x1="76" y1="60" x2="94" y2="60" stroke="#1e293b" strokeWidth="2" />
-                          <line x1="85" y1="60" x2="85" y2={svgH - 22} stroke="#1e293b" strokeWidth="1.5" />
-                          <text x="98" y="60" fontSize="8.5" fontWeight="bold" fill="#475569">
-                            C_DEC 100nF
-                          </text>
-
-                          {/* Dynamic Component IC Body */}
-                          <rect
-                            x="170"
-                            y="34"
-                            width="200"
-                            height={boxH}
-                            rx="4"
-                            fill="#ffffff"
-                            stroke="#0f172a"
-                            strokeWidth="2"
-                          />
-                          <text x="270" y="50" fontSize="11" fontWeight="bold" fill="#0f172a" textAnchor="middle">
-                            U1: {activeComp.name}
-                          </text>
-                          <text x="270" y="61" fontSize="8.5" fontWeight="bold" fill="#64748b" textAnchor="middle">
-                            {activeComp.packageType} ({chipPins.length} pins)
-                          </text>
-
-                          {leftPins.map((p, i) => {
-                            const py = 74 + i * 16;
-                            return (
-                              <g key={`lp-${p.number}-${i}`}>
-                                <line x1="125" y1={py} x2="170" y2={py} stroke="#1e293b" strokeWidth="1.3" />
-                                <text x="176" y={py + 3} fontSize="8.5" fontFamily="monospace" fill="#1e293b">
-                                  {p.number}: {p.name}
-                                </text>
-                              </g>
-                            );
-                          })}
-
-                          {rightPins.map((p, i) => {
-                            const py = 74 + i * 16;
-                            return (
-                              <g key={`rp-${p.number}-${i}`}>
-                                <line x1="370" y1={py} x2="415" y2={py} stroke="#1e293b" strokeWidth="1.3" />
-                                <text
-                                  x="364"
-                                  y={py + 3}
-                                  fontSize="8.5"
-                                  fontFamily="monospace"
-                                  fill="#1e293b"
-                                  textAnchor="end"
-                                >
-                                  {p.name} :{p.number}
-                                </text>
-                              </g>
-                            );
-                          })}
-
-                          {/* Passive network summary */}
-                          <text x="392" y="48" fontSize="8" fontWeight="bold" fill="#4338ca">
-                            {activeTopo?.passives.split(',').slice(0, 2).join(', ') || 'R_PU 10kΩ, C_BYP 100nF'}
-                          </text>
-
-                          {/* Common GND Rail */}
-                          <line x1="30" y1={svgH - 22} x2="510" y2={svgH - 22} stroke="#334155" strokeWidth="2" />
-                          <text x="34" y={svgH - 9} fontSize="9" fontWeight="bold" fill="#334155">
-                            GND (Common Return)
-                          </text>
-                        </svg>
-                      </div>
+                      <WiredSchematicViewer
+                        component={activeComp}
+                        topologyId={activeTopo?.id || 'standard-app'}
+                        voltageRange={extractedSpecs?.voltageRange}
+                        defaultDestinationCad={circuitTargetCad}
+                      />
                     );
                   })()}
                 </div>
@@ -1411,38 +1763,22 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
           </div>
         )}
 
-        {/* TAB 3: Create Component Chooser ('AI Bot' vs 'Manual') OR AI Bot Flow */}
+        {/* TAB 3: Create Component Chooser ('Manual', 'Ai bot', and Admin 'Search by Name') */}
         {activeTab === 'create' && createSubMode === 'chooser' && (
           <div className="flex-1 overflow-y-auto p-6 bg-gray-50 flex flex-col items-center justify-center">
-            <div className="w-full max-w-2xl bg-white p-6 rounded-2xl border-2 border-indigo-200 shadow-lg space-y-5 text-center">
+            <div className={`w-full ${isAdmin ? 'max-w-3xl' : 'max-w-2xl'} bg-white p-6 rounded-2xl border-2 border-indigo-200 shadow-lg space-y-5 text-center`}>
               <div>
                 <h4 className="text-base sm:text-lg font-extrabold text-gray-900">
                   Choose Component Creation Mode
                 </h4>
                 <p className="text-xs sm:text-sm text-gray-600 mt-1">
-                  Select automated AI extraction or manual entry.
+                  {isAdmin
+                    ? 'Admin Mode Active: Select manual entry, AI datasheet scan, or live web Search by Name.'
+                    : 'Select automated AI extraction or manual entry.'}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setCreateSubMode('ai_bot')}
-                  className="p-5 rounded-xl border-2 border-indigo-300 bg-indigo-50/70 hover:bg-indigo-100/80 hover:border-indigo-500 text-left transition cursor-pointer shadow-xs flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
-                      <Bot className="w-5 h-5" />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-sm font-extrabold text-indigo-950">Ai bot</div>
-                    <p className="text-xs text-gray-700 mt-1">
-                      Scan datasheet for pinouts, footprints, and 3D model.
-                    </p>
-                  </div>
-                </button>
-
+              <div className={`grid grid-cols-1 ${isAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4 pt-2`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -1463,6 +1799,135 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     </p>
                   </div>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setCreateSubMode('ai_bot')}
+                  className="p-5 rounded-xl border-2 border-indigo-300 bg-indigo-50/70 hover:bg-indigo-100/80 hover:border-indigo-500 text-left transition cursor-pointer shadow-xs flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+                      <Bot className="w-5 h-5" />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-sm font-extrabold text-indigo-950">Ai bot</div>
+                    <p className="text-xs text-gray-700 mt-1">
+                      Scan datasheet for pinouts, footprints, and 3D model.
+                    </p>
+                  </div>
+                </button>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchByNameError(null);
+                      setCreateSubMode('search_by_name');
+                    }}
+                    className="p-5 rounded-xl border-2 border-sky-300 bg-sky-50/70 hover:bg-sky-100/80 hover:border-sky-500 text-left transition cursor-pointer shadow-xs flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="w-10 h-10 rounded-xl bg-sky-600 text-white flex items-center justify-center shadow-sm">
+                        <Search className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-200/80 text-sky-900">
+                        Admin
+                      </span>
+                    </div>
+                    <div>
+                      <div className="text-sm font-extrabold text-sky-950">Search by Name</div>
+                      <p className="text-xs text-gray-700 mt-1">
+                        Look up datasheet, symbols, packages, and specs by component name.
+                      </p>
+                    </div>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Admin Mode: Search Component by Name View */}
+        {activeTab === 'create' && createSubMode === 'search_by_name' && (
+          <div className="flex-1 overflow-y-auto p-6 bg-gray-50 flex flex-col items-center justify-center">
+            <div className="w-full max-w-lg bg-white p-6 rounded-2xl border-2 border-sky-200 shadow-lg space-y-5">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setCreateSubMode('chooser')}
+                  className="text-xs font-bold text-indigo-700 hover:underline cursor-pointer"
+                >
+                  ← Back to Create Mode
+                </button>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                  Admin Web &amp; Datasheet Lookup
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <h4 className="text-base sm:text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                  <Search className="w-5 h-5 text-sky-600" />
+                  <span>Search Component by Name</span>
+                </h4>
+                <p className="text-xs text-gray-600">
+                  Enter the exact part number or IC name. The AI bot will locate its official datasheet, pinout table, schematic symbol, available packages, and footprints, then open them in the Component Creator.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wide block">
+                  Component Name / Part Number
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={searchByNameQuery}
+                  onChange={e => {
+                    setSearchByNameQuery(e.target.value);
+                    if (searchByNameError) setSearchByNameError(null);
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && !isScanningDatasheet) {
+                      e.preventDefault();
+                      const btn = document.getElementById('ai-bot-search-by-name-submit');
+                      btn?.click();
+                    }
+                  }}
+                  placeholder="e.g. ESP32-H2, STM32F103C8, TPS63070, ATtiny84, NE555..."
+                  className="w-full px-3.5 py-2.5 bg-gray-50 focus:bg-white border-2 border-gray-300 focus:border-sky-500 rounded-xl text-sm font-bold font-mono text-gray-900 outline-none transition"
+                />
+                {searchByNameError && (
+                  <p className="text-xs font-semibold text-red-600">{searchByNameError}</p>
+                )}
+              </div>
+
+              <div className="pt-2 flex items-center justify-end">
+                <button
+                  id="ai-bot-search-by-name-submit"
+                  type="button"
+                  disabled={isScanningDatasheet}
+                  onClick={async () => {
+                    const q = searchByNameQuery.trim();
+                    if (!q) {
+                      setSearchByNameError('Please enter a component name or part number to search.');
+                      return;
+                    }
+                    setSearchByNameError(null);
+                    setHasUploadedDatasheet(false);
+                    setDatasheetFileData(undefined);
+                    setRawDatasheetText('');
+                    const dsFileName = `${q.replace(/\s+/g, '_')}_Datasheet.pdf`;
+                    setLocalDatasheetName(dsFileName);
+                    setCreatePartName(q.toUpperCase());
+                    await handleScanDatasheet(q, dsFileName, '', true, undefined, true);
+                    setCreateSubMode('ai_bot');
+                  }}
+                  className="w-full sm:w-auto px-6 py-2.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-700 hover:to-indigo-700 text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 shadow-md cursor-pointer disabled:opacity-60 transition"
+                >
+                  <Search className="w-4 h-4" />
+                  <span>{isScanningDatasheet ? 'Searching Datasheet & Specs...' : 'Search'}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -1476,7 +1941,7 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                 onClick={() => setCreateSubMode('chooser')}
                 className="text-xs font-bold text-indigo-700 hover:underline cursor-pointer"
               >
-                ← Back to Create Mode (Ai bot / Manual)
+                ← Back to Create Mode ({isAdmin ? 'Manual / Ai bot / Search by Name' : 'Ai bot / Manual'})
               </button>
             </div>
             {/* Datasheet Scan Header & Search Trigger */}
@@ -1503,7 +1968,11 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     type="text"
                     value={createPartName}
                     onChange={e => setCreatePartName(e.target.value)}
-                    placeholder="Part # (e.g. LM358, ATmega328P)"
+                    placeholder={
+                      isScanningDatasheet
+                        ? 'Scanning contents for part name...'
+                        : 'Part # (auto-extracted from datasheet)'
+                    }
                     className="px-2.5 py-1.5 bg-gray-50 focus:bg-white border border-gray-300 rounded-lg text-xs font-bold font-mono text-gray-900 w-48 sm:w-56"
                   />
                   <button
@@ -1511,9 +1980,13 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     disabled={isScanningDatasheet}
                     onClick={() => {
                       const typedName = createPartName.trim();
+                      const fileBase = localDatasheetName.replace(/\.[^.]+$/, '');
                       const queryName =
-                        typedName ||
-                        (hasUploadedDatasheet ? localDatasheetName.replace(/\.[^.]+$/, '') : '');
+                        typedName && !isMeaninglessDatasheetFilename(typedName)
+                          ? typedName
+                          : hasUploadedDatasheet && !isMeaninglessDatasheetFilename(fileBase)
+                          ? fileBase
+                          : '';
                       const dsArg = hasUploadedDatasheet
                         ? localDatasheetName
                         : queryName
@@ -1535,12 +2008,51 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                 </div>
               </div>
 
+              {hasUploadedDatasheet && isMeaninglessDatasheetFilename(localDatasheetName) && (
+                <div
+                  className={`p-2.5 border rounded-lg text-xs flex items-center gap-2 ${
+                    isScanningDatasheet
+                      ? 'bg-sky-50 border-sky-200 text-sky-900'
+                      : 'bg-indigo-50 border-indigo-200 text-indigo-950'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>
+                    {isScanningDatasheet
+                      ? `Filename "${localDatasheetName}" is generic — scanning inside document contents first to extract or predict the engineering component name...`
+                      : datasheetAnalysis?.predictedNameReason ||
+                        `Generic filename "${localDatasheetName}" ignored — component name resolved as ${datasheetAnalysis?.partName || createPartName} from internal datasheet context.`}
+                  </span>
+                </div>
+              )}
+
+              {!isScanningDatasheet &&
+                datasheetAnalysis?.predictedNameReason &&
+                !(hasUploadedDatasheet && isMeaninglessDatasheetFilename(localDatasheetName)) && (
+                  <div className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-950 flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>{datasheetAnalysis.predictedNameReason}</span>
+                  </div>
+                )}
+
               {scanError && (
-                <div className="p-2.5 bg-red-50 border border-red-300 rounded-lg text-xs text-red-900 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <div
+                  className={`p-2.5 border rounded-lg text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    candidatePackages.length > 0
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-red-50 border-red-300 text-red-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 ${
+                        candidatePackages.length > 0 ? 'text-amber-600' : 'text-red-600'
+                      }`}
+                    />
                     <span className="font-semibold">
-                      AI scan failed: {scanError}
+                      {candidatePackages.length > 0
+                        ? `Live cloud AI temporarily busy (${scanError}) — extracted datasheet details & package locally.`
+                        : `Cloud AI notice: ${scanError}`}
                     </span>
                   </div>
                   <button
@@ -1548,9 +2060,13 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     disabled={isScanningDatasheet}
                     onClick={() => {
                       const typedName = createPartName.trim();
+                      const fileBase = localDatasheetName.replace(/\.[^.]+$/, '');
                       const queryName =
-                        typedName ||
-                        (hasUploadedDatasheet ? localDatasheetName.replace(/\.[^.]+$/, '') : '');
+                        typedName && !isMeaninglessDatasheetFilename(typedName)
+                          ? typedName
+                          : hasUploadedDatasheet && !isMeaninglessDatasheetFilename(fileBase)
+                          ? fileBase
+                          : '';
                       const dsArg = hasUploadedDatasheet
                         ? localDatasheetName
                         : queryName
@@ -1564,10 +2080,77 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                         hasUploadedDatasheet ? datasheetFileData : undefined
                       );
                     }}
-                    className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded text-[11px] font-bold cursor-pointer"
+                    className={`px-2.5 py-1 text-white rounded text-[11px] font-bold cursor-pointer shrink-0 ${
+                      candidatePackages.length > 0
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-red-600 hover:bg-red-700'
+                    }`}
                   >
-                    Retry Scan
+                    Retry Cloud Scan
                   </button>
+                </div>
+              )}
+
+              {/* Multi-Component Selector when datasheet defines multiple distinct IC/component models */}
+              {discoveredComponents.length > 1 && (
+                <div className="pt-2 border-t border-gray-200 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-indigo-950 flex items-center gap-1.5">
+                      <Cpu className="w-3.5 h-3.5 text-indigo-600" />
+                      Detected Components in Datasheet ({discoveredComponents.length}) — Choose one to preview &amp; edit:
+                    </span>
+                    <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                      All {discoveredComponents.length} Components &amp; Footprints Added to Library
+                    </span>
+                  </div>
+
+                  {autoSavedBatchInfo && (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-300 rounded-lg text-[11px] font-semibold text-emerald-900 flex items-start gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>
+                        Automatically created all <strong>{autoSavedBatchInfo.count}</strong> components (
+                        <span className="font-mono">{autoSavedBatchInfo.names.join(', ')}</span>) in My Library &amp;
+                        Recents and saved <strong>{autoSavedBatchInfo.pkgCount}</strong> footprint packages into Backend
+                        Packages Library.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                    {discoveredComponents.map(dc => {
+                      const isSelComp =
+                        (createPartName || datasheetAnalysis?.partName || '').toUpperCase() ===
+                        dc.partName.toUpperCase();
+                      return (
+                        <button
+                          key={dc.partName}
+                          type="button"
+                          onClick={() => selectDiscoveredComponent(dc)}
+                          className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                            isSelComp
+                              ? 'border-indigo-600 bg-indigo-50 ring-2 ring-indigo-300 shadow-2xs'
+                              : 'border-gray-300 bg-gray-50 hover:bg-white hover:border-indigo-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-extrabold font-mono text-gray-900 truncate">
+                              {dc.partName}
+                            </span>
+                            <span className="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                              In Library
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-gray-600 mt-0.5 truncate" title={dc.subCategory}>
+                            {dc.subCategory}
+                          </div>
+                          <div className="text-[10px] text-indigo-700 font-semibold mt-0.5">
+                            {dc.totalPins} pins • {dc.packageOptions.length} package(s)
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
@@ -1628,18 +2211,47 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     })}
                   </div>
 
-                  {datasheetAnalysis?.webSources && datasheetAnalysis.webSources.length > 0 && (
+                  {(datasheetAnalysis?.datasheetUrl ||
+                    (datasheetAnalysis?.webSources && datasheetAnalysis.webSources.length > 0)) && (
                     <div className="text-[10px] text-gray-600 flex flex-wrap items-center gap-2 pt-1">
-                      <span className="font-bold text-gray-700">Sources:</span>
-                      {datasheetAnalysis.webSources.map((src, i) => (
-                        <span
-                          key={i}
-                          className="bg-gray-100 border border-gray-300 px-2 py-0.5 rounded truncate max-w-[220px]"
-                          title={src.uri || src.title}
+                      {datasheetAnalysis?.datasheetUrl && (
+                        <a
+                          href={datasheetAnalysis.datasheetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded font-bold transition"
                         >
-                          {src.title || src.uri}
-                        </span>
-                      ))}
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Datasheet PDF / Source</span>
+                        </a>
+                      )}
+                      {datasheetAnalysis?.webSources && datasheetAnalysis.webSources.length > 0 && (
+                        <>
+                          <span className="font-bold text-gray-700">Sources:</span>
+                          {datasheetAnalysis.webSources.map((src, i) =>
+                            src.uri ? (
+                              <a
+                                key={i}
+                                href={src.uri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="bg-gray-100 hover:bg-indigo-50 hover:border-indigo-300 border border-gray-300 px-2 py-0.5 rounded truncate max-w-[220px] transition"
+                                title={src.uri || src.title}
+                              >
+                                {src.title || src.uri}
+                              </a>
+                            ) : (
+                              <span
+                                key={i}
+                                className="bg-gray-100 border border-gray-300 px-2 py-0.5 rounded truncate max-w-[220px]"
+                                title={src.title}
+                              >
+                                {src.title}
+                              </span>
+                            )
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1966,6 +2578,484 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono"
                   />
                 </div>
+              </div>
+
+              {/* Dual-Row Staggered Pads Controls (DR-QFN / MLF / QFP / PLCC) */}
+              {isQuadPerimeterFamily(activePackageInput.family) && (
+                <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-xs font-bold text-indigo-950 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(activePackageInput.hasDualRow)}
+                        onChange={e => {
+                          const enabled = e.target.checked;
+                          setLoadedFromBackendLib(false);
+                          setActivePackageInput(prev => ({
+                            ...prev,
+                            hasDualRow: enabled,
+                            dualRowSides: enabled
+                              ? prev.dualRowSides || ['left', 'bottom', 'right', 'top']
+                              : undefined,
+                            innerRowOffsetMm: enabled
+                              ? prev.innerRowOffsetMm || Number((prev.L + 0.28).toFixed(2))
+                              : undefined,
+                            customPads: undefined,
+                          }));
+                        }}
+                      />
+                      <span>Dual-Row Staggered Pads (Inner pads aligned inside outer inter-pad gaps)</span>
+                    </label>
+                    {activePackageInput.hasDualRow && (
+                      <span className="text-[10px] font-mono bg-white text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded">
+                        eR = {livePackageDef.dimensions.innerRowOffsetMm}mm • Outer + Inner Row
+                      </span>
+                    )}
+                  </div>
+
+                  {activePackageInput.hasDualRow && (
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block">
+                          Row Offset eR (mm)
+                        </label>
+                        <input
+                          type="number"
+                          step={0.02}
+                          value={activePackageInput.innerRowOffsetMm ?? livePackageDef.dimensions.innerRowOffsetMm ?? 0.68}
+                          onChange={e => updateNumericDim('innerRowOffsetMm', e.target.value)}
+                          className="w-full px-2 py-1 bg-white border border-indigo-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block">
+                          Inner Pad Len L1 (mm)
+                        </label>
+                        <input
+                          type="number"
+                          step={0.02}
+                          value={activePackageInput.innerRowPadLenMm ?? livePackageDef.dimensions.innerRowPadLenMm ?? activePackageInput.L}
+                          onChange={e => updateNumericDim('innerRowPadLenMm', e.target.value)}
+                          className="w-full px-2 py-1 bg-white border border-indigo-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block">
+                          Inner Breadth b1 (mm)
+                        </label>
+                        <input
+                          type="number"
+                          step={0.01}
+                          value={activePackageInput.innerRowPadBreadthMm ?? livePackageDef.dimensions.innerRowPadBreadthMm ?? activePackageInput.b}
+                          onChange={e => updateNumericDim('innerRowPadBreadthMm', e.target.value)}
+                          className="w-full px-2 py-1 bg-white border border-indigo-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block mb-1">
+                          Active Inner Sides
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(['left', 'bottom', 'right', 'top'] as const).map(sideKey => {
+                            const activeSides = activePackageInput.dualRowSides || ['left', 'bottom', 'right', 'top'];
+                            const checked = activeSides.includes(sideKey);
+                            return (
+                              <label
+                                key={sideKey}
+                                className="flex items-center gap-1 text-[10px] font-bold capitalize bg-white px-1.5 py-0.5 rounded border border-indigo-200 cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={e => {
+                                    const nextSides = e.target.checked
+                                      ? Array.from(new Set([...activeSides, sideKey]))
+                                      : activeSides.filter(s => s !== sideKey);
+                                    setLoadedFromBackendLib(false);
+                                    setActivePackageInput(prev => ({
+                                      ...prev,
+                                      dualRowSides: nextSides,
+                                      customPads: undefined,
+                                    }));
+                                  }}
+                                />
+                                <span>{sideKey}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* BGA / PGA Depopulation (Omitted '+' / 'x' / Empty Balls) & Row×Col Grid Editor */}
+              {isGridArrayFamily(activePackageInput.family) && (() => {
+                const colsCount = Math.max(2, activePackageInput.bgaCols || livePackageDef.bgaCols || Math.ceil(Math.sqrt(activePackageInput.totalPins)));
+                const rowsCount = Math.max(2, activePackageInput.bgaRows || livePackageDef.bgaRows || Math.ceil(activePackageInput.totalPins / colsCount));
+                const excludedSet = new Set(parseBgaExcludedBalls(activePackageInput.bgaExcludedBalls));
+
+                const toggleBallCoord = (coord: string) => {
+                  const nextSet = new Set(excludedSet);
+                  if (nextSet.has(coord)) nextSet.delete(coord);
+                  else nextSet.add(coord);
+                  const nextArr = Array.from(nextSet);
+                  const nextTotal = Math.max(2, rowsCount * colsCount - nextArr.length);
+                  setBgaExcludedInput(nextArr.join(', '));
+                  setLoadedFromBackendLib(false);
+                  setActivePackageInput(prev => ({
+                    ...prev,
+                    bgaRows: rowsCount,
+                    bgaCols: colsCount,
+                    bgaExcludedBalls: nextArr,
+                    totalPins: nextTotal,
+                    customPads: undefined,
+                  }));
+                  setCustomPins(
+                    generateSchematicPinsForPackage(activePackageInput.family, nextTotal, undefined, {
+                      bgaCols: colsCount,
+                      bgaRows: rowsCount,
+                      zigzagPattern: activePackageInput.zigzagPattern,
+                      bgaExcludedBalls: nextArr,
+                    })
+                  );
+                };
+
+                return (
+                  <div className="p-3 bg-sky-50/70 border border-sky-200 rounded-xl space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
+                        <Grid className="w-3.5 h-3.5 text-sky-600" />
+                        BGA Row × Column Matrix &amp; Missing / Depopulated Balls (+ / × / Empty):
+                      </span>
+                      <span className="text-[10px] font-mono bg-white text-sky-900 border border-sky-200 px-2 py-0.5 rounded">
+                        {rowsCount} Rows × {colsCount} Cols • {excludedSet.size} Omitted
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block">BGA Rows (A..)</label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={32}
+                          value={rowsCount}
+                          onChange={e => {
+                            const r = Math.max(2, Math.min(32, parseInt(e.target.value, 10) || 2));
+                            const nextTotal = Math.max(2, r * colsCount - excludedSet.size);
+                            setLoadedFromBackendLib(false);
+                            setActivePackageInput(prev => ({
+                              ...prev,
+                              bgaRows: r,
+                              bgaCols: colsCount,
+                              totalPins: nextTotal,
+                              customPads: undefined,
+                            }));
+                          }}
+                          className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-gray-700 block">BGA Cols (1..)</label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={32}
+                          value={colsCount}
+                          onChange={e => {
+                            const c = Math.max(2, Math.min(32, parseInt(e.target.value, 10) || 2));
+                            const nextTotal = Math.max(2, rowsCount * c - excludedSet.size);
+                            setLoadedFromBackendLib(false);
+                            setActivePackageInput(prev => ({
+                              ...prev,
+                              bgaRows: rowsCount,
+                              bgaCols: c,
+                              totalPins: nextTotal,
+                              customPads: undefined,
+                            }));
+                          }}
+                          className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-4">
+                        <label className="text-[10px] font-bold text-gray-700 block">
+                          Omitted / Depopulated Ball Coordinates (comma-separated, e.g. D4-D5, E4-E5, +A1, xH8)
+                        </label>
+                        <input
+                          type="text"
+                          value={bgaExcludedInput}
+                          onChange={e => {
+                            const raw = e.target.value;
+                            setBgaExcludedInput(raw);
+                            const parsed = parseBgaExcludedBalls(raw);
+                            const nextTotal = Math.max(2, rowsCount * colsCount - parsed.length);
+                            setLoadedFromBackendLib(false);
+                            setActivePackageInput(prev => ({
+                              ...prev,
+                              bgaRows: rowsCount,
+                              bgaCols: colsCount,
+                              bgaExcludedBalls: parsed,
+                              totalPins: nextTotal,
+                              customPads: undefined,
+                            }));
+                            setCustomPins(
+                              generateSchematicPinsForPackage(activePackageInput.family, nextTotal, undefined, {
+                                bgaCols: colsCount,
+                                bgaRows: rowsCount,
+                                zigzagPattern: activePackageInput.zigzagPattern,
+                                bgaExcludedBalls: parsed,
+                              })
+                            );
+                          }}
+                          placeholder="e.g. D4-D6, E4-E6, F4-F6, A1"
+                          className="w-full px-2 py-1 bg-white border border-sky-300 rounded text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {rowsCount <= 16 && colsCount <= 16 && (
+                      <div className="bg-white border border-sky-200 rounded-lg p-2 overflow-x-auto">
+                        <div className="text-[10px] text-gray-600 mb-1.5">
+                          Click any grid coordinate to toggle between soldered ball and omitted empty/+ position:
+                        </div>
+                        <div className="inline-block space-y-0.5">
+                          <div className="flex items-center gap-0.5 pl-5">
+                            {Array.from({ length: colsCount }, (_, c) => (
+                              <div key={c} className="w-5 text-center text-[9px] font-mono font-bold text-sky-700">
+                                {c + 1}
+                              </div>
+                            ))}
+                          </div>
+                          {Array.from({ length: rowsCount }, (_, r) => {
+                            const rLabel = getBgaRowLabel(r);
+                            return (
+                              <div key={rLabel} className="flex items-center gap-0.5">
+                                <div className="w-5 text-right pr-1 text-[9px] font-mono font-bold text-sky-700">
+                                  {rLabel}
+                                </div>
+                                {Array.from({ length: colsCount }, (_, c) => {
+                                  const coord = `${rLabel}${c + 1}`;
+                                  const isOmitted = excludedSet.has(coord);
+                                  return (
+                                    <button
+                                      key={coord}
+                                      type="button"
+                                      onClick={() => toggleBallCoord(coord)}
+                                      title={isOmitted ? `${coord}: Omitted (+ / empty) — click to restore` : `${coord}: Ball populated — click to omit`}
+                                      className={`w-5 h-5 rounded-full text-[9px] font-mono font-bold flex items-center justify-center border transition cursor-pointer ${
+                                        isOmitted
+                                          ? 'bg-gray-100 border-dashed border-gray-400 text-red-500 hover:bg-red-50'
+                                          : 'bg-emerald-500/90 border-emerald-700 text-white hover:bg-amber-500'
+                                      }`}
+                                    >
+                                      {isOmitted ? '×' : ''}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Combined Pad Placement & Size Editor (edit pad positions + dimensions together) */}
+              <div className="border border-gray-200 rounded-xl bg-gray-50/70 overflow-hidden">
+                <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-gray-100 border-b border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => setShowPadPlacementEditor(v => !v)}
+                    className="text-xs font-bold text-gray-800 flex items-center gap-1.5 cursor-pointer hover:text-indigo-700"
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>
+                      Edit Individual Pad Placements &amp; Sizes Together ({livePackageDef.pads.length} pads)
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${showPadPlacementEditor ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {!activePackageInput.customPads && showPadPlacementEditor && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActivePackageInput(prev => ({
+                            ...prev,
+                            customPads: livePackageDef.pads.map(p => ({ ...p })),
+                          }))
+                        }
+                        className="px-2 py-0.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[10px] font-bold cursor-pointer"
+                      >
+                        Unlock Pad X/Y/Size
+                      </button>
+                    )}
+                    {activePackageInput.customPads && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActivePackageInput(prev => ({
+                            ...prev,
+                            customPads: undefined,
+                            hasIrregularPads: false,
+                          }))
+                        }
+                        className="px-2 py-0.5 bg-white hover:bg-amber-50 text-amber-800 border border-amber-300 rounded text-[10px] font-bold cursor-pointer"
+                      >
+                        Re-Sync Parametric Grid
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {showPadPlacementEditor && (
+                  <div className="p-2.5 space-y-2 max-h-56 overflow-y-auto bg-white">
+                    <div className="flex items-center justify-between text-[10px] text-gray-600">
+                      <span>
+                        Edit X/Y coordinates (mm from center) and pad width/height alongside package dimensions above.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const basePads = (activePackageInput.customPads || livePackageDef.pads).map(p => ({ ...p }));
+                          const nextNum = basePads.length + 1;
+                          basePads.push({
+                            number: nextNum,
+                            x: 0,
+                            y: 0,
+                            width: activePackageInput.b || 0.3,
+                            height: activePackageInput.L || 0.6,
+                            shape: 'rect',
+                            type: 'smd',
+                            cornerRadius: 0.03,
+                          });
+                          setActivePackageInput(prev => ({
+                            ...prev,
+                            customPads: basePads,
+                            hasIrregularPads: true,
+                          }));
+                        }}
+                        className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[10px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add Pad
+                      </button>
+                    </div>
+                    <table className="w-full text-[11px] font-mono text-left">
+                      <thead className="bg-gray-50 text-gray-600 text-[10px] border-b border-gray-200">
+                        <tr>
+                          <th className="px-1.5 py-1">Pin</th>
+                          <th className="px-1.5 py-1">X (mm)</th>
+                          <th className="px-1.5 py-1">Y (mm)</th>
+                          <th className="px-1.5 py-1">W (mm)</th>
+                          <th className="px-1.5 py-1">H (mm)</th>
+                          <th className="px-1.5 py-1">Tier</th>
+                          <th className="px-1.5 py-1"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {(activePackageInput.customPads || livePackageDef.pads).slice(0, 128).map((pad, idx) => {
+                          const updatePadField = (
+                            field: 'number' | 'x' | 'y' | 'width' | 'height',
+                            rawVal: string
+                          ) => {
+                            const editable = (activePackageInput.customPads || livePackageDef.pads).map(p => ({ ...p }));
+                            if (field === 'number') {
+                              editable[idx].number = /^\d+$/.test(rawVal) ? parseInt(rawVal, 10) : rawVal;
+                            } else {
+                              const num = parseFloat(rawVal);
+                              if (!Number.isNaN(num)) {
+                                editable[idx][field] =
+                                  field === 'width' || field === 'height' ? Math.max(0.08, num) : num;
+                              }
+                            }
+                            setLoadedFromBackendLib(false);
+                            setActivePackageInput(prev => ({
+                              ...prev,
+                              customPads: editable,
+                              hasIrregularPads: true,
+                            }));
+                          };
+                          return (
+                            <tr key={`edit-pad-${idx}`} className="hover:bg-blue-50/40">
+                              <td className="px-1 py-0.5">
+                                <input
+                                  type="text"
+                                  value={String(pad.number)}
+                                  onChange={e => updatePadField('number', e.target.value)}
+                                  className="w-12 px-1 py-0.5 border border-gray-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="px-1 py-0.5">
+                                <input
+                                  type="number"
+                                  step={0.05}
+                                  value={pad.x}
+                                  onChange={e => updatePadField('x', e.target.value)}
+                                  className="w-16 px-1 py-0.5 border border-gray-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="px-1 py-0.5">
+                                <input
+                                  type="number"
+                                  step={0.05}
+                                  value={pad.y}
+                                  onChange={e => updatePadField('y', e.target.value)}
+                                  className="w-16 px-1 py-0.5 border border-gray-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="px-1 py-0.5">
+                                <input
+                                  type="number"
+                                  step={0.05}
+                                  value={pad.width}
+                                  onChange={e => updatePadField('width', e.target.value)}
+                                  className="w-16 px-1 py-0.5 border border-gray-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="px-1 py-0.5">
+                                <input
+                                  type="number"
+                                  step={0.05}
+                                  value={pad.height}
+                                  onChange={e => updatePadField('height', e.target.value)}
+                                  className="w-16 px-1 py-0.5 border border-gray-200 rounded bg-white"
+                                />
+                              </td>
+                              <td className="px-1.5 py-0.5 text-[10px] text-gray-500">
+                                {pad.isThermalPad ? 'GND' : pad.rowTier || 'outer'}
+                              </td>
+                              <td className="px-1 py-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const filtered = (activePackageInput.customPads || livePackageDef.pads)
+                                      .filter((_, pIdx) => pIdx !== idx)
+                                      .map(p => ({ ...p }));
+                                    setActivePackageInput(prev => ({
+                                      ...prev,
+                                      customPads: filtered,
+                                      hasIrregularPads: true,
+                                    }));
+                                  }}
+                                  className="text-red-500 hover:text-red-700 p-0.5 cursor-pointer"
+                                  title="Remove pad"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               {/* Computed Footprint Formula Breakdown + Automated DRC Check */}

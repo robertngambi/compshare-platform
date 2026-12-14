@@ -1,0 +1,249 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidSharedComponent(data) {
+      return data.keys().hasAll([
+        'id',
+        'name',
+        'packageType',
+        'ownerId',
+        'ownerName',
+        'visibility',
+        'type',
+        'conversionDate',
+        'conversionTimestamp',
+        'pins',
+        'pads',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'name',
+        'folderName',
+        'fileName',
+        'origin',
+        'manufacturer',
+        'category',
+        'subCategory',
+        'formFactor',
+        'isCpuOrX64',
+        'createdBySoftware',
+        'mountType',
+        'sourceSoftware',
+        'destinationSoftware',
+        'size',
+        'sizeBytes',
+        'type',
+        'conversionDate',
+        'conversionTimestamp',
+        'ownerId',
+        'ownerName',
+        'customImage',
+        'description',
+        'applicationNotes',
+        'datasheetName',
+        'datasheetUrl',
+        'packageType',
+        'packageSpec',
+        'pins',
+        'pads',
+        'filesIncluded',
+        'ercVerified',
+        'drcReport',
+        'visibility',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+      data.packageType is string && data.packageType.size() >= 1 && data.packageType.size() <= 100 &&
+      data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid &&
+      data.ownerName is string && data.ownerName.size() <= 120 &&
+      data.visibility == 'public' &&
+      data.type in ['Imported', 'Converted'] &&
+      data.conversionDate is string && data.conversionDate.size() <= 32 &&
+      data.conversionTimestamp is number &&
+      data.pins is list && data.pins.size() <= 512 &&
+      data.pads is list && data.pads.size() <= 512 &&
+      isOptString(data, 'folderName', 180) &&
+      isOptString(data, 'fileName', 180) &&
+      isOptString(data, 'origin', 160) &&
+      isOptString(data, 'manufacturer', 120) &&
+      isOptString(data, 'category', 120) &&
+      isOptString(data, 'subCategory', 120) &&
+      isOptString(data, 'formFactor', 64) &&
+      isOptString(data, 'mountType', 40) &&
+      isOptString(data, 'sourceSoftware', 80) &&
+      isOptString(data, 'destinationSoftware', 80) &&
+      isOptString(data, 'size', 32) &&
+      isOptString(data, 'customImage', 16000) &&
+      isOptString(data, 'description', 2000) &&
+      isOptString(data, 'applicationNotes', 2000) &&
+      isOptString(data, 'datasheetName', 180) &&
+      isOptString(data, 'datasheetUrl', 512) &&
+      (!('sizeBytes' in data) || data.sizeBytes is int) &&
+      (!('ercVerified' in data) || data.ercVerified is bool) &&
+      (!('isCpuOrX64' in data) || data.isCpuOrX64 is bool) &&
+      (!('createdBySoftware' in data) || data.createdBySoftware is bool) &&
+      (!('packageSpec' in data) || data.packageSpec is map) &&
+      (!('drcReport' in data) || data.drcReport is map) &&
+      (!('filesIncluded' in data) || (data.filesIncluded is list && data.filesIncluded.size() <= 24)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'id',
+        'fullName',
+        'email',
+        'provider',
+        'lastLoginTimestamp',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'fullName',
+        'email',
+        'phoneNumber',
+        'companyName',
+        'country',
+        'avatarUrl',
+        'provider',
+        'lastLoginTimestamp',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.id == request.auth.uid &&
+      data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+      data.provider in ['email', 'google', 'apple'] &&
+      data.lastLoginTimestamp is number &&
+      isOptString(data, 'phoneNumber', 40) &&
+      isOptString(data, 'companyName', 120) &&
+      isOptString(data, 'country', 80) &&
+      isOptString(data, 'avatarUrl', 512) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /shared_components/{componentId} {
+      allow get: if isValidId(componentId) && (existing().visibility == 'public' || isOwner(existing().ownerId));
+      allow list: if existing().visibility == 'public' || (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(componentId) &&
+        isValidSharedComponent(incoming()) &&
+        incoming().id == componentId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(componentId) &&
+        isValidSharedComponent(incoming()) &&
+        isOwner(existing().ownerId) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'folderName',
+          'fileName',
+          'manufacturer',
+          'category',
+          'subCategory',
+          'formFactor',
+          'mountType',
+          'destinationSoftware',
+          'customImage',
+          'description',
+          'applicationNotes',
+          'datasheetName',
+          'datasheetUrl',
+          'packageType',
+          'packageSpec',
+          'pins',
+          'pads',
+          'ercVerified',
+          'drcReport',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(componentId) &&
+        isOwner(existing().ownerId);
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName',
+          'email',
+          'phoneNumber',
+          'companyName',
+          'country',
+          'avatarUrl',
+          'provider',
+          'lastLoginTimestamp',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+  }
+}

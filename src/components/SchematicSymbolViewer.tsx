@@ -53,20 +53,28 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
   const boxY = hasFourSides ? 42 : 28;
   const svgH = boxY + boxH + (hasFourSides ? 44 : 28);
 
+  const isInvertedPin = (name: string) =>
+    /^([!/~]|N_)/.test(name.trim()) || /(RSTB|RESETB|SUSPENDB|CSB|OEB|ENB|_N|_B)$/i.test(name.trim());
+  const isNoConnectPin = (name: string) => /^(NC|DNC|N\.C\.)$/i.test(name.trim());
+
   return (
     <div
-      className="relative w-full h-full min-h-[220px] bg-[#d9d5c5] border border-[#a89d88] rounded overflow-hidden select-none cursor-grab active:cursor-grabbing flex items-center justify-center"
+      className="relative w-full h-full min-h-[220px] bg-[#fdfcf5] border border-[#cbd5e1] rounded overflow-hidden select-none cursor-grab active:cursor-grabbing flex items-center justify-center"
       onMouseDown={onMouseDown}
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
       onMouseLeave={onMouseUp}
       onWheel={onWheel}
     >
-      {/* Background Engineering Grid */}
-      <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-20">
+      {/* Background EDA Schematic Sheet Grid */}
+      <svg className="absolute inset-0 w-full h-full pointer-events-none opacity-65">
         <defs>
-          <pattern id="schematicGrid" width="16" height="16" patternUnits="userSpaceOnUse">
-            <path d="M 16 0 L 0 0 0 16" fill="none" stroke="#75654c" strokeWidth="0.5" />
+          <pattern id="schematicGridMinor" width="12" height="12" patternUnits="userSpaceOnUse">
+            <path d="M 12 0 L 0 0 0 12" fill="none" stroke="#ecebe2" strokeWidth="0.6" />
+          </pattern>
+          <pattern id="schematicGrid" width="60" height="60" patternUnits="userSpaceOnUse">
+            <rect width="60" height="60" fill="url(#schematicGridMinor)" />
+            <path d="M 60 0 L 0 0 0 60" fill="none" stroke="#dcdac9" strokeWidth="0.9" />
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill="url(#schematicGrid)" />
@@ -80,29 +88,29 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
         }}
       >
         <svg
-          width="260"
-          height="210"
+          width="270"
+          height="215"
           viewBox={`0 0 ${svgW} ${svgH}`}
           className="overflow-visible"
         >
-          {/* Main IC Symbol Box */}
+          {/* Main IC Symbol Box (EDA cream yellow with maroon border) */}
           <rect
             x={boxX}
             y={boxY}
             width={boxW}
             height={boxH}
-            fill="#d2cdba"
-            stroke="#6e3729"
-            strokeWidth="2.5"
+            fill="#fff9b5"
+            stroke="#7f1d1d"
+            strokeWidth="2"
           />
 
           {/* Center Component Meta inside Box */}
           <text
             x={svgW / 2}
             y={boxY + boxH / 2 - 4}
-            fontSize="9"
+            fontSize="8.5"
             fontFamily="monospace"
-            fill="#523927"
+            fill="#7f1d1d"
             textAnchor="middle"
             fontWeight="bold"
           >
@@ -112,9 +120,9 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             <text
               x={svgW / 2}
               y={boxY + boxH / 2 + 8}
-              fontSize="7.5"
+              fontSize="7"
               fontFamily="sans-serif"
-              fill="#6e5745"
+              fill="#64748b"
               textAnchor="middle"
             >
               {component.mountType}
@@ -125,15 +133,26 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           {leftPins.map((pin, index) => {
             const spacing = boxH / (leftPins.length + 1);
             const y = boxY + (index + 1) * spacing;
+            const inverted = isInvertedPin(pin.name);
+            const nc = isNoConnectPin(pin.name);
             return (
               <g key={`l-${pin.number}-${index}`}>
-                <line x1={boxX - 26} y1={y} x2={boxX} y2={y} stroke="#6e3729" strokeWidth="2" />
+                <line x1={boxX - 26} y1={y} x2={inverted ? boxX - 5 : boxX} y2={y} stroke="#7f1d1d" strokeWidth="1.6" />
+                {inverted && (
+                  <circle cx={boxX - 2.6} cy={y} r="2.6" fill="#fdfcf5" stroke="#7f1d1d" strokeWidth="1.3" />
+                )}
+                {nc && (
+                  <g stroke="#7f1d1d" strokeWidth="1.2">
+                    <line x1={boxX - 29} y1={y - 3} x2={boxX - 23} y2={y + 3} />
+                    <line x1={boxX - 29} y1={y + 3} x2={boxX - 23} y2={y - 3} />
+                  </g>
+                )}
                 <text
-                  x={boxX - 31}
-                  y={y + 3}
-                  fontSize="8.5"
+                  x={boxX - 8}
+                  y={y - 3}
+                  fontSize="7.8"
                   fontFamily="monospace"
-                  fill="#5c3022"
+                  fill="#475569"
                   textAnchor="end"
                   fontWeight="bold"
                 >
@@ -142,9 +161,9 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
                 <text
                   x={boxX + 6}
                   y={y + 3}
-                  fontSize="8.5"
-                  fontFamily="sans-serif"
-                  fill="#412419"
+                  fontSize="8"
+                  fontFamily="serif"
+                  fill="#0f172a"
                   fontWeight="600"
                 >
                   {pin.name}
@@ -157,15 +176,33 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           {rightPins.map((pin, index) => {
             const spacing = boxH / (rightPins.length + 1);
             const y = boxY + (index + 1) * spacing;
+            const inverted = isInvertedPin(pin.name);
+            const nc = isNoConnectPin(pin.name);
             return (
               <g key={`r-${pin.number}-${index}`}>
-                <line x1={boxX + boxW} y1={y} x2={boxX + boxW + 26} y2={y} stroke="#6e3729" strokeWidth="2" />
+                <line
+                  x1={inverted ? boxX + boxW + 5 : boxX + boxW}
+                  y1={y}
+                  x2={boxX + boxW + 26}
+                  y2={y}
+                  stroke="#7f1d1d"
+                  strokeWidth="1.6"
+                />
+                {inverted && (
+                  <circle cx={boxX + boxW + 2.6} cy={y} r="2.6" fill="#fdfcf5" stroke="#7f1d1d" strokeWidth="1.3" />
+                )}
+                {nc && (
+                  <g stroke="#7f1d1d" strokeWidth="1.2">
+                    <line x1={boxX + boxW + 23} y1={y - 3} x2={boxX + boxW + 29} y2={y + 3} />
+                    <line x1={boxX + boxW + 23} y1={y + 3} x2={boxX + boxW + 29} y2={y - 3} />
+                  </g>
+                )}
                 <text
-                  x={boxX + boxW + 31}
-                  y={y + 3}
-                  fontSize="8.5"
+                  x={boxX + boxW + 8}
+                  y={y - 3}
+                  fontSize="7.8"
                   fontFamily="monospace"
-                  fill="#5c3022"
+                  fill="#475569"
                   textAnchor="start"
                   fontWeight="bold"
                 >
@@ -174,9 +211,9 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
                 <text
                   x={boxX + boxW - 6}
                   y={y + 3}
-                  fontSize="8.5"
-                  fontFamily="sans-serif"
-                  fill="#412419"
+                  fontSize="8"
+                  fontFamily="serif"
+                  fill="#0f172a"
                   textAnchor="end"
                   fontWeight="600"
                 >
@@ -192,14 +229,14 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             const x = boxX + (index + 1) * spacing;
             return (
               <g key={`t-${pin.number}-${index}`}>
-                <line x1={x} y1={boxY - 22} x2={x} y2={boxY} stroke="#6e3729" strokeWidth="2" />
+                <line x1={x} y1={boxY - 22} x2={x} y2={boxY} stroke="#7f1d1d" strokeWidth="1.6" />
                 <text
-                  x={x}
-                  y={boxY - 26}
-                  fontSize="8"
+                  x={x - 3}
+                  y={boxY - 6}
+                  fontSize="7.5"
                   fontFamily="monospace"
-                  fill="#5c3022"
-                  textAnchor="middle"
+                  fill="#475569"
+                  textAnchor="end"
                   fontWeight="bold"
                 >
                   {pin.number}
@@ -207,9 +244,9 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
                 <text
                   x={x}
                   y={boxY + 11}
-                  fontSize="7.5"
-                  fontFamily="sans-serif"
-                  fill="#412419"
+                  fontSize="7.2"
+                  fontFamily="serif"
+                  fill="#0f172a"
                   textAnchor="middle"
                   fontWeight="600"
                 >
@@ -225,14 +262,14 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             const x = boxX + (index + 1) * spacing;
             return (
               <g key={`b-${pin.number}-${index}`}>
-                <line x1={x} y1={boxY + boxH} x2={x} y2={boxY + boxH + 22} stroke="#6e3729" strokeWidth="2" />
+                <line x1={x} y1={boxY + boxH} x2={x} y2={boxY + boxH + 22} stroke="#7f1d1d" strokeWidth="1.6" />
                 <text
-                  x={x}
-                  y={boxY + boxH + 31}
-                  fontSize="8"
+                  x={x - 3}
+                  y={boxY + boxH + 14}
+                  fontSize="7.5"
                   fontFamily="monospace"
-                  fill="#5c3022"
-                  textAnchor="middle"
+                  fill="#475569"
+                  textAnchor="end"
                   fontWeight="bold"
                 >
                   {pin.number}
@@ -240,9 +277,9 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
                 <text
                   x={x}
                   y={boxY + boxH - 6}
-                  fontSize="7.5"
-                  fontFamily="sans-serif"
-                  fill="#412419"
+                  fontSize="7.2"
+                  fontFamily="serif"
+                  fill="#0f172a"
                   textAnchor="middle"
                   fontWeight="600"
                 >
@@ -252,17 +289,28 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             );
           })}
 
-          {/* Component reference/name */}
+          {/* Component designator & part number */}
           <text
-            x={svgW / 2}
+            x={boxX}
             y={hasFourSides ? 11 : 18}
-            fontSize="9.5"
-            fontFamily="monospace"
-            fill="#523927"
-            textAnchor="middle"
+            fontSize="9"
+            fontFamily="serif"
+            fill="#1e3a8a"
+            textAnchor="start"
             fontWeight="bold"
           >
-            U? ({component.name.slice(0, 14)}) • {component.pins.length} Pins
+            U1
+          </text>
+          <text
+            x={boxX + boxW}
+            y={hasFourSides ? 11 : 18}
+            fontSize="8.8"
+            fontFamily="serif"
+            fill="#1e293b"
+            textAnchor="end"
+            fontWeight="bold"
+          >
+            {component.name.slice(0, 18)} ({component.pins.length}P)
           </text>
         </svg>
       </div>

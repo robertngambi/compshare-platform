@@ -34,6 +34,7 @@ export interface SnapCandidate {
   kind: 'pad' | 'via' | 'trace';
   netName: string;
   label: string;
+  layer?: PcbLayerId | 'all';
 }
 
 export interface RouteSegmentResult {

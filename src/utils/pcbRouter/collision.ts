@@ -119,6 +119,12 @@ export function pointToFeatureEdgeGap(p: Point2D, feature: CopperFeature): numbe
   return closestPointOnSeg(p, fA, fB).dist - feature.halfWidthMm;
 }
 
+export function isSpecificNetName(netName: string | null | undefined): boolean {
+  if (!netName) return false;
+  const n = netName.trim().toUpperCase();
+  return Boolean(n && n !== 'NET' && n !== 'VIA');
+}
+
 export function isFeatureExemptEndpoint(
   feature: CopperFeature,
   activeNet: string | null,
@@ -126,8 +132,22 @@ export function isFeatureExemptEndpoint(
   targetSnapPt?: Point2D | null
 ): boolean {
   if (isSameNetName(activeNet, feature.netName)) return true;
-  if (originPt && pointToFeatureEdgeGap(originPt, feature) <= 0.14) return true;
-  if (targetSnapPt && pointToFeatureEdgeGap(targetSnapPt, feature) <= 0.14) return true;
+
+  const featNet = (feature.netName || '').trim().toUpperCase();
+  const isNeutralVia = feature.kind === 'via' && (!featNet || featNet === 'VIA');
+
+  if (isSpecificNetName(activeNet)) {
+    // Active net is known: NEVER exempt foreign-net pads or traces; only allow neutral un-netted vias at exact endpoints
+    if (isNeutralVia) {
+      if (originPt && pointToFeatureEdgeGap(originPt, feature) <= 0.14) return true;
+      if (targetSnapPt && pointToFeatureEdgeGap(targetSnapPt, feature) <= 0.14) return true;
+    }
+    return false;
+  }
+
+  // Generic trace ('NET'): exempt starting copper if origin lies right on it, or explicit destination snap point
+  if (originPt && pointToFeatureEdgeGap(originPt, feature) <= 0.08) return true;
+  if (targetSnapPt && pointToFeatureEdgeGap(targetSnapPt, feature) <= 0.08) return true;
   return false;
 }
 
@@ -286,13 +306,33 @@ export function route_segment(
   // Candidate 1: Push cursor endpoint cleanly along obstacle outward normal
   const pushedEnd = pushPointOutsideFeature(cursorPt, startPt, primary, reqCenterGap);
 
-  // Candidate 2: Perpendicular shoulder waypoint hugging around mid-segment obstacle
+  // Compute combined bounding box of all violating obstacles for smooth multi-pin bypass shoulders
+  let clusterMinX = Infinity;
+  let clusterMinY = Infinity;
+  let clusterMaxX = -Infinity;
+  let clusterMaxY = -Infinity;
+  for (const v of sortedViolations) {
+    clusterMinX = Math.min(clusterMinX, v.feature.minX);
+    clusterMinY = Math.min(clusterMinY, v.feature.minY);
+    clusterMaxX = Math.max(clusterMaxX, v.feature.maxX);
+    clusterMaxY = Math.max(clusterMaxY, v.feature.maxY);
+  }
+  const clusterCx = (clusterMinX + clusterMaxX) * 0.5;
+  const clusterCy = (clusterMinY + clusterMaxY) * 0.5;
+  const clusterRadius = Math.max(
+    primary.halfWidthMm,
+    Math.hypot(clusterMaxX - clusterMinX, clusterMaxY - clusterMinY) * 0.5
+  );
+
+  // Perpendicular shoulder waypoints hugging around mid-segment obstacle or pin cluster
   const segDx = cursorPt.x - startPt.x;
   const segDy = cursorPt.y - startPt.y;
   const segLen = Math.hypot(segDx, segDy) || 1;
   const perpX = -segDy / segLen;
   const perpY = segDx / segLen;
-  const shoulderOffset = clearanceMm + halfW + primary.halfWidthMm + 0.08;
+  const shoulderOffset = clearanceMm + halfW + primary.halfWidthMm + 0.1;
+  const clusterOffset = clearanceMm + halfW + clusterRadius + 0.14;
+
   const candShoulderA: Point2D = {
     x: Number((primary.cx + perpX * shoulderOffset).toFixed(3)),
     y: Number((primary.cy + perpY * shoulderOffset).toFixed(3)),
@@ -301,8 +341,34 @@ export function route_segment(
     x: Number((primary.cx - perpX * shoulderOffset).toFixed(3)),
     y: Number((primary.cy - perpY * shoulderOffset).toFixed(3)),
   };
+  const clusterShoulderA: Point2D = {
+    x: Number((clusterCx + perpX * clusterOffset).toFixed(3)),
+    y: Number((clusterCy + perpY * clusterOffset).toFixed(3)),
+  };
+  const clusterShoulderB: Point2D = {
+    x: Number((clusterCx - perpX * clusterOffset).toFixed(3)),
+    y: Number((clusterCy - perpY * clusterOffset).toFixed(3)),
+  };
 
-  const candidates: Array<{ end: Point2D; pts: Point2D[] }> = [
+  const candidates: Array<{ end: Point2D; pts: Point2D[] }> = [];
+
+  // Reversed corner knee transition first (often avoids single pad naturally)
+  if (directPts.length >= 3) {
+    const altKnee: Point2D =
+      Math.abs(segDx) > Math.abs(segDy)
+        ? { x: startPt.x, y: cursorPt.y }
+        : { x: cursorPt.x, y: startPt.y };
+    const altPts =
+      cornerStyle === 'ortho90'
+        ? [startPt, altKnee, cursorPt]
+        : [
+            ...buildSegmentTransition(startPt, altKnee, cornerStyle),
+            ...buildSegmentTransition(altKnee, cursorPt, cornerStyle).slice(1),
+          ];
+    candidates.push({ end: cursorPt, pts: altPts });
+  }
+
+  candidates.push(
     { end: pushedEnd, pts: buildSegmentTransition(startPt, pushedEnd, cornerStyle) },
     {
       end: cursorPt,
@@ -318,31 +384,48 @@ export function route_segment(
         ...buildSegmentTransition(candShoulderB, cursorPt, cornerStyle).slice(1),
       ],
     },
-  ];
+    {
+      end: cursorPt,
+      pts: [
+        ...buildSegmentTransition(startPt, clusterShoulderA, cornerStyle),
+        ...buildSegmentTransition(clusterShoulderA, cursorPt, cornerStyle).slice(1),
+      ],
+    },
+    {
+      end: cursorPt,
+      pts: [
+        ...buildSegmentTransition(startPt, clusterShoulderB, cornerStyle),
+        ...buildSegmentTransition(clusterShoulderB, cursorPt, cornerStyle).slice(1),
+      ],
+    },
+    {
+      end: pushedEnd,
+      pts: [
+        ...buildSegmentTransition(startPt, candShoulderA, cornerStyle),
+        ...buildSegmentTransition(candShoulderA, pushedEnd, cornerStyle).slice(1),
+      ],
+    },
+    {
+      end: pushedEnd,
+      pts: [
+        ...buildSegmentTransition(startPt, candShoulderB, cornerStyle),
+        ...buildSegmentTransition(candShoulderB, pushedEnd, cornerStyle).slice(1),
+      ],
+    }
+  );
 
-  // If cursor itself is trapped inside/against obstacle, also test shoulder+pushedEnd combos
-  candidates.push({
-    end: pushedEnd,
-    pts: [
-      ...buildSegmentTransition(startPt, candShoulderA, cornerStyle),
-      ...buildSegmentTransition(candShoulderA, pushedEnd, cornerStyle).slice(1),
-    ],
-  });
-  candidates.push({
-    end: pushedEnd,
-    pts: [
-      ...buildSegmentTransition(startPt, candShoulderB, cornerStyle),
-      ...buildSegmentTransition(candShoulderB, pushedEnd, cornerStyle).slice(1),
-    ],
-  });
-
-  // Also test reversed corner transition if miter45/ortho90 shoulder clipped the other side
-  if (directPts.length === 3) {
-    const altKnee: Point2D =
-      Math.abs(segDx) > Math.abs(segDy)
-        ? { x: startPt.x, y: cursorPt.y }
-        : { x: cursorPt.x, y: startPt.y };
-    candidates.push({ end: cursorPt, pts: [startPt, altKnee, cursorPt] });
+  // Soft ray step-backs toward pushedEnd/cursorPt if cursor sits inside or behind a tight cluster
+  for (const t of [0.82, 0.64, 0.45, 0.28]) {
+    const stepped: Point2D = {
+      x: Number((startPt.x + (pushedEnd.x - startPt.x) * t).toFixed(3)),
+      y: Number((startPt.y + (pushedEnd.y - startPt.y) * t).toFixed(3)),
+    };
+    if (Math.hypot(stepped.x - startPt.x, stepped.y - startPt.y) > 0.15) {
+      candidates.push({
+        end: stepped,
+        pts: buildSegmentTransition(startPt, stepped, cornerStyle),
+      });
+    }
   }
 
   for (const cand of candidates) {

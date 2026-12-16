@@ -71,7 +71,7 @@ export function buildSegmentTransition(p0: Point2D, p1: Point2D, style: TraceCor
     const a = { x: knee.x + ux0 * leg, y: knee.y + uy0 * leg };
     const b = { x: knee.x + ux1 * leg, y: knee.y + uy1 * leg };
     const pts: Point2D[] = [p0];
-    const steps = 6;
+    const steps = 10;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const mt = 1 - t;
@@ -96,23 +96,68 @@ export function buildSegmentTransition(p0: Point2D, p1: Point2D, style: TraceCor
   return [p0, { x: Number(p0.x.toFixed(3)), y: Number((p0.y + sy * (ady - d)).toFixed(3)) }, p1];
 }
 
+function mergeCollinearPoints(points: Point2D[]): Point2D[] {
+  if (points.length <= 2) return points;
+  const out: Point2D[] = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = out[out.length - 1];
+    const b = points[i];
+    const c = points[i + 1];
+    const v1x = b.x - a.x;
+    const v1y = b.y - a.y;
+    const v2x = c.x - b.x;
+    const v2y = c.y - b.y;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 < 0.02 || l2 < 0.02) continue;
+    const cross = Math.abs(v1x * v2y - v1y * v2x) / (l1 * l2);
+    const dot = (v1x * v2x + v1y * v2y) / (l1 * l2);
+    if (cross < 0.02 && dot > 0.9) continue;
+    out.push(b);
+  }
+  out.push(points[points.length - 1]);
+  return out;
+}
+
 /**
  * Chamfers or smooths multi-vertex polylines cleanly according to cornerStyle.
  */
 export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Point2D[] {
   if (points.length <= 1) return points;
-  if (points.length === 2) {
-    return buildSegmentTransition(points[0], points[1], style);
-  }
-  if (style === 'ortho90') {
-    return points.map(p => ({ x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)) }));
+  const cleanIn = dedupeClosePoints(
+    points.map(p => ({ x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)) })),
+    0.03
+  );
+  if (cleanIn.length <= 1) return cleanIn;
+  if (cleanIn.length === 2) {
+    return buildSegmentTransition(cleanIn[0], cleanIn[1], style);
   }
 
-  const out: Point2D[] = [points[0]];
-  for (let i = 1; i < points.length - 1; i++) {
+  if (style === 'ortho90') {
+    const orthoPts: Point2D[] = [cleanIn[0]];
+    for (let i = 0; i < cleanIn.length - 1; i++) {
+      const a = orthoPts[orthoPts.length - 1];
+      const b = cleanIn[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      if (Math.abs(dx) >= 0.05 && Math.abs(dy) >= 0.05) {
+        const knee =
+          Math.abs(dx) >= Math.abs(dy)
+            ? { x: Number(b.x.toFixed(3)), y: Number(a.y.toFixed(3)) }
+            : { x: Number(a.x.toFixed(3)), y: Number(b.y.toFixed(3)) };
+        orthoPts.push(knee);
+      }
+      orthoPts.push(b);
+    }
+    return mergeCollinearPoints(dedupeClosePoints(orthoPts, 0.02));
+  }
+
+  const normalized = mergeCollinearPoints(cleanIn);
+  const out: Point2D[] = [normalized[0]];
+  for (let i = 1; i < normalized.length - 1; i++) {
     const prev = out[out.length - 1];
-    const curr = points[i];
-    const next = points[i + 1];
+    const curr = normalized[i];
+    const next = normalized[i + 1];
     const v1x = prev.x - curr.x;
     const v1y = prev.y - curr.y;
     const v2x = next.x - curr.x;
@@ -127,11 +172,12 @@ export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Po
 
     const dot = (v1x * v2x + v1y * v2y) / (len1 * len2);
     // Skip almost-collinear vertices
-    if (dot < -0.985) {
+    if (dot < -0.975) {
       continue;
     }
 
-    const chamfer = Math.min(0.45, len1 * 0.35, len2 * 0.35);
+    const maxChamfer = style === 'curved' ? 0.95 : 0.65;
+    const chamfer = Math.min(maxChamfer, len1 * 0.4, len2 * 0.4);
     if (chamfer < 0.06) {
       out.push(curr);
       continue;
@@ -148,8 +194,8 @@ export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Po
 
     if (style === 'curved') {
       out.push(pEnter);
-      for (let s = 1; s <= 3; s++) {
-        const t = s / 4;
+      for (let s = 1; s <= 5; s++) {
+        const t = s / 6;
         const mt = 1 - t;
         out.push({
           x: Number((mt * mt * pEnter.x + 2 * mt * t * curr.x + t * t * pExit.x).toFixed(3)),
@@ -162,7 +208,7 @@ export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Po
       out.push(pEnter, pExit);
     }
   }
-  out.push(points[points.length - 1]);
+  out.push(normalized[normalized.length - 1]);
   return dedupeClosePoints(out, 0.02);
 }
 

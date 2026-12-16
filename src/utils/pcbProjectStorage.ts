@@ -1,14 +1,77 @@
 import JSZip from 'jszip';
 import {
   ElectronicComponent,
+  PcbBoardDocument,
+  PcbComponentPlacementSnapshot,
+  PcbCustomPadPreset,
   PcbLayerConfig,
   PcbPlacedComponent,
   PcbProject,
   PcbSetupConfig,
+  SchematicPageInfo,
+  SchematicPageSize,
 } from '../types';
 import { downloadBlob } from './converterEngine';
 
 const STORAGE_KEY_PROJECTS = 'compshare_pcb_projects_v1';
+const STORAGE_KEY_CUSTOM_PAD_PRESETS = 'compshare_pcb_custom_pad_presets_v1';
+
+export const loadGlobalCustomPadPresets = (): PcbCustomPadPreset[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_PAD_PRESETS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+export const saveGlobalCustomPadPresets = (presets: PcbCustomPadPreset[]): void => {
+  try {
+    localStorage.setItem(STORAGE_KEY_CUSTOM_PAD_PRESETS, JSON.stringify(presets));
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
+export const SCHEMATIC_PAGE_DIMENSIONS: Record<
+  SchematicPageSize,
+  { width: number; height: number; label: string; mmLabel: string }
+> = {
+  A4: { width: 1000, height: 660, label: 'A4', mmLabel: '297 × 210 mm' },
+  A3: { width: 1320, height: 920, label: 'A3', mmLabel: '420 × 297 mm' },
+  A2: { width: 1700, height: 1180, label: 'A2', mmLabel: '594 × 420 mm' },
+  A1: { width: 2200, height: 1520, label: 'A1', mmLabel: '841 × 594 mm' },
+};
+
+export const resolveSilkFontCss = (fontName?: string): string => {
+  const clean = (fontName || '').trim().toLowerCase();
+  if (clean === 'arial') return 'Arial, Helvetica, sans-serif';
+  if (clean === 'roboto') return 'Roboto, system-ui, -apple-system, sans-serif';
+  if (clean === 'jetbrains mono') {
+    return '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+  }
+  if (clean === 'mogan gothic') {
+    return '"Mogan Gothic", Impact, "Arial Narrow", "Franklin Gothic Medium", sans-serif';
+  }
+  if (clean === 'courier new') return '"Courier New", Courier, monospace';
+  if (clean === 'georgia') return 'Georgia, "Times New Roman", serif';
+  if (clean === 'verdana') return 'Verdana, Geneva, sans-serif';
+  if (clean === 'consolas') return 'Consolas, "Liberation Mono", Menlo, monospace';
+  if (clean === 'serif') return 'Georgia, serif';
+  if (clean === 'sans') return 'system-ui, -apple-system, sans-serif';
+  return 'ui-monospace, SFMono-Regular, Menlo, monospace';
+};
+
+export const resolveSilkTextSizeMm = (sizeStr?: string): number => {
+  const txt = (sizeStr || '12px').trim().toLowerCase();
+  const raw = parseFloat(txt);
+  const val = Number.isFinite(raw) && raw > 0 ? raw : 12;
+  // Explicit mm unit or small numeric values treat as mm; px treats 12px = 1.38mm
+  const mm = txt.endsWith('mm') || (!txt.endsWith('px') && val <= 6) ? val : val * 0.115;
+  return Math.max(0.4, Math.min(8.0, Number(mm.toFixed(3))));
+};
 
 export const createDefaultLayers = (layerCount: 1 | 2 | 4 | 6 = 4): PcbLayerConfig[] => [
   { id: 'top', name: 'Top Layer', color: '#e11d48', thickness: 'Auto', visible: true },
@@ -25,10 +88,12 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   layerCount: 4,
   boardThickness: '1.6mm',
   copperThickness: '0.035mm',
-  pcbColor: '#0f3d1f',
+  pcbColor: '#1e5226',
   silkscreenColor: '#ffffff',
   silkTextSize: '12px',
   silkTextFont: 'Mogan Gothic',
+  includeReferences: true,
+  includePartValues: true,
   boardMode: 'single_layer',
   boardWidthMm: 100,
   boardHeightMm: 72,
@@ -38,19 +103,44 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   clearanceMm: 0.2,
   padToTraceClearanceMm: 0.25,
   zonalClearanceMm: 0.35,
+  maskClearanceMm: 0.1,
   viaDrillMm: 0.4,
   layers: createDefaultLayers(4),
 });
 
 export const createNewPcbProject = (name: string, description: string): PcbProject => {
   const now = Date.now();
+  const defSetup = createDefaultPcbSetup();
+  const defaultSchPage: SchematicPageInfo = {
+    id: 'sch_page_1',
+    name: 'Page 1',
+    pageSize: 'A4',
+  };
+  const defaultPcbBoard: PcbBoardDocument = {
+    id: 'pcb_board_1',
+    name: 'Main PCB',
+    setup: defSetup,
+    traces: [],
+    vias: [],
+    zones: [],
+    customPads: [],
+    graphics: [],
+    placements: {},
+  };
   return {
     id: `csfo_${now}_${Math.random().toString(36).slice(2, 7)}`,
     name: name.trim() || 'Project 1',
     description: description.trim() || 'CompShare PCB Design Project',
+    version: '1.0',
+    company: 'CompShare Studio',
+    schematicPageSize: 'A4',
+    activeSchematicPageId: defaultSchPage.id,
+    schematicPages: [defaultSchPage],
+    activePcbBoardId: defaultPcbBoard.id,
+    pcbBoards: [defaultPcbBoard],
     createdAt: now,
     updatedAt: now,
-    setup: createDefaultPcbSetup(),
+    setup: defSetup,
     components: [],
     wires: [],
     powerPorts: [],
@@ -58,7 +148,7 @@ export const createNewPcbProject = (name: string, description: string): PcbProje
     vias: [],
     zones: [],
     customPads: [],
-    customPadPresets: [],
+    customPadPresets: loadGlobalCustomPadPresets(),
     graphics: [],
   };
 };
@@ -286,29 +376,240 @@ export const computeSchematicWireJunctions = (
   return junctions;
 };
 
+const snapshotActivePcbBoard = (project: PcbProject): PcbBoardDocument => {
+  const activeId = project.activePcbBoardId || 'pcb_board_1';
+  const existing = (project.pcbBoards || []).find(b => b.id === activeId);
+  const placements: Record<string, PcbComponentPlacementSnapshot> = {};
+  project.components.forEach(c => {
+    placements[c.instanceId] = {
+      pcbX: c.pcbX,
+      pcbY: c.pcbY,
+      pcbRotation: c.pcbRotation,
+      pcbLayer: c.pcbLayer,
+      pcbRefDx: c.pcbRefDx,
+      pcbRefDy: c.pcbRefDy,
+      pcbValDx: c.pcbValDx,
+      pcbValDy: c.pcbValDy,
+      showPcbValue: c.showPcbValue,
+    };
+  });
+  return {
+    id: activeId,
+    name: existing?.name || 'Main PCB',
+    setup: project.setup,
+    traces: project.traces,
+    vias: project.vias,
+    zones: project.zones,
+    customPads: project.customPads,
+    graphics: project.graphics.filter(g => g.scope === 'pcb'),
+    placements,
+  };
+};
+
+export const switchPcbBoardInProject = (
+  project: PcbProject,
+  targetBoardId: string
+): PcbProject => {
+  const boards =
+    Array.isArray(project.pcbBoards) && project.pcbBoards.length > 0
+      ? project.pcbBoards
+      : [snapshotActivePcbBoard(project)];
+  const currentId = project.activePcbBoardId || boards[0].id;
+  if (currentId === targetBoardId) return project;
+  const savedCurrent = snapshotActivePcbBoard({ ...project, activePcbBoardId: currentId, pcbBoards: boards });
+  const updatedBoards = boards.map(b => (b.id === currentId ? savedCurrent : b));
+  const target = updatedBoards.find(b => b.id === targetBoardId);
+  if (!target) return project;
+  const schGraphics = project.graphics.filter(g => g.scope !== 'pcb');
+  const nextComponents = project.components.map((c, idx) => {
+    const snap = target.placements?.[c.instanceId];
+    if (snap) {
+      return { ...c, ...snap };
+    }
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    return {
+      ...c,
+      pcbX: -28 + col * 28,
+      pcbY: -18 + row * 22,
+      pcbRotation: 0,
+      pcbLayer: 'top' as const,
+      pcbRefDx: 0,
+      pcbRefDy: 0,
+      pcbValDx: 0,
+      pcbValDy: 0,
+    };
+  });
+  return {
+    ...project,
+    activePcbBoardId: target.id,
+    pcbBoards: updatedBoards,
+    setup: target.setup,
+    traces: target.traces,
+    vias: target.vias,
+    zones: target.zones,
+    customPads: target.customPads,
+    graphics: [...schGraphics, ...target.graphics],
+    components: nextComponents,
+  };
+};
+
+export const createPcbBoardInProject = (
+  project: PcbProject,
+  boardName: string,
+  baseSetup?: PcbSetupConfig
+): PcbProject => {
+  const boards =
+    Array.isArray(project.pcbBoards) && project.pcbBoards.length > 0
+      ? project.pcbBoards
+      : [snapshotActivePcbBoard(project)];
+  const currentId = project.activePcbBoardId || boards[0].id;
+  const savedCurrent = snapshotActivePcbBoard({ ...project, activePcbBoardId: currentId, pcbBoards: boards });
+  const updatedBoards = boards.map(b => (b.id === currentId ? savedCurrent : b));
+  const newBoardId = `pcb_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+  const cleanName = boardName.trim() || `PCB ${updatedBoards.length + 1}`;
+  const clonedSetup: PcbSetupConfig = {
+    ...(baseSetup || project.setup),
+    layers: (baseSetup || project.setup).layers.map(l => ({ ...l })),
+  };
+  const initialPlacements: Record<string, PcbComponentPlacementSnapshot> = {};
+  const nextComponents = project.components.map((c, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    const snap: PcbComponentPlacementSnapshot = {
+      pcbX: -28 + col * 28,
+      pcbY: -18 + row * 22,
+      pcbRotation: 0,
+      pcbLayer: 'top',
+      pcbRefDx: 0,
+      pcbRefDy: 0,
+      pcbValDx: 0,
+      pcbValDy: 0,
+      showPcbValue: c.showPcbValue ?? true,
+    };
+    initialPlacements[c.instanceId] = snap;
+    return { ...c, ...snap };
+  });
+  const newBoard: PcbBoardDocument = {
+    id: newBoardId,
+    name: cleanName,
+    setup: clonedSetup,
+    traces: [],
+    vias: [],
+    zones: [],
+    customPads: [],
+    graphics: [],
+    placements: initialPlacements,
+  };
+  const schGraphics = project.graphics.filter(g => g.scope !== 'pcb');
+  return {
+    ...project,
+    activePcbBoardId: newBoardId,
+    pcbBoards: [...updatedBoards, newBoard],
+    setup: clonedSetup,
+    traces: [],
+    vias: [],
+    zones: [],
+    customPads: [],
+    graphics: schGraphics,
+    components: nextComponents,
+  };
+};
+
 export const normalizePcbProject = (candidate: Partial<PcbProject> & { name: string }): PcbProject => {
   const base = createNewPcbProject(candidate.name, candidate.description || '');
   const defSetup = createDefaultPcbSetup();
+  const mergedSetup: PcbSetupConfig = {
+    ...defSetup,
+    ...(candidate.setup || {}),
+    includeReferences: candidate.setup?.includeReferences !== false,
+    includePartValues: candidate.setup?.includePartValues !== false,
+    maskClearanceMm: candidate.setup?.maskClearanceMm ?? 0.1,
+    layers:
+      Array.isArray(candidate.setup?.layers) && candidate.setup.layers.length > 0
+        ? candidate.setup.layers
+        : defSetup.layers,
+  };
+  const pages: SchematicPageInfo[] =
+    Array.isArray(candidate.schematicPages) && candidate.schematicPages.length > 0
+      ? candidate.schematicPages
+      : [
+          {
+            id: candidate.activeSchematicPageId || 'sch_page_1',
+            name: 'Page 1',
+            pageSize: candidate.schematicPageSize || 'A4',
+          },
+        ];
+  const activeSchId = candidate.activeSchematicPageId || pages[0].id;
+  const activeSchSize =
+    pages.find(p => p.id === activeSchId)?.pageSize || candidate.schematicPageSize || 'A4';
+
+  const normalizedComponents = Array.isArray(candidate.components) ? candidate.components : [];
+  const normalizedTraces = Array.isArray(candidate.traces) ? candidate.traces : [];
+  const normalizedVias = Array.isArray(candidate.vias) ? candidate.vias : [];
+  const normalizedZones = Array.isArray(candidate.zones) ? candidate.zones : [];
+  const normalizedCustomPads = Array.isArray(candidate.customPads) ? candidate.customPads : [];
+  const normalizedGraphics = Array.isArray(candidate.graphics) ? candidate.graphics : [];
+
+  const boards: PcbBoardDocument[] =
+    Array.isArray(candidate.pcbBoards) && candidate.pcbBoards.length > 0
+      ? candidate.pcbBoards
+      : [
+          {
+            id: candidate.activePcbBoardId || 'pcb_board_1',
+            name: 'Main PCB',
+            setup: mergedSetup,
+            traces: normalizedTraces,
+            vias: normalizedVias,
+            zones: normalizedZones,
+            customPads: normalizedCustomPads,
+            graphics: normalizedGraphics.filter(g => g.scope === 'pcb'),
+            placements: Object.fromEntries(
+              normalizedComponents.map(c => [
+                c.instanceId,
+                {
+                  pcbX: c.pcbX,
+                  pcbY: c.pcbY,
+                  pcbRotation: c.pcbRotation,
+                  pcbLayer: c.pcbLayer,
+                  pcbRefDx: c.pcbRefDx,
+                  pcbRefDy: c.pcbRefDy,
+                  pcbValDx: c.pcbValDx,
+                  pcbValDy: c.pcbValDy,
+                  showPcbValue: c.showPcbValue,
+                },
+              ])
+            ),
+          },
+        ];
+
   return {
     ...base,
     ...candidate,
-    setup: {
-      ...defSetup,
-      ...(candidate.setup || {}),
-      layers:
-        Array.isArray(candidate.setup?.layers) && candidate.setup.layers.length > 0
-          ? candidate.setup.layers
-          : defSetup.layers,
-    },
-    components: Array.isArray(candidate.components) ? candidate.components : [],
+    version: candidate.version || '1.0',
+    company: candidate.company ?? 'CompShare Studio',
+    schematicPageSize: activeSchSize,
+    activeSchematicPageId: activeSchId,
+    schematicPages: pages,
+    activePcbBoardId: candidate.activePcbBoardId || boards[0].id,
+    pcbBoards: boards,
+    setup: mergedSetup,
+    components: normalizedComponents,
     wires: Array.isArray(candidate.wires) ? candidate.wires : [],
     powerPorts: Array.isArray(candidate.powerPorts) ? candidate.powerPorts : [],
-    traces: Array.isArray(candidate.traces) ? candidate.traces : [],
-    vias: Array.isArray(candidate.vias) ? candidate.vias : [],
-    zones: Array.isArray(candidate.zones) ? candidate.zones : [],
-    customPads: Array.isArray(candidate.customPads) ? candidate.customPads : [],
-    customPadPresets: Array.isArray(candidate.customPadPresets) ? candidate.customPadPresets : [],
-    graphics: Array.isArray(candidate.graphics) ? candidate.graphics : [],
+    traces: normalizedTraces,
+    vias: normalizedVias,
+    zones: normalizedZones,
+    customPads: normalizedCustomPads,
+    customPadPresets: (() => {
+      const globalPresets = loadGlobalCustomPadPresets();
+      const projPresets = Array.isArray(candidate.customPadPresets) ? candidate.customPadPresets : [];
+      const merged = new Map<string, PcbCustomPadPreset>();
+      globalPresets.forEach(p => merged.set(p.id, p));
+      projPresets.forEach(p => merged.set(p.id, p));
+      return Array.from(merged.values());
+    })(),
+    graphics: normalizedGraphics,
   };
 };
 
@@ -346,20 +647,25 @@ export const getNextDesignator = (
   component: ElectronicComponent,
   existing: PcbPlacedComponent[]
 ): string => {
-  const cat = (component.category || component.name || '').toUpperCase();
-  const prefix = cat.includes('RESIST')
-    ? 'R'
-    : cat.includes('CAPACIT')
-    ? 'C'
-    : cat.includes('INDUCT')
-    ? 'L'
-    : cat.includes('DIOD') || cat.includes('LED')
-    ? 'D'
-    : cat.includes('TRANSIST') || cat.includes('MOSFET')
-    ? 'Q'
-    : cat.includes('CONNECT') || cat.includes('HEADER') || cat.includes('USB')
-    ? 'J'
-    : 'U';
+  const pkg = (component.packageType || '').toUpperCase();
+  const fam = (component.packageSpec?.family || '').toUpperCase();
+  const cat = `${component.category || ''} ${component.name || ''} ${component.description || ''}`.toUpperCase();
+  const prefix =
+    fam === 'RES' || pkg.startsWith('RES') || /\bRESIST(OR)?\b/.test(cat)
+      ? 'R'
+      : fam === 'CAP' || fam === 'CAP_POL' || fam === 'CAP_DISK' || pkg.startsWith('CAP') || /\bCAPACIT(OR)?\b/.test(cat)
+      ? 'C'
+      : fam === 'IND' || pkg.startsWith('IND') || /\bINDUCT(OR)?\b|\bCHOKE\b|\bFERRITE\b/.test(cat)
+      ? 'L'
+      : fam === 'DIODE' || fam === 'LED' || /^(SOD|SMA|SMB|SMC|LED)/.test(pkg) || /\bDIOD(E)?\b|\bLED\b|\bRECTIFIER\b|\bSCHOTTKY\b|\bZENER\b/.test(cat)
+      ? 'D'
+      : fam === 'TO' || pkg.startsWith('TO-') || /\bTRANSIST(OR)?\b|\bMOSFET\b|\bBJT\b|\bIGBT\b|\bTRIAC\b|\bFET\b/.test(cat)
+      ? 'Q'
+      : fam === 'SIL' || pkg.startsWith('SIL') || /\bCONNECT(OR)?\b|\bHEADER\b|\bUSB\b|\bTERMINAL\b|\bSOCKET\b|\bJACK\b/.test(cat)
+      ? 'J'
+      : fam === 'XTAL' || pkg.includes('XTAL') || /\bCRYSTAL\b|\bOSCILLATOR\b|\bRESONATOR\b|\bXTAL\b/.test(cat)
+      ? 'Y'
+      : 'U';
 
   let index = 1;
   const used = new Set(existing.map(item => item.designator));
@@ -616,8 +922,9 @@ export const computeBoardRatsnest = (project: PcbProject): RatsnestLink[] => {
     // Connect wire endpoints/segments touching Power Ports or Net Ties of same name
     for (const port of project.powerPorts) {
       if (port.kind === 'NC') continue;
-      const px = port.kind === 'PIN' ? port.x - 14 : port.x;
-      const py = port.y;
+      const pinOff = port.kind === 'PIN' ? rotateOffset(-14, 0, port.rotation || 0) : { x: 0, y: 0 };
+      const px = port.x + pinOff.x;
+      const py = port.y + pinOff.y;
       const touchesPort = wire.points.some(pt => Math.hypot(pt.x - px, pt.y - py) <= 10) ||
         isPointOnTrace(px, py, wire.points, 8);
       if (touchesPort) {

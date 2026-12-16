@@ -70,18 +70,21 @@ function buildOccupancyGrid(
   maxY: number,
   activeLayer: PcbLayerId,
   activeNet: string | null,
-  traceHalfW: number,
+  _traceHalfW: number,
   inflationMm: number,
   spatialIndex: CopperSpatialIndex,
   startPt: Point2D,
-  targetPt: Point2D
+  targetPt: Point2D,
+  previewFast = false
 ): GridField {
   const spanX = Math.max(2, maxX - minX);
   const spanY = Math.max(2, maxY - minY);
-  // Keep 0.1mm resolution across normal routing spans; cap grid dimension for instant frame times on very wide boards
-  const stepMm = Math.max(0.1, Number((Math.max(spanX, spanY) / 210).toFixed(3)));
-  const cols = Math.min(220, Math.max(12, Math.ceil(spanX / stepMm) + 1));
-  const rows = Math.min(220, Math.max(12, Math.ceil(spanY / stepMm) + 1));
+  const maxDim = previewFast ? 92 : 210;
+  const minStep = previewFast ? 0.16 : 0.1;
+  const stepMm = Math.max(minStep, Number((Math.max(spanX, spanY) / maxDim).toFixed(3)));
+  const capDim = previewFast ? 96 : 220;
+  const cols = Math.min(capDim, Math.max(12, Math.ceil(spanX / stepMm) + 1));
+  const rows = Math.min(capDim, Math.max(12, Math.ceil(spanY / stepMm) + 1));
 
   const size = cols * rows;
   const blocked = new Uint8Array(size);
@@ -124,14 +127,18 @@ function buildOccupancyGrid(
     }
   }
 
-  // Ensure start & target cells stay traversable so A* never fails from rounding edge proximity
-  const clampCell = (pt: Point2D) => {
+  // Ensure start cell (and valid target cell when it does not violate a foreign feature) stay traversable
+  const clampCell = (pt: Point2D, checkForeign: boolean) => {
+    if (checkForeign) {
+      const hitsForeign = foreignFeatures.some(f => pointToFeatureEdgeGap(pt, f) < inflationMm);
+      if (hitsForeign) return;
+    }
     const c = Math.max(0, Math.min(cols - 1, Math.round((pt.x - minX) / stepMm)));
     const r = Math.max(0, Math.min(rows - 1, Math.round((pt.y - minY) / stepMm)));
     blocked[r * cols + c] = 0;
   };
-  clampCell(startPt);
-  clampCell(targetPt);
+  clampCell(startPt, false);
+  clampCell(targetPt, true);
 
   // Two-pass chamfer distance transform in mm for continuous obstacle-hugging weight
   const diag = stepMm * Math.SQRT2;
@@ -187,7 +194,8 @@ function runAStarSegment(
   grid: GridField,
   startPt: Point2D,
   goalPt: Point2D,
-  hugWeight: number
+  hugWeight: number,
+  maxExpandLimit = 32000
 ): Point2D[] | null {
   const { cols, rows, originX, originY, stepMm, blocked, distField } = grid;
   const sc = Math.max(0, Math.min(cols - 1, Math.round((startPt.x - originX) / stepMm)));
@@ -230,7 +238,7 @@ function runAStarSegment(
   ];
 
   let expanded = 0;
-  const maxExpand = Math.min(total * 2, 32000);
+  const maxExpand = Math.min(total * 2, maxExpandLimit);
 
   while (open.size > 0 && expanded < maxExpand) {
     const cur = open.pop()!;
@@ -396,8 +404,10 @@ export function computeWeavingGhostPath(
   clearanceMm: number,
   cornerStyle: TraceCornerStyle,
   spatialIndex: CopperSpatialIndex,
-  originPt?: Point2D | null
+  originPt?: Point2D | null,
+  opts?: { previewFast?: boolean }
 ): GhostPathResult {
+  const previewFast = Boolean(opts?.previewFast);
   const halfW = Math.max(0.08, traceWidthMm * 0.5);
   const netToUse = activeNet || target.netName || null;
   const startOrigin = originPt || startPt;
@@ -423,7 +433,7 @@ export function computeWeavingGhostPath(
     };
   }
 
-  const margin = 5.5;
+  const margin = previewFast ? 4.2 : 5.5;
   const minX = Math.min(startPt.x, target.x) - margin;
   const minY = Math.min(startPt.y, target.y) - margin;
   const maxX = Math.max(startPt.x, target.x) + margin;
@@ -442,8 +452,10 @@ export function computeWeavingGhostPath(
   let hugWeight = 0.3;
   let extraInflation = 0.05;
   let bestCandidate: Point2D[] | null = null;
+  const maxAttempts = previewFast ? 1 : 3;
+  const expandCap = previewFast ? 5500 : 32000;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const inflationMm = clearanceMm + halfW + extraInflation;
     const grid = buildOccupancyGrid(
       minX,
@@ -456,13 +468,20 @@ export function computeWeavingGhostPath(
       inflationMm,
       spatialIndex,
       startOrigin,
-      target
+      target,
+      previewFast
     );
 
     // Try stitched perpendicular waypoints first; if any sub-leg fails, fall back to direct end-to-end A*
     let stitchedRaw: Point2D[] | null = [];
     for (let i = 0; i < stitchedWaypoints.length - 1; i++) {
-      const sub = runAStarSegment(grid, stitchedWaypoints[i], stitchedWaypoints[i + 1], hugWeight);
+      const sub = runAStarSegment(
+        grid,
+        stitchedWaypoints[i],
+        stitchedWaypoints[i + 1],
+        hugWeight,
+        expandCap
+      );
       if (!sub) {
         stitchedRaw = null;
         break;
@@ -473,7 +492,7 @@ export function computeWeavingGhostPath(
     const rawPath =
       stitchedRaw && stitchedRaw.length >= 2
         ? stitchedRaw
-        : runAStarSegment(grid, startPt, target, hugWeight);
+        : runAStarSegment(grid, startPt, target, hugWeight, expandCap);
 
     if (rawPath && rawPath.length >= 2) {
       const simplified = douglasPeucker(rawPath, 0.1);

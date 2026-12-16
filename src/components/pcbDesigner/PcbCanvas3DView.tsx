@@ -9,7 +9,7 @@ import {
   createRoundedCopperPadGeometry,
   PadHoleCutout,
 } from '../../utils/threeChipBuilder';
-import { rotateOffset } from '../../utils/pcbProjectStorage';
+import { rotateOffset, resolveSilkFontCss, resolveSilkTextSizeMm } from '../../utils/pcbProjectStorage';
 import {
   analyzePcbOutlines,
   buildProjectObstaclesForZone,
@@ -22,6 +22,7 @@ import {
   pointInPolygon,
   rebuild_plane,
   sampleArcPoints,
+  signedArea,
 } from '../../utils/powerPlaneGeometry';
 
 interface PcbCanvas3DViewProps {
@@ -30,17 +31,22 @@ interface PcbCanvas3DViewProps {
   externalZoomTrigger?: { seq: number; mode: 'in' | 'out' | 'fit' };
 }
 
-function createSilkscreenLabelTexture(text: string, color: string): THREE.CanvasTexture {
+function createSilkscreenLabelTexture(text: string, color: string, fontStyle?: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 96;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = color;
-  ctx.font = '700 44px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  const family = resolveSilkFontCss(fontStyle);
+  ctx.font = `700 44px ${family}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text.slice(0, 12), 128, 48);
+  const clean = text.slice(0, 14);
+  ctx.fillText(clean, 128, 48);
+  ctx.strokeText(clean, 128, 48);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
@@ -206,39 +212,15 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       return t;
     };
 
-    // 4. Shared Studio PBR Material Library (Darker Green Soldermask & Resist Film)
-    const rawPcbHex = (project.setup.pcbColor || '#0f3d1f').trim();
-    const effectivePcbHex = rawPcbHex.toLowerCase() === '#155e2c' ? '#0f3d1f' : rawPcbHex;
+    // 4. Shared Studio PBR Material Library (Soldermask & Resist Film)
+    const rawPcbHex = (project.setup.pcbColor || '#1e5226').trim();
+    const effectivePcbHex = rawPcbHex.toLowerCase() === '#155e2c' ? '#1e5226' : rawPcbHex;
     const pcbColorObj = new THREE.Color(effectivePcbHex);
 
     const pcbMat = new THREE.MeshStandardMaterial({
       color: pcbColorObj,
       roughness: 0.4,
       metalness: 0.14,
-    });
-    const resistTopMat = new THREE.MeshStandardMaterial({
-      color: pcbColorObj,
-      roughness: 0.28,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 0.66,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-      side: THREE.FrontSide,
-    });
-    const resistBotMat = new THREE.MeshStandardMaterial({
-      color: pcbColorObj,
-      roughness: 0.28,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 0.66,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-      side: THREE.BackSide,
     });
     const fr4EdgeMat = new THREE.MeshStandardMaterial({
       color: 0x7c7458,
@@ -275,53 +257,37 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     const silkLineMat = new THREE.LineBasicMaterial({ color: silkColorHex });
     const silkDotMat = new THREE.MeshBasicMaterial({ color: silkColorHex, side: THREE.DoubleSide });
 
-    const topCopperCol = new THREE.Color(
-      project.setup.layers.find(l => l.id === 'top')?.color || '#dc2626'
-    );
-    const botCopperCol = new THREE.Color(
-      project.setup.layers.find(l => l.id === 'bottom')?.color || '#2563eb'
-    );
-    // Warm copper metallic tracks placed beneath translucent soldermask resist
-    const copperSheen = new THREE.Color(0xd99b38);
-    const traceTopColor = topCopperCol.clone().lerp(copperSheen, 0.54);
-    const traceBotColor = botCopperCol.clone().lerp(copperSheen, 0.54);
+    // Traces covered by soldermask resist: same soldermask color/finish with subtle embossed relief (not exposed shiny copper)
+    const resistTraceTopColor = pcbColorObj.clone().offsetHSL(0, 0.02, 0.048);
+    const resistTraceBotColor = pcbColorObj.clone().offsetHSL(0, 0.015, 0.042);
 
     const copperTopMat = new THREE.MeshStandardMaterial({
-      color: traceTopColor,
-      metalness: 0.86,
-      roughness: 0.24,
+      color: resistTraceTopColor,
+      metalness: 0.14,
+      roughness: 0.42,
     });
     const copperBotMat = new THREE.MeshStandardMaterial({
-      color: traceBotColor,
-      metalness: 0.86,
-      roughness: 0.24,
+      color: resistTraceBotColor,
+      metalness: 0.14,
+      roughness: 0.42,
     });
 
-    const zoneTopMat = new THREE.MeshStandardMaterial({
-      color: traceTopColor,
-      metalness: 0.62,
-      roughness: 0.32,
-      transparent: true,
-      opacity: 0.42,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const zoneBotMat = new THREE.MeshStandardMaterial({
-      color: traceBotColor,
-      metalness: 0.62,
-      roughness: 0.32,
-      transparent: true,
-      opacity: 0.42,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+    // Opaque soldermask-over-copper zonal pour material strictly in the PCB board color (zero transparent color filter overlay)
+    const zonePourColor = pcbColorObj.clone().offsetHSL(0, 0.02, 0.032);
+    const zoneBoardColorMat = new THREE.MeshStandardMaterial({
+      color: zonePourColor,
+      metalness: 0.16,
+      roughness: 0.40,
     });
 
+    const copperThickMm = Math.max(
+      0.008,
+      Math.min(0.25, parseFloat(project.setup.copperThickness || '0.035') || 0.035)
+    );
     const topSurfaceY = boardH / 2;
     const botSurfaceY = -boardH / 2;
-    const resistOffset = 0.0029;
-    const padDepth = Math.max(0.008, 0.035 * scaleMm);
+    const padDepth = Math.max(0.0018, Math.min(0.012, copperThickMm * scaleMm * 0.65));
+    const resistOffset = Math.max(0.0008, padDepth * 0.45);
     const platedBarrelMat = new THREE.MeshStandardMaterial({
       color: 0xd99b1e,
       metalness: 0.86,
@@ -432,7 +398,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       const extGeo = new THREE.ExtrudeGeometry(shape, {
         depth: boardH,
         bevelEnabled: false,
-        curveSegments: 24,
+        curveSegments: 48,
       });
       extGeo.rotateX(-Math.PI / 2);
       extGeo.translate(0, -boardH / 2, 0);
@@ -440,30 +406,17 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       pcbMesh.receiveShadow = true;
       pcbMesh.castShadow = true;
       boardContent.add(pcbMesh);
-
-      const sGeo = new THREE.ShapeGeometry(shape, 24);
-      const rTop = new THREE.Mesh(sGeo, resistTopMat);
-      rTop.rotation.x = -Math.PI / 2;
-      rTop.position.set(0, topSurfaceY + resistOffset, 0);
-      rTop.renderOrder = 2;
-      boardContent.add(rTop);
-
-      const rBot = new THREE.Mesh(sGeo, resistBotMat);
-      rBot.rotation.x = -Math.PI / 2;
-      rBot.position.set(0, botSurfaceY - resistOffset, 0);
-      rBot.renderOrder = 2;
-      boardContent.add(rBot);
     });
 
-    // 6. Computational Geometry Power Zones (islands, cutouts, trace clearances & 4-spoke thermal reliefs)
-    const zoneH = 0.0018;
+    // 6. Solid Opaque Board-Colored Copper Zone Pour Islands (with clearance cutouts around traces/pads, no translucent filter overlay)
     const zonalClearanceMm = Math.max(
       0.15,
       project.setup.zonalClearanceMm ?? project.setup.clearanceMm ?? 0.35
     );
-
-    project.zones.forEach(z => {
+    const zonePourDepth = Math.max(0.0009, padDepth * 0.52);
+    (project.zones || []).forEach(z => {
       if (z.isCutout) return;
+      if (z.layer !== 'top' && z.layer !== 'bottom') return;
       const isBot = z.layer === 'bottom';
       const boundary = getZoneBoundaryPoints(z);
       const obstacles = buildProjectObstaclesForZone(z, project, cutoutHolesMm);
@@ -473,47 +426,55 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
           netName: z.netName,
           clearance: zonalClearanceMm,
           layer: z.layer,
+          boardOuterContours: effectiveOuterContoursMm,
         },
         obstacles
       );
-
       islands.forEach(island => {
-        if (island.outer.length < 3) return;
-        const zShape = new THREE.Shape();
-        const outerPts = toShapePoly(island.outer, true);
-        outerPts.forEach((pt, idx) => {
-          if (idx === 0) zShape.moveTo(pt.x, pt.y);
-          else zShape.lineTo(pt.x, pt.y);
+        if (!island.outer || island.outer.length < 3) return;
+        const outerPoly = toShapePoly(island.outer, true);
+        if (Math.abs(signedArea(outerPoly)) < 1e-6) return;
+        const shape = new THREE.Shape();
+        outerPoly.forEach((pt, idx) => {
+          if (idx === 0) shape.moveTo(pt.x, pt.y);
+          else shape.lineTo(pt.x, pt.y);
         });
-        zShape.closePath();
+        shape.closePath();
 
-        island.holes.forEach(h => {
-          if (h.length < 3) return;
-          const holePts = toShapePoly(h, false);
+        (island.holes || []).forEach(hole => {
+          if (!hole || hole.length < 3) return;
+          const holePoly = toShapePoly(hole, false);
+          if (Math.abs(signedArea(holePoly)) < 1e-6) return;
           const holePath = new THREE.Path();
-          holePts.forEach((pt, idx) => {
+          holePoly.forEach((pt, idx) => {
             if (idx === 0) holePath.moveTo(pt.x, pt.y);
             else holePath.lineTo(pt.x, pt.y);
           });
           holePath.closePath();
-          zShape.holes.push(holePath);
+          shape.holes.push(holePath);
         });
 
-        const zGeo = new THREE.ExtrudeGeometry(zShape, {
-          depth: zoneH,
-          bevelEnabled: false,
-          curveSegments: 16,
-        });
-        zGeo.rotateX(-Math.PI / 2);
-        const zoneMesh = new THREE.Mesh(zGeo, isBot ? zoneBotMat : zoneTopMat);
-        zoneMesh.position.y = isBot ? botSurfaceY - zoneH : topSurfaceY;
-        boardContent.add(zoneMesh);
+        try {
+          const zGeo = new THREE.ExtrudeGeometry(shape, {
+            depth: zonePourDepth,
+            bevelEnabled: false,
+            curveSegments: 16,
+          });
+          zGeo.rotateX(-Math.PI / 2);
+          zGeo.translate(0, isBot ? botSurfaceY - zonePourDepth : topSurfaceY, 0);
+          const zMesh = new THREE.Mesh(zGeo, zoneBoardColorMat);
+          zMesh.receiveShadow = true;
+          boardContent.add(zMesh);
+        } catch {
+          // Skip degenerate island polygon safely
+        }
       });
     });
 
-    // 7. Ultra-Thin Continuous Round-Capped Copper Traces (exposed traces render bare gold above resist)
-    const traceH = 0.0022;
+    // 7. Ultra-Thin Continuous Round-Capped Traces (covered in soldermask resist unless exposed === true)
+    const traceH = Math.max(0.0012, padDepth * 0.72);
     project.traces.forEach(tr => {
+      if (tr.layer !== 'top' && tr.layer !== 'bottom') return;
       const isBot = tr.layer === 'bottom';
       const isExposed = Boolean(tr.exposed);
       const tw = Math.max(0.018, tr.widthMm * scaleMm);
@@ -523,8 +484,8 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
           ? botSurfaceY - resistOffset - traceH * 0.65
           : topSurfaceY + resistOffset + traceH * 0.65
         : isBot
-        ? botSurfaceY - traceH * 0.5
-        : topSurfaceY + traceH * 0.5;
+        ? botSurfaceY - zonePourDepth - traceH * 0.35
+        : topSurfaceY + zonePourDepth + traceH * 0.35;
 
       // Cylindrical joints at every trace vertex for seamless round corners & pad terminations
       const capGeo = new THREE.CylinderGeometry(tw / 2, tw / 2, traceH, 12);
@@ -561,7 +522,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       const drillR = Math.max(0.014, (v.drillMm * scaleMm) / 2);
 
       const viaBarrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(outerR, outerR, boardH + 0.016, 16),
+        new THREE.CylinderGeometry(outerR, outerR, boardH + padDepth * 2.2, 16),
         goldPadMat
       );
       viaBarrel.position.set(vx, 0, vz);
@@ -713,6 +674,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
         partGroup: compPartGroup,
         scaleMm,
         boardThicknessWorld: boardH,
+        copperThicknessMm: copperThickMm,
         materials: {
           goldPadMat,
           drillMat,
@@ -726,42 +688,53 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
         registerTex,
       });
 
-      // Crisp Silkscreen Designator & Chip Info Labels on Board
+      // Crisp Silkscreen Designator & Chip Info Labels on Board (respecting toggles + font/size)
       const pads = comp.pads || [];
       const minZ = pads.length ? Math.min(...pads.map(p => p.y - p.height / 2)) * scaleMm : -0.25;
-      const lblTex = registerTex(createSilkscreenLabelTexture(comp.designator, silkColorHex));
-      const lblMat = new THREE.MeshBasicMaterial({
-        map: lblTex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-        side: THREE.DoubleSide,
-      });
-      const lblMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.17), lblMat);
-      lblMesh.rotation.x = -Math.PI / 2;
-      lblMesh.position.set(
-        (comp.pcbRefDx ?? 0) * scaleMm,
-        0.008,
-        minZ - 0.14 + (comp.pcbRefDy ?? 0) * scaleMm
-      );
-      compGroup.add(lblMesh);
+      const silkSizeRatio = resolveSilkTextSizeMm(project.setup.silkTextSize) / 1.38;
+      if (project.setup.includeReferences !== false) {
+        const lblTex = registerTex(createSilkscreenLabelTexture(comp.designator, silkColorHex, project.setup.silkTextFont));
+        const lblMat = new THREE.MeshBasicMaterial({
+          map: lblTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+          side: THREE.DoubleSide,
+        });
+        const lblMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.46 * silkSizeRatio, 0.17 * silkSizeRatio),
+          lblMat
+        );
+        lblMesh.rotation.x = -Math.PI / 2;
+        lblMesh.position.set(
+          (comp.pcbRefDx ?? 0) * scaleMm,
+          0.008,
+          minZ - 0.14 + (comp.pcbRefDy ?? 0) * scaleMm
+        );
+        compGroup.add(lblMesh);
+      }
 
-      const chipInfoTex = registerTex(createSilkscreenLabelTexture(comp.name, silkColorHex));
-      const chipInfoMat = new THREE.MeshBasicMaterial({
-        map: chipInfoTex,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-        side: THREE.DoubleSide,
-      });
-      const chipInfoMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.16), chipInfoMat);
-      chipInfoMesh.rotation.x = -Math.PI / 2;
-      chipInfoMesh.position.set(0, 0.006, 0);
-      compGroup.add(chipInfoMesh);
+      if (project.setup.includePartValues !== false && comp.showPcbValue !== false) {
+        const chipInfoTex = registerTex(createSilkscreenLabelTexture(comp.name, silkColorHex, project.setup.silkTextFont));
+        const chipInfoMat = new THREE.MeshBasicMaterial({
+          map: chipInfoTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1,
+          side: THREE.DoubleSide,
+        });
+        const chipInfoMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.56 * silkSizeRatio, 0.16 * silkSizeRatio),
+          chipInfoMat
+        );
+        chipInfoMesh.rotation.x = -Math.PI / 2;
+        chipInfoMesh.position.set((comp.pcbValDx ?? 0) * scaleMm, 0.006, (comp.pcbValDy ?? 0) * scaleMm);
+        compGroup.add(chipInfoMesh);
+      }
 
       boardContent.add(compGroup);
     });
@@ -801,12 +774,15 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       }
     };
 
+    const userTextSizeScale = resolveSilkTextSizeMm(project.setup.silkTextSize) / 1.38;
     project.graphics
       .filter(g => g.scope === 'pcb' && !g.isBoardOutline)
       .forEach(g => {
-        if (g.kind === 'text' && g.text) {
+        if ((g.kind === 'text' || g.kind === 'dimension') && g.text) {
           if (!isInsideBoardMm(g.x1, g.y1)) return;
-          const txtTex = registerTex(createSilkscreenLabelTexture(g.text, silkColorHex));
+          const txtTex = registerTex(
+            createSilkscreenLabelTexture(g.text, silkColorHex, project.setup.silkTextFont)
+          );
           const txtMat = new THREE.MeshBasicMaterial({
             map: txtTex,
             transparent: true,
@@ -815,7 +791,10 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
             polygonOffsetFactor: -1,
             polygonOffsetUnits: -1,
           });
-          const txtMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.25), txtMat);
+          const txtMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.7 * userTextSizeScale, 0.25 * userTextSizeScale),
+            txtMat
+          );
           txtMesh.rotation.x = -Math.PI / 2;
           txtMesh.position.set(g.x1 * scaleMm, topSurfaceY + 0.009, g.y1 * scaleMm);
           boardContent.add(txtMesh);
@@ -832,10 +811,10 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
         } else if (g.kind === 'circle') {
           const r = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
           if (r > 0.15) {
-            addSilkPolyline(makeCirclePoly(g.x1, g.y1, r, 32), true, g.strokeWidthMm || 0.22);
+            addSilkPolyline(makeCirclePoly(g.x1, g.y1, r, 64), true, g.strokeWidthMm || 0.22);
           }
         } else if (g.kind === 'arc') {
-          addSilkPolyline(sampleArcPoints(g, 24), false, g.strokeWidthMm || 0.22);
+          addSilkPolyline(sampleArcPoints(g, 36), false, g.strokeWidthMm || 0.22);
         } else if (g.kind === 'poly' && g.points && g.points.length >= 2) {
           addSilkPolyline(g.points, false, g.strokeWidthMm || 0.22);
         } else if (g.kind === 'line') {

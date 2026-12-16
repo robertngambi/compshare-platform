@@ -27,6 +27,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'robertngambi303@gmail.com';
+    }
+
     function isOwner(ownerId) {
       return isSignedIn() && request.auth.uid == ownerId;
     }
@@ -92,14 +96,14 @@ service cloud.firestore {
       isValidId(data.id) &&
       data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
       data.packageType is string && data.packageType.size() >= 1 && data.packageType.size() <= 100 &&
-      data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid &&
+      data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && (data.ownerId == request.auth.uid || isAdmin()) &&
       data.ownerName is string && data.ownerName.size() <= 120 &&
       data.visibility == 'public' &&
       data.type in ['Imported', 'Converted'] &&
       data.conversionDate is string && data.conversionDate.size() <= 32 &&
       data.conversionTimestamp is number &&
-      data.pins is list && data.pins.size() <= 512 &&
-      data.pads is list && data.pads.size() <= 512 &&
+      data.pins is list && data.pins.size() <= 512 && (data.pins.size() == 0 || data.pins[0] is map) &&
+      data.pads is list && data.pads.size() <= 512 && (data.pads.size() == 0 || data.pads[0] is map) &&
       isOptString(data, 'folderName', 180) &&
       isOptString(data, 'fileName', 180) &&
       isOptString(data, 'origin', 160) &&
@@ -122,7 +126,7 @@ service cloud.firestore {
       (!('createdBySoftware' in data) || data.createdBySoftware is bool) &&
       (!('packageSpec' in data) || data.packageSpec is map) &&
       (!('drcReport' in data) || data.drcReport is map) &&
-      (!('filesIncluded' in data) || (data.filesIncluded is list && data.filesIncluded.size() <= 24)) &&
+      (!('filesIncluded' in data) || (data.filesIncluded is list && data.filesIncluded.size() <= 24 && (data.filesIncluded.size() == 0 || data.filesIncluded[0] is string))) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -165,7 +169,7 @@ service cloud.firestore {
     }
 
     match /shared_components/{componentId} {
-      allow get: if isValidId(componentId) && (existing().visibility == 'public' || isOwner(existing().ownerId));
+      allow get: if isValidId(componentId) && (resource == null || existing().visibility == 'public' || isOwner(existing().ownerId) || isAdmin());
       allow list: if existing().visibility == 'public' || (isSignedIn() && existing().ownerId == request.auth.uid);
 
       allow create: if isVerifiedUser() &&
@@ -179,7 +183,7 @@ service cloud.firestore {
       allow update: if isVerifiedUser() &&
         isValidId(componentId) &&
         isValidSharedComponent(incoming()) &&
-        isOwner(existing().ownerId) &&
+        (isOwner(existing().ownerId) || isAdmin()) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
@@ -210,7 +214,7 @@ service cloud.firestore {
 
       allow delete: if isVerifiedUser() &&
         isValidId(componentId) &&
-        isOwner(existing().ownerId);
+        (isOwner(existing().ownerId) || isAdmin());
     }
 
     match /users/{userId} {

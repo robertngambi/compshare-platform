@@ -74,7 +74,46 @@ export function formatFileSize(bytes: number): string {
 
 export function generatePinsForPackage(pkg: string, name: string): PinDefinition[] {
   const saved = findPackageInLibrary(pkg);
-  if (saved && saved.family !== 'SOIC' && saved.family !== 'SOP' && saved.family !== 'SOT' && saved.family !== 'DIP') {
+  if (saved && saved.family === 'TO') {
+    const upperName = name.toUpperCase();
+    if (/LM78|7805|7812|AMS1117|LD1117|REG/.test(upperName)) {
+      return generateSchematicPinsForPackage('TO', 3, ['VIN', 'GND', 'VOUT']);
+    }
+    if (/IRFZ|IRFP|IRLR|IRF3|MOSFET|FET|2N700/.test(upperName)) {
+      return generateSchematicPinsForPackage('TO', 3, ['G', 'D', 'S']);
+    }
+    if (/2N3904|2N3906|2N2222|BC547|BD139|BD140|TIP|BJT/.test(upperName)) {
+      return generateSchematicPinsForPackage('TO', 3, ['B', 'C', 'E']);
+    }
+  }
+  if (saved && saved.family === 'SOT') {
+    const upperName = name.toUpperCase();
+    const pkgUp = pkg.toUpperCase();
+    if (pkgUp === 'SOT-223' || /AMS1117|LD1117|LM1117/.test(upperName)) {
+      return [
+        { number: 1, name: 'GND', type: 'power', side: 'left' },
+        { number: 2, name: 'VOUT', type: 'output', side: 'left' },
+        { number: 3, name: 'VIN', type: 'power', side: 'left' },
+        { number: 4, name: 'TAB', type: 'output', side: 'right' },
+      ];
+    }
+    if (saved.totalPins === 3 && /2N7002|BSS138|MOSFET|FET/.test(upperName)) {
+      return generateSchematicPinsForPackage('TO', 3, ['G', 'S', 'D']);
+    }
+    if (saved.totalPins === 3) {
+      return generateSchematicPinsForPackage('TO', 3, ['B', 'E', 'C']);
+    }
+    if (saved.totalPins !== 6) {
+      return generateSchematicPinsForPackage('SOT', saved.totalPins);
+    }
+  }
+  if (
+    saved &&
+    saved.family !== 'SOIC' &&
+    saved.family !== 'SOP' &&
+    saved.family !== 'SOT' &&
+    saved.family !== 'DIP'
+  ) {
     return generateSchematicPinsForPackage(saved.family, saved.totalPins);
   }
   if (name.toUpperCase().includes('TPS6170') || pkg === 'SOT-23-6') {
@@ -114,12 +153,33 @@ export function generatePinsForPackage(pkg: string, name: string): PinDefinition
   const upper = pkg.toUpperCase();
   const family: PackageFamily = inferFamilyFromPackageName(upper);
   const pinMatch = upper.match(/(\d+)/);
-  let pinCount = pinMatch ? parseInt(pinMatch[1], 10) : 8;
+  const isTwoPinFamily =
+    family === 'CAP' ||
+    family === 'RES' ||
+    family === 'IND' ||
+    family === 'DIODE' ||
+    family === 'LED' ||
+    family === 'CAP_DISK' ||
+    family === 'CAP_POL';
+  let pinCount = pinMatch
+    ? parseInt(pinMatch[1], 10)
+    : family === 'XTAL'
+    ? 4
+    : family === 'SIL'
+    ? 4
+    : family === 'TO'
+    ? 3
+    : isTwoPinFamily
+    ? 2
+    : 8;
   if (family === 'QFN' && pinCount === 8) pinCount = 20;
   else if (family === 'QFP' && pinCount === 8) pinCount = 32;
   else if (family === 'PLCC' && pinCount === 8) pinCount = 44;
   else if (family === 'PGA' && pinCount === 8) pinCount = 64;
   else if ((family === 'BGA' || family === 'BGA-ZIGZAG') && pinCount === 8) pinCount = 120;
+  else if (family === 'XTAL' && pinCount !== 2) pinCount = 4;
+  else if (isTwoPinFamily) pinCount = 2;
+  else if (family === 'TO') pinCount = 3;
   return generateSchematicPinsForPackage(family, pinCount);
 }
 
@@ -158,7 +218,7 @@ export function generatePadsForPackage(pkg: string): PadDefinition[] {
   const upper = pkg.toUpperCase();
   const family: PackageFamily = inferFamilyFromPackageName(upper);
   const pinMatch = upper.match(/(\d+)/);
-  const totalPins = pinMatch ? parseInt(pinMatch[1], 10) : family === 'QFN' || family === 'MLF' ? 32 : 8;
+  const totalPins = pinMatch ? parseInt(pinMatch[1], 10) : family === 'QFN' || family === 'MLF' ? 32 : family === 'SIL' ? 4 : 8;
   const fallbackSpec = buildSpecFromPackageName(`${family}-${totalPins}`, pkg);
   if (fallbackSpec) {
     return createPackageDefinition(fallbackSpec, false).pads;

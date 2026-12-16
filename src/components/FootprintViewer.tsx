@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { ElectronicComponent } from '../types';
+import { resolveFootprintStyle } from '../utils/packageLibrary';
 
 interface FootprintViewerProps {
   component: ElectronicComponent;
@@ -36,7 +37,8 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
   const pkg = component.packageType || 'SOIC-8';
   const pkgUpper = pkg.toUpperCase();
   const fam = component.packageSpec?.family;
-  const isDip = pkgUpper.includes('DIP') || pkgUpper.includes('TO-');
+  const styleCode = resolveFootprintStyle(fam, pkg);
+  const isDip = styleCode === 'STANDARD' && (pkgUpper.includes('DIP') || fam === 'DIP' || fam === 'SDIP');
   const isSot = pkgUpper.includes('SOT');
   const isQfn = pkgUpper.includes('QFN') || pkgUpper.includes('MLF') || fam === 'QFN' || fam === 'MLF';
   const isQfp = pkgUpper.includes('QFP') || pkgUpper.includes('PLCC') || pkgUpper.includes('LCC') || fam === 'QFP' || fam === 'PLCC';
@@ -202,8 +204,125 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
             );
           })()}
 
-          {/* Silkscreen Layer matching Reference Diagrams A & B */}
-          {isDip && !isPga ? (() => {
+          {/* Silkscreen Layer matching Reference Diagrams A..G and Standard IC packages */}
+          {styleCode === 'A' ? (() => {
+            const pMinX = Math.min(...pads.map(p => (p.x - p.width / 2) * mmToPx), -bodyHalfW);
+            const pMaxX = Math.max(...pads.map(p => (p.x + p.width / 2) * mmToPx), bodyHalfW);
+            const pMaxY = Math.max(...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx), bodyHalfH);
+            const xL = pMinX - 4.5;
+            const xR = pMaxX + 4.5;
+            const yT = -(pMaxY + 4.5);
+            const yB = pMaxY + 4.5;
+            const arm = Math.max(5, Math.min(12, (xR - xL) * 0.24));
+            return (
+              <g stroke="#ffffff" strokeWidth="2.1" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                <path d={`M ${xL + arm} ${yT} L ${xL} ${yT} L ${xL} ${yB} L ${xL + arm} ${yB}`} />
+                <path d={`M ${xR - arm} ${yT} L ${xR} ${yT} L ${xR} ${yB} L ${xR - arm} ${yB}`} />
+              </g>
+            );
+          })() : styleCode === 'B' ? (() => {
+            const pMinX = Math.min(...pads.map(p => (p.x - p.width / 2) * mmToPx), -bodyHalfW);
+            const pMaxX = Math.max(...pads.map(p => (p.x + p.width / 2) * mmToPx), bodyHalfW);
+            const pMaxY = Math.max(...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx), bodyHalfH);
+            const xL = pMinX - 5.5;
+            const xR = pMaxX + 4.5;
+            const yT = -(pMaxY + 4.5);
+            const yB = pMaxY + 4.5;
+            const arm = Math.max(5, Math.min(12, (xR - xL) * 0.25));
+            return (
+              <g stroke="#ffffff" fill="none" strokeLinecap="round" strokeLinejoin="round">
+                {/* Heavy Cathode Bar (K) over left Pin 1 */}
+                <line x1={xL} y1={yT - 1} x2={xL} y2={yB + 1} strokeWidth="5.2" />
+                <line x1={xL} y1={yT} x2={xL + arm * 1.15} y2={yT} strokeWidth="2.2" />
+                <line x1={xL} y1={yB} x2={xL + arm * 1.15} y2={yB} strokeWidth="2.2" />
+                {/* Anode U-Bracket (A) around right Pin 2 */}
+                <path d={`M ${xR - arm} ${yT} L ${xR} ${yT} L ${xR} ${yB} L ${xR - arm} ${yB}`} strokeWidth="2.0" />
+              </g>
+            );
+          })() : styleCode === 'C' ? (() => {
+            const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+            const leftInnerX = sortedPads[0] ? (sortedPads[0].x + sortedPads[0].width / 2) * mmToPx : -8;
+            const rightInnerX = sortedPads[1] ? (sortedPads[1].x - sortedPads[1].width / 2) * mmToPx : 8;
+            const gapMid = (leftInnerX + rightInnerX) / 2;
+            const barHalfW = Math.max(4.5, (rightInnerX - leftInnerX) * 0.42);
+            const yEdge = Math.max(bodyHalfH + 3.5, ...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx + 2.5));
+            return (
+              <g stroke="#ffffff" strokeWidth="2.4" fill="none" strokeLinecap="round">
+                <line x1={gapMid - barHalfW} y1={-yEdge} x2={gapMid + barHalfW} y2={-yEdge} />
+                <line x1={gapMid - barHalfW} y1={yEdge} x2={gapMid + barHalfW} y2={yEdge} />
+              </g>
+            );
+          })() : styleCode === 'D' ? (() => {
+            const pMinX = Math.min(...pads.map(p => (p.x - p.width / 2) * mmToPx), -bodyHalfW);
+            const pMaxX = Math.max(...pads.map(p => (p.x + p.width / 2) * mmToPx), bodyHalfW);
+            const pMinY = Math.min(...pads.map(p => (p.y - p.height / 2) * mmToPx));
+            const pMaxY = Math.max(...pads.map(p => (p.y + p.height / 2) * mmToPx));
+            const xL = Math.min(-bodyHalfW, pMinX) - 5.5;
+            const xR = Math.max(bodyHalfW, pMaxX) + 5.5;
+            const yT = Math.min(-bodyHalfH * 0.72, pMinY - 12);
+            const yB = pMaxY + 6.5;
+            const w = xR - xL;
+            const h = yB - yT;
+            const tabH = Math.max(6, Math.min(12, h * 0.22));
+            return (
+              <g>
+                <rect x={xL} y={yT} width={w} height={h} rx="4" fill="none" stroke="#ffffff" strokeWidth="2.2" />
+                <rect x={xL} y={yT} width={w} height={tabH} rx="2" fill="#ffffff" />
+              </g>
+            );
+          })() : styleCode === 'E' ? (() => {
+            const pMinX = Math.min(...pads.map(p => (p.x - p.width / 2) * mmToPx));
+            const pMaxX = Math.max(...pads.map(p => (p.x + p.width / 2) * mmToPx));
+            const pMinY = Math.min(...pads.map(p => (p.y - p.height / 2) * mmToPx));
+            const pMaxY = Math.max(...pads.map(p => (p.y + p.height / 2) * mmToPx));
+            const xFlat = Math.max(pMaxX + 5.5, 16);
+            const yTop = Math.min(pMinY - 9, -24);
+            const yBot = Math.max(pMaxY + 9, 24);
+            const rY = (yBot - yTop) / 2;
+            const rX = Math.max(rY * 0.92, xFlat - pMinX + 12);
+            const xMid = xFlat - rX * 0.28;
+            return (
+              <path
+                d={`M ${xFlat} ${yTop} L ${xMid} ${yTop} A ${rX} ${rY} 0 0 0 ${xMid} ${yBot} L ${xFlat} ${yBot} Z`}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="2.3"
+                strokeLinejoin="round"
+              />
+            );
+          })() : styleCode === 'F' ? (() => {
+            const r = Math.max(
+              bodyHalfW,
+              bodyHalfH,
+              ...pads.map(p => (Math.abs(p.x) + p.width / 2) * mmToPx + 5.5),
+              ...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx + 5.5)
+            );
+            return (
+              <g>
+                {/* Left (-X, Pin 2 Negative) filled white semicircle; Right (+X, Pin 1 Positive) dark */}
+                <path d={`M 0 -${r} A ${r} ${r} 0 0 0 0 ${r} Z`} fill="#ffffff" />
+                <circle cx="0" cy="0" r={r} fill="none" stroke="#ffffff" strokeWidth="2.3" />
+                <text x={r * 0.54} y={-r * 0.48} fill="#ffffff" fontSize="11" fontWeight="bold" textAnchor="middle">+</text>
+              </g>
+            );
+          })() : styleCode === 'G' ? (() => {
+            const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+            const leftPadEdge = sortedPads[0] ? (sortedPads[0].x + sortedPads[0].width / 2) * mmToPx : -14;
+            const rightPadEdge = sortedPads[1] ? (sortedPads[1].x - sortedPads[1].width / 2) * mmToPx : 14;
+            const plateOffset = Math.max(2.5, Math.min(5.5, (rightPadEdge - leftPadEdge) * 0.16));
+            const plateHalfH = Math.max(7, bodyHalfH * 0.58);
+            const rx = Math.max(Math.abs(sortedPads[1]?.x ?? 2.5) * mmToPx + 14, bodyHalfW + 3);
+            const ry = Math.max(bodyHalfH + 3, 14);
+            return (
+              <g stroke="#ffffff" fill="none" strokeLinecap="round">
+                <rect x={-rx} y={-ry} width={rx * 2} height={ry * 2} rx={ry} strokeWidth="1.6" opacity="0.6" />
+                <line x1={leftPadEdge + 3} y1="0" x2={-plateOffset} y2="0" strokeWidth="2.0" />
+                <line x1={-plateOffset} y1={-plateHalfH} x2={-plateOffset} y2={plateHalfH} strokeWidth="2.4" />
+                <line x1={plateOffset} y1={-plateHalfH} x2={plateOffset} y2={plateHalfH} strokeWidth="2.4" />
+                <line x1={plateOffset} y1="0" x2={rightPadEdge - 3} y2="0" strokeWidth="2.0" />
+              </g>
+            );
+          })() : isDip && !isPga ? (() => {
             /* DIP Silkscreen with Top U-Notch & Inner Top-Left Pin 1 Dot cleanly inside enlarged pads (Image 3 Pic A) */
             const minInnerPadPx =
               leftRightPads.length > 0

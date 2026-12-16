@@ -157,14 +157,18 @@ export class CopperSpatialIndex {
       });
     }
 
-    // 3. Vias (span all copper layers)
+    // 3. Vias (span all copper layers, preserving net assignment from via or connected trace)
     for (const via of project.vias) {
       const r = (via.outerMm || project.setup.viaDrillMm * 2.1) * 0.5;
+      const connectedTrace = project.traces.find(tr =>
+        tr.points.some(pt => Math.hypot(pt.x - via.x, pt.y - via.y) <= r * 1.15)
+      );
+      const viaNet = (via.netName && via.netName.trim()) || connectedTrace?.netName || 'VIA';
       features.push({
         id: `via_${via.id}`,
         kind: 'via',
         layer: 'all',
-        netName: 'VIA',
+        netName: viaNet,
         minX: via.x - r,
         minY: via.y - r,
         maxX: via.x + r,

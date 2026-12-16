@@ -18,6 +18,7 @@ import {
   inferFamilyFromPackageName,
   isGridArrayFamily,
   isQuadPerimeterFamily,
+  isThtPackageFamily,
   PackageFamily,
   parseBgaExcludedBalls,
   runFootprintDRC,
@@ -1222,12 +1223,11 @@ export async function scanDatasheetForComponentCreation(
             appearance3d: typeof (entryRaw.appearance3d || data.appearance3d) === 'string'
               ? entryRaw.appearance3d || data.appearance3d
               : undefined,
-            mountType:
-              firstPkg.family === 'DIP' || firstPkg.family === 'TO' || firstPkg.family === 'PGA'
-                ? 'Through-Hole'
-                : firstPkg.family === 'BGA' || firstPkg.family === 'BGA-ZIGZAG'
-                ? 'BGA'
-                : 'SMT',
+            mountType: isThtPackageFamily(firstPkg.family, firstPkg.packageName)
+              ? 'Through-Hole'
+              : firstPkg.family === 'BGA' || firstPkg.family === 'BGA-ZIGZAG'
+              ? 'BGA'
+              : 'SMT',
             description: entryRaw.description || data.description || `${pName} (${firstPkg.packageName})`,
             applicationNotes: entryRaw.applicationNotes || data.applicationNotes || 'Decoupling: 100nF near power pin.',
             voltageRange: entryRaw.voltageRange || data.voltageRange,
@@ -1255,7 +1255,7 @@ export async function scanDatasheetForComponentCreation(
           mountType:
             data.mountType === 'Through-Hole' || data.mountType === 'BGA' || data.mountType === 'SMT'
               ? data.mountType
-              : primaryPkg.family === 'DIP' || primaryPkg.family === 'TO' || primaryPkg.family === 'PGA'
+              : isThtPackageFamily(primaryPkg.family, primaryPkg.packageName)
               ? 'Through-Hole'
               : primaryPkg.family === 'BGA' || primaryPkg.family === 'BGA-ZIGZAG'
               ? 'BGA'
@@ -1465,12 +1465,12 @@ export async function scanDatasheetForComponentCreation(
 
   // Regex scan over extracted PDF strings and filename for explicit JEDEC package codes
   const pkgRegex =
-    /\b((?:DR-?QFN|DUAL-?QFN|[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-220|TO-92|SOT-23(?:-[56])?)\b/gi;
+    /\b((?:DR-?QFN|DUAL-?QFN|[VWUL]QFN|QFN|[TL]?QFP|MLF|PLCC|LCC|SOIC|SOP|TSSOP|SSOP|MSOP|SPDIP|PDIP|DIP|SOT|WLBGA|TFBGA|LFBGA|FCBGA|FBGA|BGA|PGA|IND|RES|CAP|LED)[-\s]?\d{1,4}(?:-\d{1,2})?|TO-264|TO-263|TO-252|TO-220|TO-126|TO-92|SOT-223|SOT-23(?:-[56])?|SOD-?123|\bSMA\b|CAP-ELEC-[\d.X]+|CAP-DISK-[\d.]+MM)\b/gi;
   const regexMatches = combined.match(pkgRegex) || [];
   for (const m of regexMatches) {
     const numPart = m.match(/(\d+)/);
     const pinNum = numPart ? parseInt(numPart[1], 10) : 0;
-    if (pinNum >= 3 && pinNum <= 2500) {
+    if (pinNum >= 2 && pinNum <= 2500 || /^(SMA|CAP-ELEC|CAP-DISK)/i.test(m)) {
       addDetectedPackage(m);
     }
     if (detectedMap.size >= 8) break;
@@ -1533,7 +1533,7 @@ export async function scanDatasheetForComponentCreation(
     ? taxonomy.formFactor === 'bga_bare_die' || taxonomy.formFactor === 'bga_cpu_x64'
       ? 'BGA'
       : 'SMT'
-    : primaryPkg.family === 'DIP' || primaryPkg.family === 'TO' || primaryPkg.family === 'PGA'
+    : isThtPackageFamily(primaryPkg.family, primaryPkg.packageName)
     ? 'Through-Hole'
     : primaryPkg.family === 'BGA' || primaryPkg.family === 'BGA-ZIGZAG'
     ? 'BGA'

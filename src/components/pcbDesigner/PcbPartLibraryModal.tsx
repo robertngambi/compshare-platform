@@ -111,25 +111,23 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
     const pins = activeComp.pins || [];
     const leftPins = pins.filter(p => p.side === 'left');
     const rightPins = pins.filter(p => p.side === 'right');
-    const otherPins = pins.filter(p => p.side !== 'left' && p.side !== 'right');
-    const fallbackLeft =
-      leftPins.length + rightPins.length > 0
-        ? leftPins
-        : pins.slice(0, Math.ceil(pins.length / 2));
-    const fallbackRight =
-      leftPins.length + rightPins.length > 0
-        ? rightPins
-        : pins.slice(Math.ceil(pins.length / 2));
+    const topPins = pins.filter(p => p.side === 'top');
+    const bottomPins = pins.filter(p => p.side === 'bottom');
+    const hasExplicitSides = leftPins.length + rightPins.length + topPins.length + bottomPins.length > 0;
+    const fallbackLeft = hasExplicitSides ? leftPins : pins.slice(0, Math.ceil(pins.length / 2));
+    const fallbackRight = hasExplicitSides ? rightPins : pins.slice(Math.ceil(pins.length / 2));
 
+    const hasTopBot = topPins.length > 0 || bottomPins.length > 0;
     const maxVisible = Math.max(fallbackLeft.length, fallbackRight.length, 2);
-    const bodyH = Math.min(130, Math.max(58, maxVisible * 14));
-    const vbH = bodyH + 44;
+    const bodyH = Math.min(130, Math.max(hasTopBot ? 74 : 58, maxVisible * 14 + (hasTopBot ? 24 : 0)));
+    const boxY = hasTopBot ? 28 : 20;
+    const vbH = boxY + bodyH + (hasTopBot ? 28 : 22);
 
     return (
       <svg viewBox={`0 0 210 ${vbH}`} className="w-full h-full">
         <rect
           x={55}
-          y={20}
+          y={boxY}
           width={100}
           height={bodyH}
           fill="#fef08a"
@@ -138,7 +136,7 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
         />
         <text
           x={105}
-          y={13}
+          y={11}
           textAnchor="middle"
           fontSize="10"
           fontWeight="bold"
@@ -147,7 +145,10 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
           {activeComp.name}
         </text>
         {fallbackLeft.slice(0, 8).map((p, idx) => {
-          const y = 20 + ((idx + 1) * bodyH) / (Math.min(fallbackLeft.length, 8) + 1);
+          const topPad = topPins.length > 0 ? 14 : 0;
+          const botPad = bottomPins.length > 0 ? 14 : 0;
+          const usable = Math.max(24, bodyH - topPad - botPad);
+          const y = boxY + topPad + ((idx + 1) * usable) / (Math.min(fallbackLeft.length, 8) + 1);
           return (
             <g key={`l-${p.number}-${idx}`}>
               <line x1={32} y1={y} x2={55} y2={y} stroke="#991b1b" strokeWidth={1.3} />
@@ -158,7 +159,10 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
           );
         })}
         {fallbackRight.slice(0, 8).map((p, idx) => {
-          const y = 20 + ((idx + 1) * bodyH) / (Math.min(fallbackRight.length, 8) + 1);
+          const topPad = topPins.length > 0 ? 14 : 0;
+          const botPad = bottomPins.length > 0 ? 14 : 0;
+          const usable = Math.max(24, bodyH - topPad - botPad);
+          const y = boxY + topPad + ((idx + 1) * usable) / (Math.min(fallbackRight.length, 8) + 1);
           return (
             <g key={`r-${p.number}-${idx}`}>
               <line x1={155} y1={y} x2={178} y2={y} stroke="#991b1b" strokeWidth={1.3} />
@@ -168,11 +172,32 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
             </g>
           );
         })}
-        {otherPins.length > 0 && (
-          <text x={105} y={vbH - 6} textAnchor="middle" fontSize="8" fill="#475569">
-            {pins.length} Total Pins • {activeComp.packageType}
-          </text>
-        )}
+        {topPins.slice(0, 8).map((p, idx) => {
+          const count = Math.min(topPins.length, 8);
+          const x = 55 + ((idx + 1) * 100) / (count + 1);
+          const ny = boxY + 4;
+          return (
+            <g key={`t-${p.number}-${idx}`}>
+              <line x1={x} y1={boxY - 14} x2={x} y2={boxY} stroke="#991b1b" strokeWidth={1.3} />
+              <text x={x + 2} y={ny} transform={`rotate(-90 ${x + 2} ${ny})`} textAnchor="end" fontSize="6.5" fill="#1e293b">
+                {p.name.slice(0, 6)}
+              </text>
+            </g>
+          );
+        })}
+        {bottomPins.slice(0, 8).map((p, idx) => {
+          const count = Math.min(bottomPins.length, 8);
+          const x = 55 + ((idx + 1) * 100) / (count + 1);
+          const ny = boxY + bodyH - 4;
+          return (
+            <g key={`b-${p.number}-${idx}`}>
+              <line x1={x} y1={boxY + bodyH} x2={x} y2={boxY + bodyH + 14} stroke="#991b1b" strokeWidth={1.3} />
+              <text x={x + 2} y={ny} transform={`rotate(-90 ${x + 2} ${ny})`} textAnchor="start" fontSize="6.5" fill="#1e293b">
+                {p.name.slice(0, 6)}
+              </text>
+            </g>
+          );
+        })}
       </svg>
     );
   };

@@ -109,11 +109,23 @@ export interface StoredPackageDefinition {
     | 'PLCC'
     | 'MLF'
     | 'SOIC'
+    | 'SSOP'
     | 'SOP'
     | 'SOT'
     | 'DIP'
+    | 'SDIP'
     | 'TSSOP'
-    | 'TO';
+    | 'TO'
+    | 'SIL'
+    | 'CAP'
+    | 'RES'
+    | 'IND'
+    | 'DIODE'
+    | 'LED'
+    | 'CAP_DISK'
+    | 'CAP_POL'
+    | 'XTAL';
+  footprintStyle?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
   mountType: 'SMT' | 'Through-Hole' | 'BGA';
   totalPins: number;
   pinsPerSide?: number;
@@ -263,6 +275,8 @@ export interface PcbCustomPadPreset {
   drillRadiusMm?: number;
 }
 
+export type SchematicPageSize = 'A4' | 'A3' | 'A2' | 'A1';
+
 export interface PcbSetupConfig {
   layerCount: 1 | 2 | 4 | 6;
   boardThickness: string;
@@ -271,6 +285,8 @@ export interface PcbSetupConfig {
   silkscreenColor: string;
   silkTextSize: string;
   silkTextFont: string;
+  includeReferences?: boolean;
+  includePartValues?: boolean;
   boardMode: 'single_layer' | 'standard' | 'flexible';
   boardWidthMm: number;
   boardHeightMm: number;
@@ -280,6 +296,7 @@ export interface PcbSetupConfig {
   clearanceMm: number;
   padToTraceClearanceMm?: number;
   zonalClearanceMm?: number;
+  maskClearanceMm?: number;
   viaDrillMm: number;
   layers: PcbLayerConfig[];
 }
@@ -287,6 +304,7 @@ export interface PcbSetupConfig {
 export interface PcbPlacedComponent {
   instanceId: string;
   componentId: string;
+  schematicPageId?: string;
   designator: string;
   name: string;
   packageType: string;
@@ -303,12 +321,16 @@ export interface PcbPlacedComponent {
   pcbLayer: 'top' | 'bottom';
   pcbRefDx?: number;
   pcbRefDy?: number;
+  pcbValDx?: number;
+  pcbValDy?: number;
+  showPcbValue?: boolean;
   pins: PinDefinition[];
   pads: PadDefinition[];
 }
 
 export interface PcbWire {
   id: string;
+  schematicPageId?: string;
   netName: string;
   points: Array<{ x: number; y: number }>;
   fromInstanceId?: string;
@@ -319,10 +341,12 @@ export interface PcbWire {
 
 export interface PcbPowerPort {
   id: string;
+  schematicPageId?: string;
   kind: 'VCC' | 'GND' | 'NC' | 'PIN' | 'NET_TIE';
   label: string;
   x: number;
   y: number;
+  rotation?: number;
 }
 
 export interface PcbTrace {
@@ -377,6 +401,7 @@ export interface PcbCustomPad {
 export interface PcbGraphicItem {
   id: string;
   scope: 'schematic' | 'pcb';
+  schematicPageId?: string;
   kind: 'rect' | 'circle' | 'arc' | 'line' | 'poly' | 'text' | 'dimension';
   layer: PcbLayerId;
   x1: number;
@@ -394,12 +419,50 @@ export interface PcbGraphicItem {
   isBoardOutline?: boolean;
   strokeWidthMm?: number;
   text?: string;
+  rotation?: number;
+}
+
+export interface SchematicPageInfo {
+  id: string;
+  name: string;
+  pageSize: SchematicPageSize;
+}
+
+export interface PcbComponentPlacementSnapshot {
+  pcbX: number;
+  pcbY: number;
+  pcbRotation: number;
+  pcbLayer: 'top' | 'bottom';
+  pcbRefDx?: number;
+  pcbRefDy?: number;
+  pcbValDx?: number;
+  pcbValDy?: number;
+  showPcbValue?: boolean;
+}
+
+export interface PcbBoardDocument {
+  id: string;
+  name: string;
+  setup: PcbSetupConfig;
+  traces: PcbTrace[];
+  vias: PcbVia[];
+  zones: PcbZone[];
+  customPads: PcbCustomPad[];
+  graphics: PcbGraphicItem[];
+  placements: Record<string, PcbComponentPlacementSnapshot>;
 }
 
 export interface PcbProject {
   id: string;
   name: string;
   description: string;
+  version?: string;
+  company?: string;
+  schematicPageSize?: SchematicPageSize;
+  activeSchematicPageId?: string;
+  schematicPages?: SchematicPageInfo[];
+  activePcbBoardId?: string;
+  pcbBoards?: PcbBoardDocument[];
   createdAt: number;
   updatedAt: number;
   setup: PcbSetupConfig;

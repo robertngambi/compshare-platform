@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search,
   LogIn,
@@ -121,6 +121,16 @@ export default function App() {
           pkgUpper === 'TSSOP-20' ||
           pkgUpper.startsWith('QFN-') ||
           pkgUpper.startsWith('MLF-') ||
+          pkgUpper.startsWith('TO-') ||
+          pkgUpper.startsWith('RES-') ||
+          pkgUpper.startsWith('CAP-') ||
+          pkgUpper.startsWith('CAP_') ||
+          pkgUpper.startsWith('IND-') ||
+          pkgUpper.startsWith('SOD-') ||
+          pkgUpper.startsWith('LED-') ||
+          pkgUpper === 'SMA' ||
+          pkgUpper === 'SMB' ||
+          pkgUpper === 'SMC' ||
           (pkgUpper === 'DIP-8' && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
         const refreshedSpec = shouldRefreshPads ? findPackageInLibrary(pkgUpper) : undefined;
         const cleanedPins =
@@ -156,12 +166,24 @@ export default function App() {
             : {}),
         };
       });
-      const gndBuiltin = INITIAL_COMPONENTS.find(ic => ic.id === 'comp_gnd_symbol');
-      if (
-        gndBuiltin &&
-        !mappedList.some(c => c.id === 'comp_gnd_symbol' || c.name.trim().toUpperCase() === 'GND')
-      ) {
-        return [...mappedList, gndBuiltin];
+      const missingBuiltins = INITIAL_COMPONENTS.filter(
+        ic =>
+          (ic.id === 'comp_gnd_symbol' ||
+            ic.id === 'comp_cap_0805_100nf' ||
+            ic.id === 'comp_res_0805_10k' ||
+            ic.id === 'comp_xtal_3225_16mhz' ||
+            ic.id.startsWith('comp_conn_sil_') ||
+            ic.id.startsWith('comp_r_') ||
+            ic.id.startsWith('comp_c_') ||
+            ic.id.startsWith('comp_l_') ||
+            ic.id.startsWith('comp_d_') ||
+            ic.id.startsWith('comp_led_') ||
+            ic.id.startsWith('comp_to_') ||
+            ic.id.startsWith('comp_sot_')) &&
+          !mappedList.some(c => c.id === ic.id)
+      );
+      if (missingBuiltins.length > 0) {
+        return [...mappedList, ...missingBuiltins];
       }
       return mappedList;
     } catch {
@@ -300,8 +322,27 @@ export default function App() {
     }
   }, [currentUser.lastLoginTimestamp]);
 
-  // Firebase Auth readiness & automatic sync of local user-created components to Firestore cloud
+  const cloudSyncedIdsRef = useRef<Set<string>>(new Set());
+  const cloudSnapshotReadyRef = useRef<boolean>(false);
+
+  // Firebase Auth readiness & automatic sync of local-only user components to Firestore cloud
   useEffect(() => {
+    const syncMissingLocalComponents = (fbUid: string) => {
+      const builtinIds = new Set(INITIAL_COMPONENTS.map(ic => ic.id));
+      const localOwned = components.filter(
+        c =>
+          !builtinIds.has(c.id) &&
+          c.id !== 'comp_gnd_symbol' &&
+          !cloudSyncedIdsRef.current.has(toFirestoreSafeId(c.id)) &&
+          (c.ownerId === fbUid || c.ownerId === currentUser.id || c.createdBySoftware)
+      );
+      localOwned.slice(0, 15).forEach(comp => {
+        void syncComponentToCloud(comp).catch(err =>
+          console.warn('Background component cloud sync skipped:', err)
+        );
+      });
+    };
+
     const unsubAuth = onAuthStateChanged(auth, fbUser => {
       if (!fbUser) return;
       const resolvedProfile: UserProfile = {
@@ -328,18 +369,15 @@ export default function App() {
         void syncUserProfileToCloud(resolvedProfile).catch(err =>
           console.warn('Cloud profile sync skipped:', err)
         );
-        const builtinIds = new Set(INITIAL_COMPONENTS.map(ic => ic.id));
-        const localOwned = components.filter(
-          c =>
-            !builtinIds.has(c.id) &&
-            c.id !== 'comp_gnd_symbol' &&
-            (c.ownerId === fbUser.uid || c.ownerId === currentUser.id || c.createdBySoftware)
-        );
-        localOwned.slice(0, 25).forEach(comp => {
-          void syncComponentToCloud(comp).catch(err =>
-            console.warn('Background component cloud sync skipped:', err)
-          );
-        });
+        if (cloudSnapshotReadyRef.current) {
+          syncMissingLocalComponents(fbUser.uid);
+        } else {
+          setTimeout(() => {
+            if (auth.currentUser?.uid === fbUser.uid && auth.currentUser.emailVerified) {
+              syncMissingLocalComponents(fbUser.uid);
+            }
+          }, 2500);
+        }
       }
     });
     return () => unsubAuth();
@@ -351,8 +389,10 @@ export default function App() {
     let unsub: (() => void) | undefined;
     try {
       unsub = subscribeSharedComponents(cloudItems => {
+        cloudSnapshotReadyRef.current = true;
         if (!cloudItems || cloudItems.length === 0) return;
         cloudItems.forEach(item => {
+          cloudSyncedIdsRef.current.add(toFirestoreSafeId(item.id));
           if (item.packageSpec) {
             savePackageToLibrary(item.packageSpec);
           } else {
@@ -1331,7 +1371,15 @@ export default function App() {
                   )}
 
                   {currentTab === 'profile' && (
-                    <ProfileView user={currentUser} onUpdateUser={setCurrentUser} />
+                    <ProfileView
+                      user={currentUser}
+                      onUpdateUser={updated => {
+                        setCurrentUser(updated);
+                        void syncUserProfileToCloud(updated).catch(err =>
+                          console.warn('Cloud profile sync skipped:', err)
+                        );
+                      }}
+                    />
                   )}
 
                   {currentTab === 'settings' && (

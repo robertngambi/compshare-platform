@@ -54,7 +54,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     displayName: string,
     photoUrl: string,
     provider: 'google' | 'email',
-    verified: boolean
+    verified: boolean,
+    keepModalOpen = false
   ) => {
     const loggedInUser: UserProfile = {
       id: uid,
@@ -74,7 +75,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       );
     }
     onLoginSuccess(loggedInUser);
-    onClose();
+    if (!keepModalOpen) {
+      onClose();
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -119,7 +122,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         }
         await sendEmailVerification(cred.user).catch(() => {});
         setVerificationNotice(
-          'Account created! Please check your inbox and verify your email to enable cross-device cloud sync.'
+          'Account created! Check your inbox and click the verification link, then click "Refresh Status" below to activate Firestore cloud sync.'
         );
         await finalizeFirebaseUser(
           cred.user.uid,
@@ -127,14 +130,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           fullName.trim() || email.split('@')[0],
           '',
           'email',
-          cred.user.emailVerified
+          cred.user.emailVerified,
+          !cred.user.emailVerified
         );
       } else {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
         if (!cred.user.emailVerified) {
           await sendEmailVerification(cred.user).catch(() => {});
           setVerificationNotice(
-            'Signed in! Verify your email link in your inbox for cross-device cloud library sync.'
+            'Signed in! Please click the verification link sent to your email, then click "Refresh Status" below to enable Firestore cloud sync.'
           );
         }
         await finalizeFirebaseUser(
@@ -143,11 +147,56 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           cred.user.displayName || email.split('@')[0],
           cred.user.photoURL || '',
           'email',
-          cred.user.emailVerified
+          cred.user.emailVerified,
+          !cred.user.emailVerified
         );
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      setAuthError(msg.replace(/^Firebase:\s*/i, ''));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    setAuthError(null);
+    setIsLoading(true);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setVerificationNotice(`Verification email sent to ${auth.currentUser.email}. Check your inbox or spam folder.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send verification email.';
+      setAuthError(msg.replace(/^Firebase:\s*/i, ''));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    if (!auth.currentUser) return;
+    setAuthError(null);
+    setIsLoading(true);
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      const u = auth.currentUser;
+      if (u.emailVerified) {
+        await finalizeFirebaseUser(
+          u.uid,
+          u.email || '',
+          u.displayName || currentUser.fullName,
+          u.photoURL || '',
+          u.providerData.some(p => p.providerId === 'google.com') ? 'google' : 'email',
+          true,
+          false
+        );
+      } else {
+        setVerificationNotice('Email is not verified yet. Please open the link in your inbox and try again.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not refresh status.';
       setAuthError(msg.replace(/^Firebase:\s*/i, ''));
     } finally {
       setIsLoading(false);
@@ -188,28 +237,57 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         <div className="p-6">
           {auth.currentUser && (
-            <div className="mb-4 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <div className="truncate">
-                  <div className="font-bold text-emerald-950 truncate">
-                    {auth.currentUser.displayName || auth.currentUser.email}
-                  </div>
-                  <div className="text-[10px] text-emerald-700">
-                    {auth.currentUser.emailVerified
-                      ? 'Cloud library sync active across devices'
-                      : 'Email verification pending for cloud sync'}
+            <div className="mb-4 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="truncate">
+                    <div className="font-bold text-emerald-950 truncate">
+                      {auth.currentUser.displayName || auth.currentUser.email}
+                    </div>
+                    <div className="text-[10px] text-emerald-700">
+                      {auth.currentUser.emailVerified
+                        ? 'Cloud library sync active across devices'
+                        : 'Email verification pending for cloud sync'}
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={isLoading}
+                  className="px-2.5 py-1 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[11px] font-bold text-emerald-900 shrink-0 cursor-pointer"
+                >
+                  Sign out
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleSignOut}
-                disabled={isLoading}
-                className="px-2.5 py-1 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[11px] font-bold text-emerald-900 shrink-0 cursor-pointer"
-              >
-                Sign out
-              </button>
+              {!auth.currentUser.emailVerified && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-emerald-200">
+                  <button
+                    type="button"
+                    onClick={handleRefreshVerification}
+                    disabled={isLoading}
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Refresh Status
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResendVerification}
+                    disabled={isLoading}
+                    className="px-2.5 py-1 rounded border border-emerald-300 bg-white hover:bg-emerald-100 text-[11px] font-semibold text-emerald-900 cursor-pointer"
+                  >
+                    Resend Email
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="ml-auto px-2.5 py-1 rounded border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-gray-700 cursor-pointer"
+                  >
+                    Continue
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

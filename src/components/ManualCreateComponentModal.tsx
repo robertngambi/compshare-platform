@@ -156,7 +156,22 @@ export const ManualCreateComponentModal: React.FC<ManualCreateComponentModalProp
       totalPins,
       D: dVal,
       E: Number.isNaN(eVal) || eVal <= 0 ? dVal : eVal,
-      H: family === 'DIP' ? 3.3 : family === 'TO' ? 4.5 : 0.85,
+      H:
+        family === 'DIP' || family === 'SDIP'
+          ? 3.3
+          : family === 'SIL'
+          ? 8.5
+          : family === 'CAP_POL'
+          ? 11.5
+          : family === 'CAP_DISK'
+          ? 5.0
+          : family === 'TO'
+          ? /\b(TO-252|TO-263|DPAK|D2PAK)\b/i.test(pkgClean)
+            ? 2.3
+            : 4.5
+          : family === 'DIODE' || family === 'LED' || family === 'IND'
+          ? 1.1
+          : 0.85,
       L,
       b,
       e: !Number.isNaN(e) && e > 0 ? e : 0,

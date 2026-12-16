@@ -16,11 +16,13 @@ export interface PowerPlaneInput {
   netName: string;
   clearance: number;
   layer?: PcbLayerId;
+  boardOuterContours?: Point2D[][];
 }
 
 export type BoardObjectObstacle =
   | { kind: 'poly'; points: Point2D[]; netName?: string; clearanceMm?: number }
   | { kind: 'circle'; cx: number; cy: number; radius: number; netName?: string }
+  | { kind: 'capsule'; ax: number; ay: number; bx: number; by: number; radius: number; netName?: string }
   | { kind: 'rect'; cx: number; cy: number; width: number; height: number; rotationDeg?: number; netName?: string; cornerRadius?: number }
   | { kind: 'trace'; points: Point2D[]; widthMm: number; netName?: string }
   | { kind: 'thermal_pad'; cx: number; cy: number; width: number; height: number; rotationDeg?: number; netName?: string }
@@ -104,7 +106,7 @@ export function makeRectPoly(
       { x: -hw, y: hh }
     );
   } else {
-    const steps = 3;
+    const steps = 24;
     const corners = [
       { cx: hw - cr, cy: hh - cr, a0: 0, a1: Math.PI / 2 },
       { cx: -hw + cr, cy: hh - cr, a0: Math.PI / 2, a1: Math.PI },
@@ -114,7 +116,11 @@ export function makeRectPoly(
     for (const c of corners) {
       for (let i = 0; i <= steps; i++) {
         const a = c.a0 + ((c.a1 - c.a0) * i) / steps;
-        raw.push({ x: c.cx + Math.cos(a) * cr, y: c.cy + Math.sin(a) * cr });
+        const pt = { x: c.cx + Math.cos(a) * cr, y: c.cy + Math.sin(a) * cr };
+        const prev = raw[raw.length - 1];
+        if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 1e-4) {
+          raw.push(pt);
+        }
       }
     }
   }
@@ -190,7 +196,7 @@ function makeThermalReliefQuarterVoidPolys(
 
 // ---------------- Arc Sampling Helper ----------------
 
-export function sampleArcPoints(g: PcbGraphicItem, steps = 20): Point2D[] {
+export function sampleArcPoints(g: PcbGraphicItem, steps = 36): Point2D[] {
   if (
     g.arcCx !== undefined &&
     g.arcCy !== undefined &&
@@ -305,6 +311,9 @@ export function rebuild_plane(
   if (rawPlane.length < 3 || Math.abs(signedArea(rawPlane)) < 1e-4) return [];
 
   const planeBox = toPolyBox(rawPlane);
+  const outerBoxes: PolyWithBox[] = (plane.boardOuterContours || [])
+    .filter(c => c.length >= 3)
+    .map(c => toPolyBox(ensureCCW(c)));
   const netNorm = (plane.netName || '').trim().toUpperCase();
   const clear = Math.max(0.1, plane.clearance || 0.25);
 
@@ -362,7 +371,9 @@ export function rebuild_plane(
     if (isSameNet) continue;
 
     if (obj.kind === 'circle') {
-      pushHoleIfOverlaps(makeCirclePoly(obj.cx, obj.cy, obj.radius + clear, 16));
+      pushHoleIfOverlaps(makeCirclePoly(obj.cx, obj.cy, obj.radius + clear, 24));
+    } else if (obj.kind === 'capsule') {
+      pushHoleIfOverlaps(makeCapsulePoly(obj.ax, obj.ay, obj.bx, obj.by, obj.radius + clear, 12));
     } else if (obj.kind === 'rect') {
       pushHoleIfOverlaps(
         makeRectPoly(
@@ -371,7 +382,7 @@ export function rebuild_plane(
           obj.width + clear * 2,
           obj.height + clear * 2,
           obj.rotationDeg || 0,
-          (obj.cornerRadius || 0) + clear * 0.5
+          (obj.cornerRadius || 0) + clear * 0.85
         )
       );
     } else if (obj.kind === 'trace') {
@@ -379,15 +390,15 @@ export function rebuild_plane(
       for (let i = 0; i < obj.points.length - 1; i++) {
         const p1 = obj.points[i];
         const p2 = obj.points[i + 1];
-        pushHoleIfOverlaps(makeCapsulePoly(p1.x, p1.y, p2.x, p2.y, r, 6));
+        pushHoleIfOverlaps(makeCapsulePoly(p1.x, p1.y, p2.x, p2.y, r, 12));
       }
     } else if (obj.kind === 'poly') {
       pushHoleIfOverlaps(obj.points);
     }
   }
 
-  // Fast path: if no obstacles overlap this plane
-  if (holeBoxes.length === 0) {
+  // Fast path: if no obstacles overlap this plane and no custom outer contours clip it
+  if (holeBoxes.length === 0 && outerBoxes.length === 0) {
     return [{ outer: rawPlane, holes: [] }];
   }
 
@@ -423,6 +434,7 @@ export function rebuild_plane(
   };
 
   addPolySegments(planeBox.pts);
+  outerBoxes.forEach(ob => addPolySegments(ob.pts));
   holeBoxes.forEach(hb => addPolySegments(hb.pts));
 
   // Find pairwise segment intersections & split segments at all t parameters
@@ -499,6 +511,7 @@ export function rebuild_plane(
 
   const insideDifference = (x: number, y: number): boolean => {
     if (!pointInPolyBox(x, y, planeBox)) return false;
+    if (outerBoxes.length > 0 && !outerBoxes.some(ob => pointInPolyBox(x, y, ob))) return false;
     for (let i = 0; i < holeBoxes.length; i++) {
       if (pointInPolyBox(x, y, holeBoxes[i])) return false;
     }
@@ -731,6 +744,67 @@ export function buildProjectObstaclesForZone(
   });
 
   // Placed component pads
+  const pushPadObstacle = (
+    cx: number,
+    cy: number,
+    width: number,
+    height: number,
+    rotationDeg: number,
+    shape: string | undefined,
+    cornerRadius: number | undefined,
+    netName: string,
+    isSameNet: boolean
+  ) => {
+    if (isSameNet) {
+      obs.push({
+        kind: 'thermal_pad',
+        cx,
+        cy,
+        width,
+        height,
+        rotationDeg,
+        netName,
+      });
+      return;
+    }
+    if (shape === 'round') {
+      obs.push({
+        kind: 'circle',
+        cx,
+        cy,
+        radius: Math.max(width, height) / 2,
+        netName,
+      });
+      return;
+    }
+    if (shape === 'oblong' || shape === 'oval' || shape === 'slot') {
+      const r = Math.min(width, height) / 2;
+      const halfSpan = Math.max(0, Math.max(width, height) / 2 - r);
+      const isHoriz = width >= height;
+      const off = rotateOffset(isHoriz ? halfSpan : 0, isHoriz ? 0 : halfSpan, rotationDeg);
+      obs.push({
+        kind: 'capsule',
+        ax: cx - off.x,
+        ay: cy - off.y,
+        bx: cx + off.x,
+        by: cy + off.y,
+        radius: r,
+        netName,
+      });
+      return;
+    }
+    obs.push({
+      kind: 'rect',
+      cx,
+      cy,
+      width,
+      height,
+      rotationDeg,
+      netName,
+      cornerRadius,
+    });
+  };
+
   project.components.forEach(comp => {
     (comp.pads || []).forEach(pad => {
       if (pad.type !== 'tht' && comp.pcbLayer !== zone.layer) return;
@@ -743,16 +817,17 @@ export function buildProjectObstaclesForZone(
       const rot = rotateOffset(pad.x, pad.y, comp.pcbRotation);
       const padNet = wire?.netName || pin?.name || '';
       const isSameNet = Boolean(zoneNorm && padNet.trim().toUpperCase() === zoneNorm);
-      obs.push({
-        kind: isSameNet ? 'thermal_pad' : 'rect',
-        cx: comp.pcbX + rot.x,
-        cy: comp.pcbY + rot.y,
-        width: pad.width,
-        height: pad.height,
-        rotationDeg: comp.pcbRotation,
-        netName: padNet,
-        cornerRadius: pad.cornerRadius,
-      });
+      pushPadObstacle(
+        comp.pcbX + rot.x,
+        comp.pcbY + rot.y,
+        pad.width,
+        pad.height,
+        comp.pcbRotation,
+        pad.shape,
+        pad.cornerRadius,
+        padNet,
+        isSameNet
+      );
     });
   });
 
@@ -760,14 +835,21 @@ export function buildProjectObstaclesForZone(
   project.customPads.forEach(cp => {
     if (cp.mountType !== 'tht' && cp.layer !== zone.layer) return;
     const isSameNet = Boolean(zoneNorm && (cp.label || '').trim().toUpperCase() === zoneNorm);
-    obs.push({
-      kind: isSameNet ? 'thermal_pad' : 'rect',
-      cx: cp.x,
-      cy: cp.y,
-      width: cp.width,
-      height: cp.height,
-      netName: cp.label,
-    });
+    const cr =
+      cp.cornerRadiusPct !== undefined
+        ? Math.min(cp.width, cp.height) * (cp.cornerRadiusPct / 100)
+        : undefined;
+    pushPadObstacle(
+      cp.x,
+      cp.y,
+      cp.width,
+      cp.height,
+      0,
+      cp.shape,
+      cr,
+      cp.label || '',
+      isSameNet
+    );
   });
 
   return obs;
@@ -783,8 +865,8 @@ export function getZoneBoundaryPoints(z: PcbZone): Point2D[] {
     const cx = z.x + z.width / 2;
     const cy = z.y + z.height / 2;
     const pts: Point2D[] = [];
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
+    for (let i = 0; i < 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
       pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry });
     }
     return pts;
@@ -825,7 +907,7 @@ export function analyzePcbOutlines(outlineGraphics: PcbGraphicItem[]): PcbOutlin
       if (r > 0.25) {
         closedGraphicIds.add(g.id);
         allClosedLoops.push({
-          pts: makeCirclePoly(g.x1, g.y1, r, 32),
+          pts: makeCirclePoly(g.x1, g.y1, r, 64),
           ids: [g.id],
           area: Math.PI * r * r,
         });
@@ -850,7 +932,7 @@ export function analyzePcbOutlines(outlineGraphics: PcbGraphicItem[]): PcbOutlin
         closedGraphicIds.add(g.id);
         const r = g.arcRadius!;
         allClosedLoops.push({
-          pts: makeCirclePoly(g.arcCx ?? g.x1, g.arcCy ?? g.y1, r, 32),
+          pts: makeCirclePoly(g.arcCx ?? g.x1, g.arcCy ?? g.y1, r, 64),
           ids: [g.id],
           area: Math.PI * r * r,
         });
@@ -910,7 +992,7 @@ export function analyzePcbOutlines(outlineGraphics: PcbGraphicItem[]): PcbOutlin
     const visitedEdge = new Set<string>();
     const sampleSegPts = (g: PcbGraphicItem, reverse: boolean): Point2D[] => {
       if (g.kind === 'arc') {
-        const pts = sampleArcPoints(g, 16);
+        const pts = sampleArcPoints(g, 36);
         return reverse ? pts.reverse() : pts;
       }
       if (g.kind === 'poly' && g.points) {

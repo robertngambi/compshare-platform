@@ -8,7 +8,7 @@ import type {
   RoutingOptions,
   SnapCandidate,
 } from './types';
-import { checkPolylineClearance, route_segment } from './collision';
+import { checkPolylineClearance, isSameNetName, isSpecificNetName, route_segment } from './collision';
 import { computeWeavingGhostPath } from './pathfinder';
 import { dedupeClosePoints, snapToTargetPad } from './smoothing';
 
@@ -34,6 +34,7 @@ export class PcbRouterStateMachine {
   private lastClientX = -9999;
   private lastClientY = -9999;
   private lastGhostComputeMs = 0;
+  private lastRescueComputeMs = 0;
 
   getSnapshot(): RouterSnapshot {
     return {
@@ -107,12 +108,27 @@ export class PcbRouterStateMachine {
   }
 
   shouldSkipPointerMove(clientX: number, clientY: number): boolean {
-    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 1.0) {
+    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 2.2) {
       return true;
     }
     this.lastClientX = clientX;
     this.lastClientY = clientY;
     return false;
+  }
+
+  private filterCompatibleCandidates(candidates: SnapCandidate[]): SnapCandidate[] {
+    const layer = this.activeLayer;
+    const layerFiltered = candidates.filter(c => !c.layer || c.layer === 'all' || c.layer === layer);
+    if (this.committedPoints.length === 0) return layerFiltered;
+
+    if (isSpecificNetName(this.activeNet)) {
+      return layerFiltered.filter(c => {
+        if (isSameNetName(this.activeNet, c.netName)) return true;
+        if (c.kind === 'via' && (c.netName || '').trim().toUpperCase() === 'VIA') return true;
+        return false;
+      });
+    }
+    return layerFiltered;
   }
 
   updatePointer(params: {
@@ -135,13 +151,12 @@ export class PcbRouterStateMachine {
     } = params;
 
     this.cursorSvg = cursorSvg;
-
-    // 0.5mm strict terminal snap OR wider hover preview ring
-    const tightSnap = snapToTargetPad(cursorSvg, snapCandidates, 0.5);
-    const wideSnap = tightSnap || snapToTargetPad(cursorSvg, snapCandidates, hoverSnapRadius);
-    this.hoverSnap = wideSnap;
+    const compatCandidates = this.filterCompatibleCandidates(snapCandidates);
 
     if (this.committedPoints.length === 0) {
+      const idleTight = snapToTargetPad(cursorSvg, compatCandidates, 0.55);
+      const idleWide = idleTight || snapToTargetPad(cursorSvg, compatCandidates, hoverSnapRadius);
+      this.hoverSnap = idleWide;
       this.phase = 'IDLE';
       this.previewPoints = [];
       this.ghostPath = null;
@@ -150,13 +165,19 @@ export class PcbRouterStateMachine {
       return this.getSnapshot();
     }
 
+    // During active routing: NEVER magnet-grab foreign pins/traces; only snap within tight radius to compatible targets
+    const hasSpecificNet = isSpecificNetName(this.activeNet);
+    const tightSnap = snapToTargetPad(cursorSvg, compatCandidates, 0.52);
+    const wideSnap = tightSnap || (hasSpecificNet ? snapToTargetPad(cursorSvg, compatCandidates, Math.min(hoverSnapRadius, 0.95)) : null);
+    this.hoverSnap = wideSnap;
+
     this.phase = 'PREVIEW';
     const tail = this.committedPoints[this.committedPoints.length - 1];
     const originPt = this.committedPoints[0];
     const rawTarget = wideSnap ? { x: wideSnap.x, y: wideSnap.y } : snappedCursorSvg;
-    const snapTargetPos = tightSnap || wideSnap ? { x: (tightSnap || wideSnap)!.x, y: (tightSnap || wideSnap)!.y } : null;
+    const snapTargetPos = wideSnap ? { x: wideSnap.x, y: wideSnap.y } : null;
 
-    const segResult = route_segment(
+    let segResult = route_segment(
       tail,
       rawTarget,
       this.activeLayer,
@@ -170,6 +191,55 @@ export class PcbRouterStateMachine {
       snapTargetPos
     );
 
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    // Flexible soft-weave rescue: throttled + fast preview grid so routing stays silky smooth
+    if (
+      segResult.blocked &&
+      Math.hypot(rawTarget.x - tail.x, rawTarget.y - tail.y) > 0.35 &&
+      nowMs - this.lastRescueComputeMs >= 85
+    ) {
+      this.lastRescueComputeMs = nowMs;
+      const weave = computeWeavingGhostPath(
+        tail,
+        {
+          x: rawTarget.x,
+          y: rawTarget.y,
+          netName: this.activeNet || 'NET',
+          label: wideSnap ? wideSnap.label : '__cursor__',
+        },
+        this.activeLayer,
+        this.activeNet,
+        options.traceWidthMm,
+        options.clearanceMm,
+        options.cornerStyle,
+        spatialIndex,
+        originPt,
+        { previewFast: true }
+      );
+      if (weave.valid && weave.points.length >= 2) {
+        const finalViolations = checkPolylineClearance(
+          weave.points,
+          this.activeLayer,
+          this.activeNet,
+          options.traceWidthMm,
+          options.clearanceMm,
+          spatialIndex,
+          originPt,
+          snapTargetPos
+        );
+        if (finalViolations.length === 0) {
+          segResult = {
+            points: weave.points,
+            endPoint: weave.points[weave.points.length - 1],
+            blocked: false,
+            hugged: true,
+            violationCount: 0,
+          };
+        }
+      }
+    }
+
     this.previewPoints = segResult.points;
     this.blocked = segResult.blocked;
     this.hugged = segResult.hugged;
@@ -177,21 +247,28 @@ export class PcbRouterStateMachine {
       this.lastValidEndPoint = segResult.endPoint;
     }
 
-    // Compute weaving A* ghost target: prefer hovered same-net / valid pad target, else auto ratsnest target
+    // Compute weaving A* ghost target: strictly compatible net only (never rush to foreign pin or trace!)
+    const safeAutoTarget =
+      targetAutoCandidate &&
+      (!hasSpecificNet || isSameNetName(this.activeNet, targetAutoCandidate.netName))
+        ? targetAutoCandidate
+        : null;
+
     const ghostTarget: TargetLookupResult | null =
       wideSnap &&
       Math.hypot(wideSnap.x - tail.x, wideSnap.y - tail.y) > 0.35 &&
-      wideSnap.kind !== 'trace'
+      wideSnap.kind !== 'trace' &&
+      (!hasSpecificNet || isSameNetName(this.activeNet, wideSnap.netName))
         ? { x: wideSnap.x, y: wideSnap.y, netName: wideSnap.netName, label: wideSnap.label }
-        : targetAutoCandidate;
+        : safeAutoTarget;
 
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (ghostTarget && Math.hypot(ghostTarget.x - tail.x, ghostTarget.y - tail.y) > 0.25) {
       if (
         !this.ghostPath ||
         !this.ghostPath.target ||
-        Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.05 ||
-        nowMs - this.lastGhostComputeMs > 18
+        (Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.12 &&
+          nowMs - this.lastGhostComputeMs >= 65) ||
+        nowMs - this.lastGhostComputeMs >= 110
       ) {
         this.ghostPath = computeWeavingGhostPath(
           tail,
@@ -202,7 +279,8 @@ export class PcbRouterStateMachine {
           options.clearanceMm,
           options.cornerStyle,
           spatialIndex,
-          originPt
+          originPt,
+          { previewFast: true }
         );
         this.lastGhostComputeMs = nowMs;
       }
@@ -229,18 +307,22 @@ export class PcbRouterStateMachine {
     blocked: boolean;
   } {
     const { clickPt, snappedClickPt, snapCandidates, spatialIndex, options } = params;
-    const snap = snapToTargetPad(clickPt, snapCandidates, 1.45);
+    const compatCandidates = this.filterCompatibleCandidates(snapCandidates);
 
     if (this.committedPoints.length === 0) {
-      const startPt = snap ? { x: snap.x, y: snap.y } : snappedClickPt;
+      const startSnap = snapToTargetPad(clickPt, compatCandidates, 1.15);
+      const startPt = startSnap ? { x: startSnap.x, y: startSnap.y } : snappedClickPt;
       this.committedPoints = [startPt];
       this.lastValidEndPoint = startPt;
-      this.activeNet = snap?.netName || 'NET';
+      this.activeNet = startSnap?.netName || 'NET';
       this.phase = 'COMMITTED_VERTEX';
       this.blocked = false;
       this.hugged = false;
       return { accepted: true, finishedToSnap: null, points: this.committedPoints, blocked: false };
     }
+
+    const snapRadius = isSpecificNetName(this.activeNet) ? 0.95 : 0.52;
+    const snap = snapToTargetPad(clickPt, compatCandidates, snapRadius);
 
     const tail = this.committedPoints[this.committedPoints.length - 1];
     const originPt = this.committedPoints[0];
@@ -249,7 +331,8 @@ export class PcbRouterStateMachine {
       return { accepted: false, finishedToSnap: null, points: this.committedPoints, blocked: false };
     }
 
-    const segResult = route_segment(
+    const snapTargetPos = snap ? { x: snap.x, y: snap.y } : null;
+    let segResult = route_segment(
       tail,
       dest,
       this.activeLayer,
@@ -260,8 +343,48 @@ export class PcbRouterStateMachine {
       this.lastValidEndPoint,
       spatialIndex,
       originPt,
-      snap ? { x: snap.x, y: snap.y } : null
+      snapTargetPos
     );
+
+    if (segResult.blocked && Math.hypot(dest.x - tail.x, dest.y - tail.y) > 0.35) {
+      const weave = computeWeavingGhostPath(
+        tail,
+        {
+          x: dest.x,
+          y: dest.y,
+          netName: this.activeNet || 'NET',
+          label: snap ? snap.label : '__cursor__',
+        },
+        this.activeLayer,
+        this.activeNet,
+        options.traceWidthMm,
+        options.clearanceMm,
+        options.cornerStyle,
+        spatialIndex,
+        originPt
+      );
+      if (weave.valid && weave.points.length >= 2) {
+        const finalViolations = checkPolylineClearance(
+          weave.points,
+          this.activeLayer,
+          this.activeNet,
+          options.traceWidthMm,
+          options.clearanceMm,
+          spatialIndex,
+          originPt,
+          snapTargetPos
+        );
+        if (finalViolations.length === 0) {
+          segResult = {
+            points: weave.points,
+            endPoint: weave.points[weave.points.length - 1],
+            blocked: false,
+            hugged: true,
+            violationCount: 0,
+          };
+        }
+      }
+    }
 
     if (segResult.blocked) {
       this.blocked = true;

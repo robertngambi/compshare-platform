@@ -55,6 +55,7 @@ import {
   getPackageLibrary,
   isGridArrayFamily,
   isQuadPerimeterFamily,
+  isThtPackageFamily,
   PackageFamily,
   parseBgaExcludedBalls,
   savePackageToLibrary,
@@ -770,7 +771,7 @@ export const AiBotModal: React.FC<AiBotModalProps> = ({
         setFormFactor(option.formFactor);
       }
       setMountType(
-        option.family === 'DIP' || option.family === 'TO'
+        isThtPackageFamily(option.family, option.packageName)
           ? 'Through-Hole'
           : option.family === 'BGA' || option.family === 'BGA-ZIGZAG'
           ? 'BGA'
@@ -1183,6 +1184,30 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
         ? 'BGA-ZIGZAG'
         : family === 'DIP'
         ? 'DIP-8'
+        : family === 'SDIP'
+        ? 'SDIP-28'
+        : family === 'SSOP'
+        ? 'SSOP-24'
+        : family === 'SIL'
+        ? 'SIL-4'
+        : family === 'CAP'
+        ? 'CAP-0805'
+        : family === 'RES'
+        ? 'RES-0805'
+        : family === 'IND'
+        ? 'IND-0603'
+        : family === 'DIODE'
+        ? 'SOD-123'
+        : family === 'LED'
+        ? 'LED-0805'
+        : family === 'CAP_DISK'
+        ? 'CAP-DISK-5MM'
+        : family === 'CAP_POL'
+        ? 'CAP-ELEC-8X11.5'
+        : family === 'TO'
+        ? 'TO-220'
+        : family === 'XTAL'
+        ? 'XTAL-3225'
         : family === 'SOT'
         ? 'SOT-23-6'
         : family === 'SOP'
@@ -2312,11 +2337,22 @@ ${topology.passives.split(',').map((p, idx) => `P${idx + 1} ${p.trim()}`).join('
                     <option value="BGA-ZIGZAG">BGA-ZIGZAG (Staggered BGA)</option>
                     <option value="PGA">PGA (Pin Grid Array THT)</option>
                     <option value="SOIC">SOIC (Small Outline SMD)</option>
+                    <option value="SSOP">SSOP (Shrink Small Outline SMD)</option>
                     <option value="SOP">SOP (Small Outline Package - Wider EIAJ)</option>
                     <option value="SOT">SOT (Small Outline Transistor)</option>
                     <option value="DIP">DIP (Through-Hole)</option>
+                    <option value="SDIP">SDIP (Shrink DIP Through-Hole)</option>
                     <option value="TSSOP">TSSOP (Thin Shrink)</option>
-                    <option value="TO">TO (Power Through-Hole)</option>
+                    <option value="SIL">SIL (Shrouded THT Connector 2-40 Pins)</option>
+                    <option value="CAP">CAP (Ceramic MLCC SMT Capacitor)</option>
+                    <option value="CAP_DISK">CAP_DISK (Through-Hole Ceramic Disk)</option>
+                    <option value="CAP_POL">CAP_POL (THT Polarized Electrolytic Cap)</option>
+                    <option value="RES">RES (Chip SMT Resistor)</option>
+                    <option value="IND">IND (SMD Chip Inductor)</option>
+                    <option value="DIODE">DIODE (SMD Diode SOD-123 / SMA)</option>
+                    <option value="LED">LED (SMD Chip LED 0603 / 0805)</option>
+                    <option value="XTAL">XTAL (SMD Crystal Oscillator)</option>
+                    <option value="TO">TO (TO-92 / TO-126 / TO-220 / TO-264 / TO-252 / TO-263)</option>
                   </select>
                 </div>
                 <div>

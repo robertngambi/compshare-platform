@@ -7,8 +7,12 @@ import {
   StoredPackageDefinition,
 } from '../types';
 
-const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v11';
+const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v15';
 const PACKAGE_LIB_LEGACY_KEYS = [
+  'compshare_backend_package_library_v14',
+  'compshare_backend_package_library_v13',
+  'compshare_backend_package_library_v12',
+  'compshare_backend_package_library_v11',
   'compshare_backend_package_library_v10',
   'compshare_backend_package_library_v9',
   'compshare_backend_package_library_v8',
@@ -22,6 +26,47 @@ const PACKAGE_LIB_LEGACY_KEYS = [
 ];
 
 export type PackageFamily = StoredPackageDefinition['family'];
+export type FootprintStyleCode = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'STANDARD';
+
+export function isSmdToPackage(packageName?: string): boolean {
+  if (!packageName) return false;
+  return /\b(TO-252|TO-263|DPAK|D2PAK)\b/i.test(packageName);
+}
+
+export function isThtPackageFamily(family: PackageFamily, packageName?: string): boolean {
+  if (family === 'TO') {
+    return !isSmdToPackage(packageName);
+  }
+  return (
+    family === 'DIP' ||
+    family === 'SDIP' ||
+    family === 'PGA' ||
+    family === 'SIL' ||
+    family === 'CAP_DISK' ||
+    family === 'CAP_POL'
+  );
+}
+
+export function resolveFootprintStyle(
+  family?: PackageFamily | string,
+  packageName?: string
+): FootprintStyleCode {
+  const fam = (family || '').toUpperCase();
+  const upper = (packageName || '').toUpperCase();
+
+  if (fam === 'CAP_POL' || /ELEC|CAP[-_]?POL|RADIAL[-_]?CAP/.test(upper)) return 'F';
+  if (fam === 'CAP_DISK' || /DISK|CER[-_]?THT|CAP[-_]?THT/.test(upper)) return 'G';
+  if (fam === 'IND' || /^IND[-_]|INDUCTOR/.test(upper)) return 'C';
+  if (fam === 'DIODE' || fam === 'LED' || /SOD-?123|SOD-?323|SMA|SMB|SMC|DO-?214|LED[-_]/.test(upper)) return 'B';
+  if (fam === 'CAP' || fam === 'RES' || /^(?:RES|CAP)[-_]?(?:01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)/.test(upper)) {
+    return 'A';
+  }
+  if (fam === 'TO' || upper.startsWith('TO-')) {
+    if (upper.includes('TO-92')) return 'E';
+    if (upper.includes('TO-220') || upper.includes('TO-264') || upper.includes('TO-126')) return 'D';
+  }
+  return 'STANDARD';
+}
 
 export interface ChipInputParams {
   packageName: string;
@@ -174,12 +219,64 @@ export function inferFamilyFromPackageName(pkgName: string): PackageFamily {
   if (upper.includes('MLF')) return 'MLF';
   if (upper.includes('QFN')) return 'QFN';
   if (upper.includes('QFP')) return 'QFP';
+  if (upper.includes('SDIP') || upper.includes('SPDIP')) return 'SDIP';
   if (upper.includes('DIP')) return 'DIP';
+  if (
+    upper.startsWith('SIL') ||
+    upper.includes('SIL-') ||
+    upper.includes('HDR-1X') ||
+    upper.includes('PINHEAD-1X') ||
+    upper.includes('CON-1X') ||
+    upper.includes('CONN-1X')
+  ) {
+    return 'SIL';
+  }
+  if (upper.includes('XTAL') || upper.includes('CRYSTAL') || upper.includes('3225') || upper.includes('5032') || upper.includes('HC49')) {
+    return 'XTAL';
+  }
+  if (
+    upper.includes('CAP-ELEC') ||
+    upper.includes('CAP_ELEC') ||
+    upper.includes('CAP-POL') ||
+    upper.includes('ELECTROLYTIC') ||
+    upper.includes('2200UF') ||
+    upper.includes('470UF') ||
+    upper.includes('100UF')
+  ) {
+    return 'CAP_POL';
+  }
+  if (upper.includes('CAP-DISK') || upper.includes('CAP_DISK') || upper.includes('DISK-CAP') || upper.includes('DISK_CAP')) {
+    return 'CAP_DISK';
+  }
+  if (upper.startsWith('IND') || upper.includes('IND-') || upper.includes('IND_') || upper.includes('INDUCTOR')) {
+    return 'IND';
+  }
+  if (upper.startsWith('LED') || upper.includes('LED-') || upper.includes('LED_')) {
+    return 'LED';
+  }
+  if (
+    upper.includes('SOD-123') ||
+    upper.includes('SOD123') ||
+    upper.includes('SOD-323') ||
+    upper.includes('SMA') ||
+    upper.includes('SMB') ||
+    upper.includes('DO-214') ||
+    upper.startsWith('DIODE')
+  ) {
+    return 'DIODE';
+  }
+  if (upper.startsWith('CAP') || upper.includes('C_0') || upper.includes('CAP-') || upper.includes('CAP_')) {
+    return 'CAP';
+  }
+  if (upper.startsWith('RES') || upper.includes('R_0') || upper.includes('RES-') || upper.includes('RES_')) {
+    return 'RES';
+  }
   if (upper.includes('SOT') || upper.includes('SC-88') || upper.includes('SC88') || upper.includes('SC-70') || upper.includes('SC70')) return 'SOT';
-  if (upper.includes('TSSOP') || upper.includes('SSOP') || upper.includes('MSOP') || upper.includes('VSSOP')) return 'TSSOP';
+  if (upper.includes('TSSOP') || upper.includes('MSOP') || upper.includes('VSSOP')) return 'TSSOP';
+  if (upper.includes('SSOP')) return 'SSOP';
   if (upper.includes('SOIC')) return 'SOIC';
   if (upper.includes('SOP')) return 'SOP';
-  if (upper.includes('TO-')) return 'TO';
+  if (upper.includes('TO-') || upper.includes('DPAK') || upper.includes('D2PAK')) return 'TO';
   return 'SOIC';
 }
 
@@ -220,14 +317,16 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
   } = params;
 
   const isGrid = isGridArrayFamily(family);
-  const isTht = family === 'DIP' || family === 'TO' || family === 'PGA';
+  const isTht = isThtPackageFamily(family, params.packageName);
   const isDualQuad = Boolean(hasDualRow && isQuadPerimeterFamily(family));
 
   const pinsPerLine = isQuadPerimeterFamily(family)
     ? isDualQuad
       ? Math.max(2, Math.round(totalPins / 8))
       : Math.max(2, Math.round(totalPins / 4))
-    : Math.max(2, Math.ceil(totalPins / 2));
+    : family === 'SIL'
+    ? Math.max(2, totalPins)
+    : Math.max(1, Math.ceil(totalPins / 2));
 
   let centerPitch = e;
   let edgeGap = gap !== undefined ? gap : Number((e - b).toFixed(3));
@@ -279,7 +378,7 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
           lInc = 0.9;
           bInc = 0.22;
         }
-      } else if (family === 'TSSOP') {
+      } else if (family === 'TSSOP' || family === 'SSOP') {
         lInc = 0.95;
         bInc = 0.14;
       } else if (family === 'SOIC' || family === 'SOP') {
@@ -289,18 +388,54 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
         lInc = Math.max(0.55, L / 0.65 - L);
         bInc = centerPitch >= 0.8 ? 0.12 : 0.06;
       }
-      fpL = Number((L + lInc).toFixed(3));
-      const safeMaxBreadth = Math.max(b, centerPitch - 0.17);
-      fpB = Number(Math.min(b + bInc, safeMaxBreadth).toFixed(3));
-      fpGap = Number((centerPitch - fpB).toFixed(3));
+      if (family !== 'CAP' && family !== 'RES' && family !== 'XTAL') {
+        fpL = Number((L + lInc).toFixed(3));
+        const safeMaxBreadth = Math.max(b, centerPitch - 0.17);
+        fpB = Number(Math.min(b + bInc, safeMaxBreadth).toFixed(3));
+        fpGap = Number((centerPitch - fpB).toFixed(3));
+      }
     }
+  }
+
+  // Enforce QFP / SOIC / SOP / SSOP rule: inter-pad clearance < 0.30mm AND gap <= pad breadth (while staying >= 0.18mm DRC pass)
+  if ((family === 'QFP' || family === 'SOIC' || family === 'SOP' || family === 'SSOP') && !isGrid && !isTht && centerPitch > 0) {
+    const targetMaxGap = centerPitch >= 0.5 ? 0.28 : Math.max(0.14, centerPitch * 0.45);
+    const minSafeGap = centerPitch >= 0.5 ? 0.2 : 0.14;
+    const maxSafeBreadth = Math.max(fpB, centerPitch - minSafeGap);
+    const minBreadthForMaxGap = centerPitch - targetMaxGap;
+    if (fpB < minBreadthForMaxGap) {
+      fpB = Number(Math.min(maxSafeBreadth, minBreadthForMaxGap).toFixed(3));
+    }
+    if (centerPitch - fpB > fpB && centerPitch * 0.52 <= maxSafeBreadth) {
+      fpB = Number(Math.min(maxSafeBreadth, Math.max(fpB, centerPitch * 0.54)).toFixed(3));
+    }
+    fpGap = Number((centerPitch - fpB).toFixed(3));
+  }
+
+  // Enforce enlarged pad breadth & outer span on all SMT Capacitors, Resistors, and Inductors
+  // while keeping exact actual body dimensions D, E, H intact.
+  let passiveC = C;
+  if (family === 'CAP' || family === 'RES' || family === 'IND') {
+    const minPadBreadth = Number((E + Math.max(0.24, E * 0.25)).toFixed(3));
+    if (fpB < minPadBreadth) {
+      fpB = minPadBreadth;
+    }
+    const minPadLen = Number(Math.max(fpL, D * 0.42).toFixed(3));
+    fpL = minPadLen;
+    const minOuterHalf = D / 2 + Math.max(0.22, D * 0.16);
+    const currentC = passiveC !== undefined && passiveC > 0 ? passiveC : Math.max(D * 0.9, D + 0.1);
+    const currentOuterHalf = currentC / 2 + fpL / 2;
+    if (currentOuterHalf < minOuterHalf) {
+      passiveC = Number(((minOuterHalf - fpL / 2) * 2).toFixed(3));
+    }
+    fpGap = Number(Math.max(0.18, (passiveC ?? currentC) - fpL).toFixed(3));
   }
 
   // Span C across opposing pad centers along length axis
   // On-chip QFN/MLF/PLCC: C = D - 2 * (L - fpL / 2), placing 65% inside chip edge & 35% outside
   const calculatedC =
-    C !== undefined && C > 0
-      ? Number(C.toFixed(3))
+    passiveC !== undefined && passiveC > 0
+      ? Number(passiveC.toFixed(3))
       : isNoLead
       ? isActualChipDimensions
         ? Number((D - 2 * (L - fpL / 2)).toFixed(3))
@@ -334,7 +469,7 @@ export function computePackageDimensions(params: ChipInputParams): PackageDimens
   // Auto-reduce exposed thermal pad E2/W slightly if raw datasheet D2/E2 encroaches within 0.35mm of surrounding pads (or inner staggered row)
   let safeE2 = E2 !== undefined && E2 > 0 ? Number(E2.toFixed(3)) : undefined;
   let safeW = W !== undefined && W > 0 ? Number(W.toFixed(3)) : undefined;
-  if ((isQuadPerimeterFamily(family) || family === 'SOIC' || family === 'SOP' || family === 'TSSOP') && (safeE2 !== undefined || safeW !== undefined)) {
+  if ((isQuadPerimeterFamily(family) || family === 'SOIC' || family === 'SOP' || family === 'TSSOP' || family === 'SSOP') && (safeE2 !== undefined || safeW !== undefined)) {
     const padCenterHalfX = calculatedC / 2;
     const padCenterHalfY = E / 2 + (padCenterHalfX - D / 2);
     const innerEdgeX = isDualQuad && resolvedInnerRowOffset
@@ -395,6 +530,7 @@ export function generatePadsFromSpec(
     zigzagPattern?: boolean;
     bgaExcludedBalls?: string[];
     dualRowSides?: Array<'left' | 'bottom' | 'right' | 'top'>;
+    packageName?: string;
   }
 ): PadDefinition[] {
   const pads: PadDefinition[] = [];
@@ -681,29 +817,215 @@ export function generatePadsFromSpec(
     return pads;
   }
 
-  if (family === 'DIP' || family === 'TO') {
+  if (family === 'SIL') {
+    const count = Math.max(2, Math.min(40, totalPins));
+    const pitch = dims.e > 0 ? dims.e : 2.54;
+    const spanX = (count - 1) * pitch;
+    const padW = Number(Math.min(pitch - 0.55, Math.max(1.35, dims.b || 1.75)).toFixed(3));
+    const padH = Number(Math.max(dims.L || 2.25, padW * 1.28, 2.2).toFixed(3));
+    for (let i = 0; i < count; i++) {
+      const isPin1 = i === 0;
+      pads.push({
+        number: i + 1,
+        x: Number((-spanX / 2 + i * pitch).toFixed(3)),
+        y: 0,
+        width: padW,
+        height: padH,
+        shape: isPin1 ? 'rect' : 'oblong',
+        type: 'tht',
+        cornerRadius: isPin1 ? 0.08 : Number((padW / 2).toFixed(3)),
+      });
+    }
+    return pads;
+  }
+
+  if (family === 'CAP' || family === 'RES' || family === 'IND' || family === 'DIODE' || family === 'LED') {
+    const isPassiveTwoPin = family === 'CAP' || family === 'RES' || family === 'IND';
+    const baseOffset = dims.C && dims.C > dims.D * 0.4 ? dims.C / 2 : dims.D * 0.45;
+    let padW = Number(Math.max(0.18, dims.L).toFixed(3));
+    let padH = Number(Math.max(0.22, dims.b).toFixed(3));
+    let padOffset = Number(baseOffset.toFixed(3));
+    if (isPassiveTwoPin) {
+      // Ensure solder pads protrude clearly past the body breadth (both sideways edges) and length (both ends)
+      padH = Number(Math.max(dims.b, dims.E + Math.max(0.24, dims.E * 0.25)).toFixed(3));
+      const minOuterHalf = dims.D / 2 + Math.max(0.22, dims.D * 0.16);
+      const outerHalf = Math.max(baseOffset + padW / 2, minOuterHalf);
+      padW = Number(Math.max(padW, dims.D * 0.42).toFixed(3));
+      const innerHalf = Math.max(dims.D * 0.14, outerHalf - padW);
+      padW = Number((outerHalf - innerHalf).toFixed(3));
+      padOffset = Number(((outerHalf + innerHalf) / 2).toFixed(3));
+    }
+    pads.push(
+      {
+        number: 1,
+        x: -padOffset,
+        y: 0,
+        width: padW,
+        height: padH,
+        shape: 'rect',
+        type: 'smd',
+        cornerRadius: Number(Math.min(0.08, padW * 0.14).toFixed(3)),
+      },
+      {
+        number: 2,
+        x: padOffset,
+        y: 0,
+        width: padW,
+        height: padH,
+        shape: 'rect',
+        type: 'smd',
+        cornerRadius: Number(Math.min(0.08, padW * 0.14).toFixed(3)),
+      }
+    );
+    return pads;
+  }
+
+  if (family === 'CAP_DISK') {
+    const halfPitch = Number(((dims.e > 0 ? dims.e : 5.08) / 2).toFixed(3));
+    const padDia = Number(Math.max(1.3, dims.b || 1.6).toFixed(3));
+    pads.push(
+      {
+        number: 1,
+        x: -halfPitch,
+        y: 0,
+        width: padDia,
+        height: padDia,
+        shape: 'round',
+        type: 'tht',
+      },
+      {
+        number: 2,
+        x: halfPitch,
+        y: 0,
+        width: padDia,
+        height: padDia,
+        shape: 'round',
+        type: 'tht',
+      }
+    );
+    return pads;
+  }
+
+  if (family === 'CAP_POL') {
+    // Footprint Style F: left white-shaded semicircle = Negative cathode (-, round pad, Pin 2); right dark semicircle = Positive (+, square/rect pad, Pin 1)
+    const halfPitch = Number(((dims.e > 0 ? dims.e : 3.5) / 2).toFixed(3));
+    const padDia = Number(Math.max(1.5, dims.b || 2.0).toFixed(3));
+    pads.push(
+      {
+        number: 1,
+        x: halfPitch,
+        y: 0,
+        width: padDia,
+        height: padDia,
+        shape: 'rect',
+        type: 'tht',
+        cornerRadius: 0.12,
+      },
+      {
+        number: 2,
+        x: -halfPitch,
+        y: 0,
+        width: padDia,
+        height: padDia,
+        shape: 'round',
+        type: 'tht',
+      }
+    );
+    return pads;
+  }
+
+  if (family === 'XTAL') {
+    const count = totalPins === 2 ? 2 : 4;
+    const padW = Number(Math.max(0.65, dims.L).toFixed(3));
+    const padH = Number(Math.max(0.65, dims.b).toFixed(3));
+    const spanX = Number((dims.C && dims.C > dims.D * 0.4 ? dims.C / 2 : dims.D * 0.36).toFixed(3));
+    if (count === 2) {
+      pads.push(
+        { number: 1, x: -spanX, y: 0, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+        { number: 2, x: spanX, y: 0, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 }
+      );
+      return pads;
+    }
+    const spanY = Number((dims.e > 0 ? dims.e / 2 : dims.E * 0.34).toFixed(3));
+    // Standard 4-pad SMD crystal corner numbering: 1 (Bottom-Left), 2 (Bottom-Right / GND), 3 (Top-Right), 4 (Top-Left / GND)
+    pads.push(
+      { number: 1, x: -spanX, y: spanY, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+      { number: 2, x: spanX, y: spanY, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+      { number: 3, x: spanX, y: -spanY, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+      { number: 4, x: -spanX, y: -spanY, width: padW, height: padH, shape: 'rect', type: 'smd', cornerRadius: 0.06 }
+    );
+    return pads;
+  }
+
+  if (family === 'DIP' || family === 'SDIP' || family === 'TO') {
     const half = Math.ceil(totalPins / 2);
     const spanX = Number((dims.C / 2 || dims.D / 2 + 0.6).toFixed(3));
     const spanY = ((half - 1) * dims.e) / 2;
 
     if (family === 'TO') {
+      const pkgUp = (options?.packageName || '').toUpperCase();
+      // 1. SMD Power FET / Regulator Packages: TO-252 (DPAK) & TO-263 (D2PAK)
+      if (isSmdToPackage(pkgUp)) {
+        const isD2Pak = pkgUp.includes('TO-263') || pkgUp.includes('D2PAK');
+        const tabW = dims.E2 || (isD2Pak ? 10.2 : 5.8);
+        const tabH = dims.W || (isD2Pak ? 8.4 : 5.6);
+        const tabY = isD2Pak ? -2.2 : -1.75;
+        const leadW = Math.max(1.2, dims.b || (isD2Pak ? 1.8 : 1.55));
+        const leadH = Math.max(2.2, dims.L || (isD2Pak ? 3.5 : 2.75));
+        const leadY = isD2Pak ? 4.85 : 3.65;
+        const pitch = dims.e > 0 ? dims.e : isD2Pak ? 2.54 : 2.28;
+        pads.push(
+          { number: 1, x: Number((-pitch).toFixed(3)), y: leadY, width: leadW, height: leadH, shape: 'rect', type: 'smd', cornerRadius: 0.1 },
+          { number: 2, x: 0, y: tabY, width: tabW, height: tabH, shape: 'rect', type: 'smd', cornerRadius: 0.18 },
+          { number: 3, x: Number(pitch.toFixed(3)), y: leadY, width: leadW, height: leadH, shape: 'rect', type: 'smd', cornerRadius: 0.1 }
+        );
+        return pads;
+      }
+
+      // 2. Footprint Style E: TO-92 D-shaped THT transistor with 3 horizontal oblong pads stacked vertically
+      if (pkgUp.includes('TO-92')) {
+        const pitch = dims.e > 0 ? dims.e : 1.27;
+        const padW = Math.max(1.5, dims.L || 1.85);
+        const padH = Math.min(pitch - 0.3, Math.max(0.75, dims.b || 0.92));
+        for (let i = 0; i < totalPins; i++) {
+          pads.push({
+            number: i + 1,
+            x: -0.45,
+            y: Number(((-(totalPins - 1) / 2 + i) * pitch).toFixed(3)),
+            width: padW,
+            height: padH,
+            shape: 'oblong',
+            type: 'tht',
+            cornerRadius: Number((padH / 2).toFixed(3)),
+          });
+        }
+        return pads;
+      }
+
+      // 3. Footprint Style D: TO-220 / TO-264 / TO-126 THT Power Packages with 3 vertical oblong pads
+      const pitch = dims.e > 0 ? dims.e : 2.54;
+      const padW = Math.min(pitch - 0.55, Math.max(1.35, dims.b || 1.75));
+      const padH = Math.max(2.1, dims.L || 2.85);
+      const padY = 0.75;
       for (let i = 0; i < totalPins; i++) {
         pads.push({
           number: i + 1,
-          x: Number(((-(totalPins - 1) / 2 + i) * dims.e).toFixed(3)),
-          y: 0,
-          width: dims.b,
-          height: dims.b,
-          shape: 'round',
+          x: Number(((-(totalPins - 1) / 2 + i) * pitch).toFixed(3)),
+          y: padY,
+          width: padW,
+          height: padH,
+          shape: 'oblong',
           type: 'tht',
+          cornerRadius: Number((padW / 2).toFixed(3)),
         });
       }
       return pads;
     }
 
-    // DIP Through-Hole Footprint: Pin 1 is an enlarged rectangular pad, Pins 2..N are oblong/oval horizontal pads
-    const dipPadW = Number(Math.max(dims.L, dims.b * 1.38, 2.35).toFixed(3));
-    const dipPadH = Number(Math.min(dims.b, Math.max(1.2, dims.e - 0.8), 1.65).toFixed(3));
+    // DIP & SDIP share identical Through-Hole pad types: Pin 1 rectangular, Pins 2..N oblong/oval horizontal pads
+    const dipPadW = Number(Math.max(dims.L, dims.b * 1.38, family === 'SDIP' ? 1.85 : 2.35).toFixed(3));
+    const maxSafePadH = Math.max(0.85, Number((dims.e - 0.42).toFixed(3)));
+    const dipPadH = Number(Math.min(dims.b, maxSafePadH, family === 'SDIP' ? 1.28 : 1.65).toFixed(3));
 
     for (let i = 0; i < half; i++) {
       const isPin1 = i === 0;
@@ -801,8 +1123,8 @@ export function generatePadsFromSpec(
       cornerRadius,
     });
   }
-  // Optional Center Exposed Thermal / GND Pad (with Pin 1 corner chamfer) for SOIC-EP / SOP-EP / TSSOP-EP
-  if ((family === 'SOIC' || family === 'SOP' || family === 'TSSOP') && dims.E2 && dims.W && dims.E2 > 0 && dims.W > 0) {
+  // Optional Center Exposed Thermal / GND Pad (with Pin 1 corner chamfer) for SOIC-EP / SOP-EP / TSSOP-EP / SSOP-EP
+  if ((family === 'SOIC' || family === 'SOP' || family === 'TSSOP' || family === 'SSOP') && dims.E2 && dims.W && dims.E2 > 0 && dims.W > 0) {
     pads.push({
       number: 'GND',
       x: 0,
@@ -900,6 +1222,64 @@ export function generateSchematicPinsForPackage(
         side: i < half ? 'left' : 'right',
       });
     });
+    return pins;
+  }
+
+  if (family === 'CAP' || family === 'RES' || family === 'IND' || family === 'CAP_DISK') {
+    return [
+      { number: 1, name: customNames?.[0] || '1', type: 'passive', side: 'left' },
+      { number: 2, name: customNames?.[1] || '2', type: 'passive', side: 'right' },
+    ];
+  }
+
+  if (family === 'CAP_POL') {
+    return [
+      { number: 1, name: customNames?.[0] || '+', type: 'passive', side: 'left' },
+      { number: 2, name: customNames?.[1] || '-', type: 'passive', side: 'right' },
+    ];
+  }
+
+  if (family === 'DIODE' || family === 'LED') {
+    return [
+      { number: 1, name: customNames?.[0] || 'K', type: 'passive', side: 'left' },
+      { number: 2, name: customNames?.[1] || 'A', type: 'passive', side: 'right' },
+    ];
+  }
+
+  if (family === 'TO') {
+    return [
+      { number: 1, name: customNames?.[0] || '1', type: 'passive', side: 'left' },
+      { number: 2, name: customNames?.[1] || '2', type: 'passive', side: 'right' },
+      { number: 3, name: customNames?.[2] || '3', type: 'passive', side: 'right' },
+    ];
+  }
+
+  if (family === 'XTAL') {
+    if (totalPins === 2) {
+      return [
+        { number: 1, name: customNames?.[0] || 'XTAL1', type: 'passive', side: 'left' },
+        { number: 2, name: customNames?.[1] || 'XTAL2', type: 'passive', side: 'right' },
+      ];
+    }
+    return [
+      { number: 1, name: customNames?.[0] || 'OSC1', type: 'passive', side: 'left' },
+      { number: 2, name: customNames?.[1] || 'GND', type: 'power', side: 'bottom' },
+      { number: 3, name: customNames?.[2] || 'OSC2', type: 'passive', side: 'right' },
+      { number: 4, name: customNames?.[3] || 'GND', type: 'power', side: 'top' },
+    ];
+  }
+
+  if (family === 'SIL') {
+    const count = Math.max(2, Math.min(40, totalPins));
+    for (let i = 0; i < count; i++) {
+      const num = i + 1;
+      pins.push({
+        number: num,
+        name: customNames?.[i] || `Pin_${num}`,
+        type: 'passive',
+        side: 'left',
+      });
+    }
     return pins;
   }
 
@@ -1024,9 +1404,9 @@ export function runFootprintDRC(
     }
   }
 
-  if (family === 'DIP' || family === 'TO') {
-    const minOk = family === 'TO' ? 0.9 : 0.9;
-    if (dims.b < minOk) {
+  if (family === 'DIP' || family === 'SDIP' || family === 'SIL' || family === 'TO' || family === 'CAP_DISK' || family === 'CAP_POL') {
+    const minOk = family === 'SDIP' ? 0.75 : 0.9;
+    if (dims.b < minOk && family !== 'TO') {
       warnings.push('Compact THT annular ring detected; verify drill tolerance with fabricator.');
     }
   } else if (family === 'PGA' && dims.b < 0.45) {
@@ -1150,14 +1530,14 @@ export function computeSuggestedDrcFix(params: ChipInputParams): {
   }
 
   const isGrid = isGridArrayFamily(next.family);
-  const isTht = next.family === 'DIP' || next.family === 'TO' || next.family === 'PGA';
+  const isTht = isThtPackageFamily(next.family, next.packageName);
 
   // Normalize gap-entered pitch on flipped chip inputs first
   if (next.isActualChipDimensions && next.e < next.b && !isGrid && !isTht) {
     next.e = Number((next.b + next.e).toFixed(3));
   }
 
-  const targetMinGap = next.e >= 0.8 ? 0.25 : 0.2;
+  const targetMinGap = next.e >= 0.8 ? 0.24 : 0.2;
 
   // Step 1: Drop +20% breadth addition (if active) or reduce actual pad breadth 'b' to achieve acceptable gap
   const initialDims = computePackageDimensions(next);
@@ -1299,14 +1679,14 @@ export function computeSuggestedDrcFix(params: ChipInputParams): {
       next.E = reqE;
       changes.push(`Expanded body E to ${reqE}mm for grid bounds`);
     }
-  } else if (next.family === 'DIP') {
+  } else if (next.family === 'DIP' || next.family === 'SDIP') {
     const curDims = computePackageDimensions(next);
     const minC = Number(Math.max(next.D + 1.2, curDims.b + 0.6).toFixed(2));
     if (!next.C || next.C < minC) {
       next.C = minC;
-      changes.push(`Adjusted DIP row span C to ${minC}mm`);
+      changes.push(`Adjusted ${next.family} row span C to ${minC}mm`);
     }
-  } else if (next.family !== 'TO') {
+  } else if (next.family !== 'TO' && next.family !== 'SIL') {
     // Dual-row SMT: SOIC / SOT / TSSOP
     const curDims = computePackageDimensions(next);
     const minC = Number(Math.max(next.D + 0.4 * curDims.L, curDims.L + 0.6).toFixed(2));
@@ -1544,9 +1924,9 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       E: 4.9,
       H: 1.65,
       L: 1.85,
-      b: 0.72,
+      b: 0.99,
       e: 1.27,
-      gap: 0.55,
+      gap: 0.28,
       C: 5.55,
       isActualChipDimensions: false,
       sourceComponent: 'ESP8205A',
@@ -1559,9 +1939,9 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       E: 5.2,
       H: 1.85,
       L: 1.9,
-      b: 0.72,
+      b: 0.99,
       e: 1.27,
-      gap: 0.55,
+      gap: 0.28,
       C: 7.3,
       isActualChipDimensions: false,
       sourceComponent: 'SOP8_STANDARD',
@@ -1612,16 +1992,316 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       sourceComponent: 'NE555P',
     },
     {
+      packageName: 'SDIP-28',
+      family: 'SDIP',
+      totalPins: 28,
+      D: 7.62,
+      E: 26.8,
+      H: 3.3,
+      L: 1.9,
+      b: 1.25,
+      e: 1.778,
+      gap: 0.528,
+      C: 10.16,
+      isActualChipDimensions: false,
+      sourceComponent: 'SDIP28_TEMPLATE',
+    },
+    {
+      packageName: 'SSOP-24',
+      family: 'SSOP',
+      totalPins: 24,
+      D: 5.3,
+      E: 8.2,
+      H: 1.65,
+      L: 1.65,
+      b: 0.43,
+      e: 0.65,
+      gap: 0.22,
+      C: 7.4,
+      isActualChipDimensions: false,
+      sourceComponent: 'SSOP24_TEMPLATE',
+    },
+    {
+      packageName: 'RES-0402',
+      family: 'RES',
+      totalPins: 2,
+      D: 1.0,
+      E: 0.5,
+      H: 0.35,
+      L: 0.62,
+      b: 0.74,
+      e: 1.15,
+      gap: 0.53,
+      C: 1.15,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_0402',
+    },
+    {
+      packageName: 'RES-0603',
+      family: 'RES',
+      totalPins: 2,
+      D: 1.6,
+      E: 0.8,
+      H: 0.45,
+      L: 0.9,
+      b: 1.08,
+      e: 1.75,
+      gap: 0.85,
+      C: 1.75,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_0603',
+    },
+    {
+      packageName: 'RES-0805',
+      family: 'RES',
+      totalPins: 2,
+      D: 2.0,
+      E: 1.25,
+      H: 0.55,
+      L: 1.12,
+      b: 1.56,
+      e: 2.2,
+      gap: 1.08,
+      C: 2.2,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_0805',
+    },
+    {
+      packageName: 'RES-1206',
+      family: 'RES',
+      totalPins: 2,
+      D: 3.1,
+      E: 1.55,
+      H: 0.6,
+      L: 1.6,
+      b: 1.94,
+      e: 3.1,
+      gap: 1.5,
+      C: 3.1,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_1206',
+    },
+    {
+      packageName: 'CAP-0402',
+      family: 'CAP',
+      totalPins: 2,
+      D: 1.0,
+      E: 0.5,
+      H: 0.5,
+      L: 0.62,
+      b: 0.74,
+      e: 1.15,
+      gap: 0.53,
+      C: 1.15,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_0402',
+    },
+    {
+      packageName: 'CAP-0603',
+      family: 'CAP',
+      totalPins: 2,
+      D: 1.6,
+      E: 0.8,
+      H: 0.8,
+      L: 0.9,
+      b: 1.08,
+      e: 1.75,
+      gap: 0.85,
+      C: 1.75,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_0603',
+    },
+    {
+      packageName: 'CAP-0805',
+      family: 'CAP',
+      totalPins: 2,
+      D: 2.0,
+      E: 1.25,
+      H: 1.15,
+      L: 1.12,
+      b: 1.56,
+      e: 2.2,
+      gap: 1.08,
+      C: 2.2,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_0805',
+    },
+    {
+      packageName: 'IND-0603',
+      family: 'IND',
+      totalPins: 2,
+      D: 1.6,
+      E: 0.8,
+      H: 0.8,
+      L: 0.9,
+      b: 1.08,
+      e: 1.75,
+      gap: 0.85,
+      C: 1.75,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_0603',
+    },
+    {
+      packageName: 'IND-0805',
+      family: 'IND',
+      totalPins: 2,
+      D: 2.0,
+      E: 1.25,
+      H: 0.95,
+      L: 1.12,
+      b: 1.56,
+      e: 2.2,
+      gap: 1.08,
+      C: 2.2,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_0805',
+    },
+    {
+      packageName: 'CAP-DISK-5MM',
+      family: 'CAP_DISK',
+      totalPins: 2,
+      D: 5.5,
+      E: 1.5,
+      H: 6.5,
+      L: 1.6,
+      b: 1.6,
+      e: 5.08,
+      gap: 3.48,
+      C: 5.08,
+      isActualChipDimensions: false,
+      sourceComponent: 'CAP_DISK_100NF_104',
+    },
+    {
+      packageName: 'CAP-ELEC-6.3X11',
+      family: 'CAP_POL',
+      totalPins: 2,
+      D: 6.3,
+      E: 6.3,
+      H: 11.0,
+      L: 1.8,
+      b: 1.8,
+      e: 2.54,
+      gap: 0.74,
+      C: 2.54,
+      isActualChipDimensions: false,
+      sourceComponent: 'CAP_ELEC_100UF_25V',
+    },
+    {
+      packageName: 'CAP-ELEC-12.5X20',
+      family: 'CAP_POL',
+      totalPins: 2,
+      D: 12.5,
+      E: 12.5,
+      H: 20.0,
+      L: 2.4,
+      b: 2.4,
+      e: 5.0,
+      gap: 2.6,
+      C: 5.0,
+      isActualChipDimensions: false,
+      sourceComponent: 'CAP_ELEC_2200UF_16V',
+    },
+    {
+      packageName: 'SOD-123',
+      family: 'DIODE',
+      totalPins: 2,
+      D: 2.7,
+      E: 1.6,
+      H: 1.1,
+      L: 1.0,
+      b: 1.1,
+      e: 3.1,
+      gap: 2.1,
+      C: 3.1,
+      isActualChipDimensions: false,
+      sourceComponent: '1N4148W',
+    },
+    {
+      packageName: 'SMA',
+      family: 'DIODE',
+      totalPins: 2,
+      D: 4.5,
+      E: 2.6,
+      H: 2.1,
+      L: 1.8,
+      b: 1.6,
+      e: 4.8,
+      gap: 3.0,
+      C: 4.8,
+      isActualChipDimensions: false,
+      sourceComponent: 'SS14',
+    },
+    {
+      packageName: 'LED-0805',
+      family: 'LED',
+      totalPins: 2,
+      D: 2.0,
+      E: 1.25,
+      H: 0.8,
+      L: 1.0,
+      b: 1.25,
+      e: 2.1,
+      gap: 1.1,
+      C: 2.1,
+      isActualChipDimensions: false,
+      sourceComponent: 'LED_0805',
+    },
+    {
+      packageName: 'XTAL-3225',
+      family: 'XTAL',
+      totalPins: 4,
+      D: 3.2,
+      E: 2.5,
+      H: 0.8,
+      L: 1.1,
+      b: 0.95,
+      e: 1.6,
+      gap: 0.65,
+      C: 2.2,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMD_XTAL_3225',
+    },
+    {
+      packageName: 'SIL-2',
+      family: 'SIL',
+      totalPins: 2,
+      D: 7.5,
+      E: 5.8,
+      H: 8.5,
+      L: 2.25,
+      b: 1.75,
+      e: 2.54,
+      gap: 0.79,
+      C: 2.54,
+      isActualChipDimensions: false,
+      sourceComponent: 'CONN_SIL_2',
+    },
+    {
+      packageName: 'SIL-4',
+      family: 'SIL',
+      totalPins: 4,
+      D: 12.6,
+      E: 5.8,
+      H: 8.5,
+      L: 2.25,
+      b: 1.75,
+      e: 2.54,
+      gap: 0.79,
+      C: 7.62,
+      isActualChipDimensions: false,
+      sourceComponent: 'CONN_SIL_4',
+    },
+    {
       packageName: 'QFP-32',
       family: 'QFP',
       totalPins: 32,
       D: 7.0,
       E: 7.0,
       H: 1.0,
-      L: 1.0,
-      b: 0.35,
+      L: 0.85,
+      b: 0.54,
       e: 0.8,
-      gap: 0.45,
+      gap: 0.26,
       C: 8.4,
       isActualChipDimensions: false,
       sourceComponent: 'ATMEGA328P_TQFP',
@@ -1632,7 +2312,7 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       totalPins: 14,
       D: 4.4,
       E: 5.0,
-      H: 1.15,
+      H: 0.78,
       L: 1.65,
       b: 0.43,
       e: 0.65,
@@ -1646,15 +2326,94 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       family: 'TO',
       totalPins: 3,
       D: 10.16,
-      E: 15.24,
-      H: 4.5,
-      L: 2.0,
-      b: 2.0,
+      E: 3.1,
+      H: 15.2,
+      L: 2.85,
+      b: 1.75,
       e: 2.54,
-      gap: 0.54,
+      gap: 0.79,
       C: 5.08,
       isActualChipDimensions: false,
       sourceComponent: 'LM7805',
+    },
+    {
+      packageName: 'TO-264',
+      family: 'TO',
+      totalPins: 3,
+      D: 20.0,
+      E: 3.4,
+      H: 26.0,
+      L: 3.6,
+      b: 2.5,
+      e: 5.45,
+      gap: 2.95,
+      C: 10.9,
+      isActualChipDimensions: false,
+      sourceComponent: 'IRFP260N',
+    },
+    {
+      packageName: 'TO-126',
+      family: 'TO',
+      totalPins: 3,
+      D: 8.0,
+      E: 2.2,
+      H: 11.0,
+      L: 2.4,
+      b: 1.55,
+      e: 2.29,
+      gap: 0.74,
+      C: 4.58,
+      isActualChipDimensions: false,
+      sourceComponent: 'BD139',
+    },
+    {
+      packageName: 'TO-92',
+      family: 'TO',
+      totalPins: 3,
+      D: 4.4,
+      E: 3.2,
+      H: 4.2,
+      L: 1.85,
+      b: 0.92,
+      e: 1.27,
+      gap: 0.35,
+      C: 2.54,
+      isActualChipDimensions: false,
+      sourceComponent: '2N3904',
+    },
+    {
+      packageName: 'TO-252',
+      family: 'TO',
+      totalPins: 3,
+      D: 6.6,
+      E: 6.1,
+      H: 2.3,
+      L: 2.75,
+      b: 1.55,
+      e: 2.28,
+      gap: 0.73,
+      C: 6.8,
+      E2: 5.8,
+      W: 5.6,
+      isActualChipDimensions: false,
+      sourceComponent: 'IRLR7843',
+    },
+    {
+      packageName: 'TO-263',
+      family: 'TO',
+      totalPins: 3,
+      D: 10.1,
+      E: 9.0,
+      H: 4.4,
+      L: 3.5,
+      b: 1.8,
+      e: 2.54,
+      gap: 0.74,
+      C: 10.2,
+      E2: 10.2,
+      W: 8.4,
+      isActualChipDimensions: false,
+      sourceComponent: 'IRF3205S',
     },
   ];
 
@@ -1763,9 +2522,10 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 7.0,
     E: 7.0,
     H: 1.0,
-    L: 0.75,
-    b: 0.22,
+    L: 0.85,
+    b: 0.28,
     e: 0.5,
+    gap: 0.22,
     C: 8.6,
     isActualChipDimensions: false,
   },
@@ -1777,8 +2537,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 10.0,
     H: 1.0,
     L: 0.85,
-    b: 0.25,
+    b: 0.28,
     e: 0.5,
+    gap: 0.22,
     C: 11.4,
     isActualChipDimensions: false,
   },
@@ -1789,9 +2550,10 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     D: 7.0,
     E: 7.0,
     H: 1.0,
-    L: 0.8,
-    b: 0.35,
+    L: 0.85,
+    b: 0.54,
     e: 0.8,
+    gap: 0.26,
     C: 8.4,
     isActualChipDimensions: false,
   },
@@ -1844,9 +2606,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 4.9,
     H: 1.65,
     L: 1.85,
-    b: 0.72,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
+    gap: 0.28,
     C: 5.55,
     isActualChipDimensions: false,
   },
@@ -1858,9 +2620,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 8.65,
     H: 1.65,
     L: 1.85,
-    b: 0.72,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
+    gap: 0.28,
     C: 5.55,
     isActualChipDimensions: false,
   },
@@ -1872,9 +2634,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 9.9,
     H: 1.65,
     L: 1.85,
-    b: 0.72,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
+    gap: 0.28,
     C: 5.55,
     isActualChipDimensions: false,
   },
@@ -1886,9 +2648,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 10.2,
     H: 1.85,
     L: 1.9,
-    b: 0.72,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
+    gap: 0.28,
     C: 7.3,
     isActualChipDimensions: false,
   },
@@ -1900,9 +2662,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 10.3,
     H: 1.85,
     L: 1.9,
-    b: 0.72,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
+    gap: 0.28,
     C: 7.3,
     isActualChipDimensions: false,
   },
@@ -1940,7 +2702,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 8,
     D: 4.4,
     E: 3.0,
-    H: 1.2,
+    H: 0.78,
     L: 1.65,
     b: 0.43,
     e: 0.65,
@@ -1954,7 +2716,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 14,
     D: 4.4,
     E: 5.0,
-    H: 1.15,
+    H: 0.78,
     L: 1.65,
     b: 0.43,
     e: 0.65,
@@ -2050,9 +2812,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     packageName: 'DIP-28',
     family: 'DIP',
     totalPins: 28,
-    D: 7.62,
-    E: 34.8,
-    H: 3.5,
+    D: 6.35,
+    E: 35.2,
+    H: 3.3,
     L: 2.35,
     b: 1.65,
     e: 2.54,
@@ -2064,14 +2826,14 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     packageName: 'SOIC-20',
     family: 'SOIC',
     totalPins: 20,
-    D: 7.5,
+    D: 3.9,
     E: 12.8,
-    H: 2.45,
-    L: 1.9,
-    b: 0.72,
+    H: 1.65,
+    L: 1.85,
+    b: 0.99,
     e: 1.27,
-    gap: 0.55,
-    C: 9.4,
+    gap: 0.28,
+    C: 5.55,
     isActualChipDimensions: false,
   },
   'TSSOP-20': {
@@ -2080,7 +2842,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 20,
     D: 4.4,
     E: 6.5,
-    H: 1.15,
+    H: 0.78,
     L: 1.65,
     b: 0.43,
     e: 0.65,
@@ -2094,7 +2856,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 8,
     D: 3.0,
     E: 3.0,
-    H: 1.1,
+    H: 0.76,
     L: 1.6,
     b: 0.44,
     e: 0.65,
@@ -2108,7 +2870,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 8,
     D: 3.0,
     E: 3.0,
-    H: 1.1,
+    H: 0.76,
     L: 1.6,
     b: 0.44,
     e: 0.65,
@@ -2122,7 +2884,7 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     totalPins: 10,
     D: 3.0,
     E: 3.0,
-    H: 1.1,
+    H: 0.76,
     L: 1.55,
     b: 0.33,
     e: 0.5,
@@ -2152,8 +2914,9 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     E: 10.0,
     H: 1.0,
     L: 0.85,
-    b: 0.35,
+    b: 0.54,
     e: 0.8,
+    gap: 0.26,
     C: 11.4,
     isActualChipDimensions: false,
   },
@@ -2169,6 +2932,143 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     e: 1.0,
     C: 15.4,
     formFactor: 'module_shielded',
+    isActualChipDimensions: false,
+  },
+  'SDIP-28': {
+    packageName: 'SDIP-28',
+    family: 'SDIP',
+    totalPins: 28,
+    D: 7.62,
+    E: 26.8,
+    H: 3.3,
+    L: 1.9,
+    b: 1.25,
+    e: 1.778,
+    gap: 0.528,
+    C: 10.16,
+    isActualChipDimensions: false,
+  },
+  'SDIP-42': {
+    packageName: 'SDIP-42',
+    family: 'SDIP',
+    totalPins: 42,
+    D: 13.7,
+    E: 38.6,
+    H: 3.6,
+    L: 1.9,
+    b: 1.25,
+    e: 1.778,
+    gap: 0.528,
+    C: 15.24,
+    isActualChipDimensions: false,
+  },
+  'SSOP-20': {
+    packageName: 'SSOP-20',
+    family: 'SSOP',
+    totalPins: 20,
+    D: 5.3,
+    E: 7.2,
+    H: 1.65,
+    L: 1.65,
+    b: 0.43,
+    e: 0.65,
+    gap: 0.22,
+    C: 7.4,
+    isActualChipDimensions: false,
+  },
+  'SSOP-24': {
+    packageName: 'SSOP-24',
+    family: 'SSOP',
+    totalPins: 24,
+    D: 5.3,
+    E: 8.2,
+    H: 1.65,
+    L: 1.65,
+    b: 0.43,
+    e: 0.65,
+    gap: 0.22,
+    C: 7.4,
+    isActualChipDimensions: false,
+  },
+  'SSOP-28': {
+    packageName: 'SSOP-28',
+    family: 'SSOP',
+    totalPins: 28,
+    D: 5.3,
+    E: 10.2,
+    H: 1.65,
+    L: 1.65,
+    b: 0.43,
+    e: 0.65,
+    gap: 0.22,
+    C: 7.4,
+    isActualChipDimensions: false,
+  },
+  'CAP-0201': { packageName: 'CAP-0201', family: 'CAP', totalPins: 2, D: 0.6, E: 0.3, H: 0.3, L: 0.42, b: 0.54, e: 0.72, gap: 0.3, C: 0.72, isActualChipDimensions: false },
+  'CAP-0402': { packageName: 'CAP-0402', family: 'CAP', totalPins: 2, D: 1.0, E: 0.5, H: 0.5, L: 0.62, b: 0.74, e: 1.15, gap: 0.53, C: 1.15, isActualChipDimensions: false },
+  'CAP-0603': { packageName: 'CAP-0603', family: 'CAP', totalPins: 2, D: 1.6, E: 0.8, H: 0.8, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
+  'CAP-0805': { packageName: 'CAP-0805', family: 'CAP', totalPins: 2, D: 2.0, E: 1.25, H: 1.15, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
+  'CAP-1206': { packageName: 'CAP-1206', family: 'CAP', totalPins: 2, D: 3.2, E: 1.6, H: 1.25, L: 1.6, b: 2.0, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'CAP-1210': { packageName: 'CAP-1210', family: 'CAP', totalPins: 2, D: 3.2, E: 2.5, H: 1.4, L: 1.6, b: 3.12, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'CAP-1812': { packageName: 'CAP-1812', family: 'CAP', totalPins: 2, D: 4.5, E: 3.2, H: 1.6, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
+  'RES-01005': { packageName: 'RES-01005', family: 'RES', totalPins: 2, D: 0.4, E: 0.2, H: 0.15, L: 0.32, b: 0.44, e: 0.5, gap: 0.18, C: 0.5, isActualChipDimensions: false },
+  'RES-0201': { packageName: 'RES-0201', family: 'RES', totalPins: 2, D: 0.6, E: 0.3, H: 0.25, L: 0.42, b: 0.54, e: 0.72, gap: 0.3, C: 0.72, isActualChipDimensions: false },
+  'RES-0402': { packageName: 'RES-0402', family: 'RES', totalPins: 2, D: 1.0, E: 0.5, H: 0.35, L: 0.62, b: 0.74, e: 1.15, gap: 0.53, C: 1.15, isActualChipDimensions: false },
+  'RES-0603': { packageName: 'RES-0603', family: 'RES', totalPins: 2, D: 1.6, E: 0.8, H: 0.45, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
+  'RES-0805': { packageName: 'RES-0805', family: 'RES', totalPins: 2, D: 2.0, E: 1.25, H: 0.55, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
+  'RES-1206': { packageName: 'RES-1206', family: 'RES', totalPins: 2, D: 3.1, E: 1.55, H: 0.6, L: 1.6, b: 1.94, e: 3.1, gap: 1.5, C: 3.1, isActualChipDimensions: false },
+  'RES-1210': { packageName: 'RES-1210', family: 'RES', totalPins: 2, D: 3.1, E: 2.5, H: 0.6, L: 1.6, b: 3.12, e: 3.1, gap: 1.5, C: 3.1, isActualChipDimensions: false },
+  'RES-1812': { packageName: 'RES-1812', family: 'RES', totalPins: 2, D: 4.5, E: 3.2, H: 0.6, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
+  'RES-2010': { packageName: 'RES-2010', family: 'RES', totalPins: 2, D: 5.0, E: 2.5, H: 0.6, L: 2.1, b: 3.12, e: 4.65, gap: 2.55, C: 4.65, isActualChipDimensions: false },
+  'RES-2512': { packageName: 'RES-2512', family: 'RES', totalPins: 2, D: 6.35, E: 3.2, H: 0.6, L: 2.6, b: 4.0, e: 5.85, gap: 3.25, C: 5.85, isActualChipDimensions: false },
+  'IND-0201': { packageName: 'IND-0201', family: 'IND', totalPins: 2, D: 0.6, E: 0.3, H: 0.3, L: 0.42, b: 0.54, e: 0.72, gap: 0.3, C: 0.72, isActualChipDimensions: false },
+  'IND-0402': { packageName: 'IND-0402', family: 'IND', totalPins: 2, D: 1.0, E: 0.5, H: 0.5, L: 0.62, b: 0.74, e: 1.15, gap: 0.53, C: 1.15, isActualChipDimensions: false },
+  'IND-0603': { packageName: 'IND-0603', family: 'IND', totalPins: 2, D: 1.6, E: 0.8, H: 0.8, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
+  'IND-0805': { packageName: 'IND-0805', family: 'IND', totalPins: 2, D: 2.0, E: 1.25, H: 0.95, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
+  'IND-1206': { packageName: 'IND-1206', family: 'IND', totalPins: 2, D: 3.2, E: 1.6, H: 1.1, L: 1.6, b: 2.0, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'IND-1210': { packageName: 'IND-1210', family: 'IND', totalPins: 2, D: 3.2, E: 2.5, H: 1.3, L: 1.6, b: 3.12, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'IND-1812': { packageName: 'IND-1812', family: 'IND', totalPins: 2, D: 4.5, E: 3.2, H: 1.5, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
+  'CAP-DISK-2.5MM': { packageName: 'CAP-DISK-2.5MM', family: 'CAP_DISK', totalPins: 2, D: 4.5, E: 1.4, H: 5.5, L: 1.4, b: 1.4, e: 2.54, gap: 1.14, C: 2.54, isActualChipDimensions: false },
+  'CAP-DISK-5MM': { packageName: 'CAP-DISK-5MM', family: 'CAP_DISK', totalPins: 2, D: 5.5, E: 1.5, H: 6.5, L: 1.6, b: 1.6, e: 5.08, gap: 3.48, C: 5.08, isActualChipDimensions: false },
+  'CAP-ELEC-6.3X11': { packageName: 'CAP-ELEC-6.3X11', family: 'CAP_POL', totalPins: 2, D: 6.3, E: 6.3, H: 11.0, L: 1.8, b: 1.8, e: 2.54, gap: 0.74, C: 2.54, isActualChipDimensions: false },
+  'CAP-ELEC-8X11.5': { packageName: 'CAP-ELEC-8X11.5', family: 'CAP_POL', totalPins: 2, D: 8.0, E: 8.0, H: 11.5, L: 2.0, b: 2.0, e: 3.5, gap: 1.5, C: 3.5, isActualChipDimensions: false },
+  'CAP-ELEC-12.5X20': { packageName: 'CAP-ELEC-12.5X20', family: 'CAP_POL', totalPins: 2, D: 12.5, E: 12.5, H: 20.0, L: 2.4, b: 2.4, e: 5.0, gap: 2.6, C: 5.0, isActualChipDimensions: false },
+  'SOD-123': { packageName: 'SOD-123', family: 'DIODE', totalPins: 2, D: 2.7, E: 1.6, H: 1.1, L: 1.0, b: 1.1, e: 3.1, gap: 2.1, C: 3.1, isActualChipDimensions: false },
+  'SMA': { packageName: 'SMA', family: 'DIODE', totalPins: 2, D: 4.5, E: 2.6, H: 2.1, L: 1.8, b: 1.6, e: 4.8, gap: 3.0, C: 4.8, isActualChipDimensions: false },
+  'LED-0603': { packageName: 'LED-0603', family: 'LED', totalPins: 2, D: 1.6, E: 0.8, H: 0.65, L: 0.8, b: 0.85, e: 1.65, gap: 0.85, C: 1.65, isActualChipDimensions: false },
+  'LED-0805': { packageName: 'LED-0805', family: 'LED', totalPins: 2, D: 2.0, E: 1.25, H: 0.8, L: 1.0, b: 1.25, e: 2.1, gap: 1.1, C: 2.1, isActualChipDimensions: false },
+  'TO-220': { packageName: 'TO-220', family: 'TO', totalPins: 3, D: 10.16, E: 3.1, H: 15.2, L: 2.85, b: 1.75, e: 2.54, gap: 0.79, C: 5.08, isActualChipDimensions: false },
+  'TO-264': { packageName: 'TO-264', family: 'TO', totalPins: 3, D: 20.0, E: 3.4, H: 26.0, L: 3.6, b: 2.5, e: 5.45, gap: 2.95, C: 10.9, isActualChipDimensions: false },
+  'TO-126': { packageName: 'TO-126', family: 'TO', totalPins: 3, D: 8.0, E: 2.2, H: 11.0, L: 2.4, b: 1.55, e: 2.29, gap: 0.74, C: 4.58, isActualChipDimensions: false },
+  'TO-92': { packageName: 'TO-92', family: 'TO', totalPins: 3, D: 4.4, E: 3.2, H: 4.2, L: 1.85, b: 0.92, e: 1.27, gap: 0.35, C: 2.54, isActualChipDimensions: false },
+  'TO-252': { packageName: 'TO-252', family: 'TO', totalPins: 3, D: 6.6, E: 6.1, H: 2.3, L: 2.75, b: 1.55, e: 2.28, gap: 0.73, C: 6.8, E2: 5.8, W: 5.6, isActualChipDimensions: false },
+  'TO-263': { packageName: 'TO-263', family: 'TO', totalPins: 3, D: 10.1, E: 9.0, H: 4.4, L: 3.5, b: 1.8, e: 2.54, gap: 0.74, C: 10.2, E2: 10.2, W: 8.4, isActualChipDimensions: false },
+  'XTAL-3225': {
+    packageName: 'XTAL-3225',
+    family: 'XTAL',
+    totalPins: 4,
+    D: 3.2,
+    E: 2.5,
+    H: 0.8,
+    L: 1.1,
+    b: 0.95,
+    e: 1.6,
+    gap: 0.65,
+    C: 2.2,
+    isActualChipDimensions: false,
+  },
+  'XTAL-5032': {
+    packageName: 'XTAL-5032',
+    family: 'XTAL',
+    totalPins: 4,
+    D: 5.0,
+    E: 3.2,
+    H: 1.0,
+    L: 1.4,
+    b: 1.2,
+    e: 2.0,
+    gap: 0.8,
+    C: 3.6,
     isActualChipDimensions: false,
   },
 };
@@ -2348,10 +3248,10 @@ export function buildSpecFromPackageName(
     return { ...lookup.spec, sourceComponent };
   }
 
-  // Try stripping manufacturer package prefixes like VQFN/WQFN/UQFN -> QFN, PDIP/SPDIP -> DIP, MSOP/TSSOP/SSOP
+  // Try stripping manufacturer package prefixes like VQFN/WQFN/UQFN -> QFN, PDIP -> DIP, MSOP/TSSOP/SSOP
   const stripped = upper
     .replace(/^[VWUL]QFN/, 'QFN')
-    .replace(/^S?PDIP/, 'DIP')
+    .replace(/^PDIP/, 'DIP')
     .replace(/^(A|T|L)?QFP/, upper.includes('LQFP') ? 'LQFP' : 'TQFP');
 
   const strippedLookup = lookupPackageForManualCheck(stripped);
@@ -2368,7 +3268,15 @@ export function buildSpecFromPackageName(
   const pinMatch = upper.match(/(\d+)(?:\s*$|[A-Z]*$)/);
   const parsedPins = pinMatch ? parseInt(pinMatch[1], 10) : 0;
   const totalPins =
-    family === 'SOT' && upper.includes('SOT-23-5')
+    family === 'CAP' || family === 'RES'
+      ? 2
+      : family === 'XTAL'
+      ? parsedPins === 2
+        ? 2
+        : 4
+      : family === 'SIL'
+      ? Math.max(2, Math.min(40, parsedPins >= 2 ? parsedPins : 4))
+      : family === 'SOT' && upper.includes('SOT-23-5')
       ? 5
       : family === 'SOT' && upper.includes('SOT-23-6')
       ? 6
@@ -2376,7 +3284,7 @@ export function buildSpecFromPackageName(
       ? 3
       : family === 'TO'
       ? 3
-      : parsedPins >= 3 && parsedPins <= 512
+      : parsedPins >= 2 && parsedPins <= 512
       ? parsedPins
       : family === 'BGA'
       ? 64
@@ -2448,6 +3356,7 @@ export function buildSpecFromPackageName(
   if (family === 'QFP') {
     const perSide = Math.max(4, Math.ceil(totalPins / 4));
     const e = totalPins >= 44 ? 0.5 : 0.8;
+    const b = e <= 0.5 ? 0.28 : 0.54;
     const span = (perSide - 1) * e;
     const D = Math.max(7.0, Math.ceil(span + 2.0));
     return {
@@ -2458,30 +3367,262 @@ export function buildSpecFromPackageName(
       E: D,
       H: 1.0,
       L: 0.85,
-      b: e <= 0.5 ? 0.25 : 0.35,
+      b,
       e,
+      gap: Number((e - b).toFixed(3)),
       C: Number((D + 1.4).toFixed(2)),
       isActualChipDimensions: false,
       sourceComponent,
     };
   }
 
-  if (family === 'DIP') {
-    const perSide = Math.max(2, Math.ceil(totalPins / 2));
-    const E = Number(((perSide - 1) * 2.54 + 2.2).toFixed(2));
-    const D = totalPins >= 24 ? 7.62 : 6.35;
+  if (family === 'SIL') {
+    const count = Math.max(2, Math.min(40, totalPins));
+    const e = 2.54;
+    const D = Number(((count - 1) * e + 2.42).toFixed(2));
+    return {
+      packageName: `SIL-${count}`,
+      family: 'SIL',
+      totalPins: count,
+      D,
+      E: 5.8,
+      H: 8.5,
+      L: 2.25,
+      b: 1.75,
+      e,
+      gap: 0.79,
+      C: Number(((count - 1) * e).toFixed(2)),
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'CAP' || family === 'RES' || family === 'IND' || family === 'DIODE' || family === 'LED') {
+    const is01005 = upper.includes('01005');
+    const is0201 = upper.includes('0201');
+    const is0402 = upper.includes('0402');
+    const is0603 = upper.includes('0603');
+    const is1206 = upper.includes('1206');
+    const is1210 = upper.includes('1210');
+    const is1812 = upper.includes('1812');
+    const is2010 = upper.includes('2010');
+    const is2512 = upper.includes('2512');
+    const isSma = upper.includes('SMA') || upper.includes('DO-214');
+    const isSod = upper.includes('SOD');
+
+    let D = 2.0, E = 1.25, L = 1.12, b = 1.56, C = 2.2, H = family === 'RES' ? 0.55 : family === 'IND' ? 0.95 : 1.15;
+    if (is01005) { D = 0.4; E = 0.2; L = 0.32; b = 0.44; C = 0.5; H = 0.15; }
+    else if (is0201) { D = 0.6; E = 0.3; L = 0.42; b = 0.54; C = 0.72; H = family === 'RES' ? 0.25 : 0.3; }
+    else if (is0402) { D = 1.0; E = 0.5; L = 0.62; b = 0.74; C = 1.15; H = family === 'RES' ? 0.35 : 0.5; }
+    else if (is0603) { D = 1.6; E = 0.8; L = 0.9; b = 1.08; C = 1.75; H = family === 'RES' ? 0.45 : 0.8; }
+    else if (is1206) { D = 3.2; E = 1.6; L = 1.6; b = 2.0; C = 3.15; H = family === 'RES' ? 0.6 : 1.25; }
+    else if (is1210) { D = 3.2; E = 2.5; L = 1.6; b = 3.12; C = 3.15; H = family === 'RES' ? 0.6 : 1.4; }
+    else if (is1812) { D = 4.5; E = 3.2; L = 1.9; b = 4.0; C = 4.25; H = family === 'RES' ? 0.6 : 1.6; }
+    else if (is2010) { D = 5.0; E = 2.5; L = 2.1; b = 3.12; C = 4.65; H = 0.6; }
+    else if (is2512) { D = 6.35; E = 3.2; L = 2.6; b = 4.0; C = 5.85; H = 0.6; }
+    else if (isSma) { D = 4.5; E = 2.6; L = 1.8; b = 1.6; C = 4.8; H = 2.1; }
+    else if (isSod) { D = 2.7; E = 1.6; L = 1.0; b = 1.1; C = 3.1; H = 1.1; }
+
+    if (family === 'CAP' || family === 'RES' || family === 'IND') {
+      b = Number(Math.max(b, E + Math.max(0.24, E * 0.25)).toFixed(3));
+      const minOuter = D / 2 + Math.max(0.22, D * 0.16);
+      if (C / 2 + L / 2 < minOuter) {
+        C = Number(((minOuter - L / 2) * 2).toFixed(3));
+      }
+    }
+
     return {
       packageName: upper,
-      family: 'DIP',
-      totalPins,
+      family,
+      totalPins: 2,
       D,
       E,
-      H: 3.3,
-      L: 2.35,
-      b: 1.65,
+      H,
+      L,
+      b,
+      e: C,
+      gap: Number((C - L).toFixed(3)),
+      C,
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'CAP_DISK') {
+    const e = upper.includes('2.5') ? 2.54 : 5.08;
+    return {
+      packageName: upper,
+      family: 'CAP_DISK',
+      totalPins: 2,
+      D: e > 4 ? 5.5 : 4.5,
+      E: 1.5,
+      H: 6.5,
+      L: 1.6,
+      b: 1.6,
+      e,
+      gap: Number((e - 1.6).toFixed(3)),
+      C: e,
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'CAP_POL') {
+    const isLarge = upper.includes('12.5') || upper.includes('2200');
+    const isMed = upper.includes('8X') || upper.includes('470');
+    const D = isLarge ? 12.5 : isMed ? 8.0 : 6.3;
+    const e = isLarge ? 5.0 : isMed ? 3.5 : 2.54;
+    const b = isLarge ? 2.4 : isMed ? 2.0 : 1.8;
+    return {
+      packageName: upper,
+      family: 'CAP_POL',
+      totalPins: 2,
+      D,
+      E: D,
+      H: isLarge ? 20.0 : isMed ? 11.5 : 11.0,
+      L: b,
+      b,
+      e,
+      gap: Number((e - b).toFixed(3)),
+      C: e,
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'TO') {
+    if (isSmdToPackage(upper)) {
+      const isD2Pak = upper.includes('TO-263') || upper.includes('D2PAK');
+      return {
+        packageName: upper,
+        family: 'TO',
+        totalPins: 3,
+        D: isD2Pak ? 10.1 : 6.6,
+        E: isD2Pak ? 9.0 : 6.1,
+        H: isD2Pak ? 4.4 : 2.3,
+        L: isD2Pak ? 3.5 : 2.75,
+        b: isD2Pak ? 1.8 : 1.55,
+        e: isD2Pak ? 2.54 : 2.28,
+        gap: isD2Pak ? 0.74 : 0.73,
+        C: isD2Pak ? 10.2 : 6.8,
+        E2: isD2Pak ? 10.2 : 5.8,
+        W: isD2Pak ? 8.4 : 5.6,
+        isActualChipDimensions: false,
+        sourceComponent,
+      };
+    }
+    if (upper.includes('TO-92')) {
+      return {
+        packageName: upper,
+        family: 'TO',
+        totalPins: 3,
+        D: 4.4,
+        E: 3.2,
+        H: 4.2,
+        L: 1.85,
+        b: 0.92,
+        e: 1.27,
+        gap: 0.35,
+        C: 2.54,
+        isActualChipDimensions: false,
+        sourceComponent,
+      };
+    }
+    if (upper.includes('TO-264')) {
+      return {
+        packageName: upper,
+        family: 'TO',
+        totalPins: 3,
+        D: 20.0,
+        E: 3.4,
+        H: 26.0,
+        L: 3.6,
+        b: 2.5,
+        e: 5.45,
+        gap: 2.95,
+        C: 10.9,
+        isActualChipDimensions: false,
+        sourceComponent,
+      };
+    }
+    if (upper.includes('TO-126')) {
+      return {
+        packageName: upper,
+        family: 'TO',
+        totalPins: 3,
+        D: 8.0,
+        E: 2.2,
+        H: 11.0,
+        L: 2.4,
+        b: 1.55,
+        e: 2.29,
+        gap: 0.74,
+        C: 4.58,
+        isActualChipDimensions: false,
+        sourceComponent,
+      };
+    }
+    return {
+      packageName: upper,
+      family: 'TO',
+      totalPins: 3,
+      D: 10.16,
+      E: 3.1,
+      H: 15.2,
+      L: 2.85,
+      b: 1.75,
       e: 2.54,
-      gap: 0.89,
-      C: D === 6.35 ? 7.62 : 10.16,
+      gap: 0.79,
+      C: 5.08,
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'XTAL') {
+    const is5032 = upper.includes('5032');
+    const D = is5032 ? 5.0 : 3.2;
+    const E = is5032 ? 3.2 : 2.5;
+    const L = is5032 ? 1.4 : 1.1;
+    const b = is5032 ? 1.2 : 0.95;
+    const C = is5032 ? 3.6 : 2.2;
+    const e = is5032 ? 2.0 : 1.6;
+    return {
+      packageName: upper,
+      family: 'XTAL',
+      totalPins: totalPins === 2 ? 2 : 4,
+      D,
+      E,
+      H: is5032 ? 1.0 : 0.8,
+      L,
+      b,
+      e,
+      gap: Number((e - b).toFixed(3)),
+      C,
+      isActualChipDimensions: false,
+      sourceComponent,
+    };
+  }
+
+  if (family === 'DIP' || family === 'SDIP') {
+    const isShrink = family === 'SDIP';
+    const e = isShrink ? 1.778 : 2.54;
+    const perSide = Math.max(2, Math.ceil(totalPins / 2));
+    const E = Number(((perSide - 1) * e + 2.2).toFixed(2));
+    const b = isShrink ? 1.25 : 1.65;
+    const L = isShrink ? 1.9 : 2.35;
+    return {
+      packageName: upper,
+      family,
+      totalPins,
+      D: isShrink ? (totalPins >= 40 ? 13.7 : 7.62) : 6.35,
+      E,
+      H: 3.3,
+      L,
+      b,
+      e,
+      gap: Number((e - b).toFixed(3)),
+      C: isShrink ? (totalPins >= 40 ? 15.24 : 10.16) : 7.62,
       isActualChipDimensions: false,
       sourceComponent,
     };
@@ -2582,21 +3723,22 @@ export function buildSpecFromPackageName(
 
   const perSide = Math.max(2, Math.ceil(totalPins / 2));
   const isMsop = upper.includes('MSOP') || upper.includes('VSSOP');
-  const isTssop = family === 'TSSOP' && !isMsop;
+  const isTssop = (family === 'TSSOP' || family === 'SSOP') && !isMsop;
+  const isSsop = family === 'SSOP';
   const isWideSop = family === 'SOP';
   const e = isMsop || isTssop ? 0.65 : 1.27;
-  const b = isMsop ? 0.44 : isTssop ? 0.43 : 0.72;
+  const b = isMsop ? 0.44 : isTssop ? 0.43 : 0.99;
   const L = isMsop ? 1.6 : isTssop ? 1.65 : isWideSop ? 1.9 : 1.85;
-  const D = isMsop ? 3.0 : isTssop ? 4.4 : isWideSop ? (totalPins >= 18 ? 7.5 : 5.3) : totalPins >= 18 ? 7.5 : 3.9;
-  const E = Number(Math.max(isWideSop ? 4.8 : 3.0, (perSide - 1) * e + 1.4).toFixed(2));
-  const C = isMsop ? 4.55 : isTssop ? 6.0 : Number((D + (isWideSop ? 2.0 : 1.65)).toFixed(2));
+  const D = isMsop ? 3.0 : isSsop ? 5.3 : isTssop ? 4.4 : isWideSop ? 5.3 : 3.9;
+  const E = Number(Math.max(isWideSop ? 5.2 : 4.9, (perSide - 1) * e + 1.4).toFixed(2));
+  const C = isMsop ? 4.55 : isSsop ? 7.4 : isTssop ? 6.0 : isWideSop ? 7.3 : 5.55;
   return {
     packageName: upper,
     family,
     totalPins,
     D,
     E,
-    H: isMsop ? 1.1 : isTssop ? 1.2 : isWideSop ? 1.85 : 1.65,
+    H: isMsop ? 0.76 : isSsop ? 1.5 : isTssop ? 0.78 : isWideSop ? 1.65 : 1.55,
     L,
     b,
     e,
@@ -2730,6 +3872,7 @@ export function createPackageDefinition(
         zigzagPattern: params.zigzagPattern,
         bgaExcludedBalls: excludedBalls,
         dualRowSides: params.dualRowSides,
+        packageName: params.packageName,
       });
   const isIrregular = Boolean(params.hasIrregularPads || hasCustomPads);
   const drc = runFootprintDRC(params.family, dimensions, pads, {
@@ -2737,16 +3880,17 @@ export function createPackageDefinition(
     irregularPadWarning: params.irregularPadWarning,
   });
 
+  const resolvedStyle = resolveFootprintStyle(params.family, params.packageName);
   const def: StoredPackageDefinition = {
     id: `pkg_${params.packageName.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
     packageName: params.packageName.toUpperCase(),
     family: params.family,
-    mountType:
-      params.family === 'DIP' || params.family === 'TO' || params.family === 'PGA'
-        ? 'Through-Hole'
-        : params.family === 'BGA' || params.family === 'BGA-ZIGZAG'
-        ? 'BGA'
-        : 'SMT',
+    ...(resolvedStyle !== 'STANDARD' ? { footprintStyle: resolvedStyle } : {}),
+    mountType: isThtPackageFamily(params.family, params.packageName)
+      ? 'Through-Hole'
+      : params.family === 'BGA' || params.family === 'BGA-ZIGZAG'
+      ? 'BGA'
+      : 'SMT',
     totalPins: pads.filter(p => !p.isThermalPad).length,
     pinsPerSide: isQuadPerimeterFamily(params.family)
       ? Math.round(params.totalPins / 4)
@@ -2903,12 +4047,11 @@ export function registerPackageFromComponent(component: {
     id: `pkg_${upper.replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase()}`,
     packageName: upper,
     family,
-    mountType:
-      family === 'DIP' || family === 'TO' || family === 'PGA'
-        ? 'Through-Hole'
-        : family === 'BGA' || family === 'BGA-ZIGZAG'
-        ? 'BGA'
-        : 'SMT',
+    mountType: isThtPackageFamily(family, upper)
+      ? 'Through-Hole'
+      : family === 'BGA' || family === 'BGA-ZIGZAG'
+      ? 'BGA'
+      : 'SMT',
     totalPins: outerPads.length || component.pins.length,
     dimensions: dims,
     pads: component.pads,

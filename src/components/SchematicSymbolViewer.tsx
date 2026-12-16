@@ -45,13 +45,14 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
 
   // Dynamically size schematic IC box to hold all pins cleanly
   const pinPitch = maxVertPins > 8 ? 16 : 22;
-  const boxH = Math.max(110, (maxVertPins + 1) * pinPitch);
-  const boxW = Math.max(124, maxHorizPins > 0 ? (maxHorizPins + 1) * 26 : 124);
+  const topBotMargin = (topPins.length > 0 ? 30 : 0) + (bottomPins.length > 0 ? 30 : 0);
+  const boxH = Math.max(116 + topBotMargin, (maxVertPins + 1) * pinPitch + topBotMargin);
+  const boxW = Math.max(128, maxHorizPins > 0 ? (maxHorizPins + 1) * 20 + 30 : 128);
 
   const svgW = Math.max(280, boxW + 110);
   const boxX = (svgW - boxW) / 2;
-  const boxY = hasFourSides ? 42 : 28;
-  const svgH = boxY + boxH + (hasFourSides ? 44 : 28);
+  const boxY = hasFourSides ? 46 : 28;
+  const svgH = boxY + boxH + (hasFourSides ? 46 : 28);
 
   const isInvertedPin = (name: string) =>
     /^([!/~]|N_)/.test(name.trim()) || /(RSTB|RESETB|SUSPENDB|CSB|OEB|ENB|_N|_B)$/i.test(name.trim());
@@ -131,8 +132,11 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
 
           {/* Left Pins */}
           {leftPins.map((pin, index) => {
-            const spacing = boxH / (leftPins.length + 1);
-            const y = boxY + (index + 1) * spacing;
+            const topPad = topPins.length > 0 ? 24 : 0;
+            const botPad = bottomPins.length > 0 ? 24 : 0;
+            const usableH = Math.max(40, boxH - topPad - botPad);
+            const spacing = usableH / (leftPins.length + 1);
+            const y = boxY + topPad + (index + 1) * spacing;
             const inverted = isInvertedPin(pin.name);
             const nc = isNoConnectPin(pin.name);
             return (
@@ -174,8 +178,11 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
 
           {/* Right Pins */}
           {rightPins.map((pin, index) => {
-            const spacing = boxH / (rightPins.length + 1);
-            const y = boxY + (index + 1) * spacing;
+            const topPad = topPins.length > 0 ? 24 : 0;
+            const botPad = bottomPins.length > 0 ? 24 : 0;
+            const usableH = Math.max(40, boxH - topPad - botPad);
+            const spacing = usableH / (rightPins.length + 1);
+            const y = boxY + topPad + (index + 1) * spacing;
             const inverted = isInvertedPin(pin.name);
             const nc = isNoConnectPin(pin.name);
             return (
@@ -223,31 +230,48 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             );
           })}
 
-          {/* Top Pins */}
+          {/* Top Pins — vertical pin numbers outside & vertical pin names inside */}
           {topPins.map((pin, index) => {
             const spacing = boxW / (topPins.length + 1);
             const x = boxX + (index + 1) * spacing;
+            const inverted = isInvertedPin(pin.name);
+            const nc = isNoConnectPin(pin.name);
+            const numX = x - 3.5;
+            const numY = boxY - 6;
+            const nameX = x + 3;
+            const nameY = boxY + 5;
             return (
               <g key={`t-${pin.number}-${index}`}>
-                <line x1={x} y1={boxY - 22} x2={x} y2={boxY} stroke="#7f1d1d" strokeWidth="1.6" />
+                <line x1={x} y1={boxY - 24} x2={x} y2={inverted ? boxY - 5 : boxY} stroke="#7f1d1d" strokeWidth="1.6" />
+                {inverted && (
+                  <circle cx={x} cy={boxY - 2.6} r="2.6" fill="#fdfcf5" stroke="#7f1d1d" strokeWidth="1.3" />
+                )}
+                {nc && (
+                  <g stroke="#7f1d1d" strokeWidth="1.2">
+                    <line x1={x - 3} y1={boxY - 27} x2={x + 3} y2={boxY - 21} />
+                    <line x1={x - 3} y1={boxY - 21} x2={x + 3} y2={boxY - 27} />
+                  </g>
+                )}
                 <text
-                  x={x - 3}
-                  y={boxY - 6}
+                  x={numX}
+                  y={numY}
+                  transform={`rotate(-90 ${numX} ${numY})`}
                   fontSize="7.5"
                   fontFamily="monospace"
                   fill="#475569"
-                  textAnchor="end"
+                  textAnchor="start"
                   fontWeight="bold"
                 >
                   {pin.number}
                 </text>
                 <text
-                  x={x}
-                  y={boxY + 11}
-                  fontSize="7.2"
+                  x={nameX}
+                  y={nameY}
+                  transform={`rotate(-90 ${nameX} ${nameY})`}
+                  fontSize="7.4"
                   fontFamily="serif"
                   fill="#0f172a"
-                  textAnchor="middle"
+                  textAnchor="end"
                   fontWeight="600"
                 >
                   {pin.name}
@@ -256,16 +280,32 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
             );
           })}
 
-          {/* Bottom Pins */}
+          {/* Bottom Pins — vertical pin numbers outside & vertical pin names inside */}
           {bottomPins.map((pin, index) => {
             const spacing = boxW / (bottomPins.length + 1);
             const x = boxX + (index + 1) * spacing;
+            const inverted = isInvertedPin(pin.name);
+            const nc = isNoConnectPin(pin.name);
+            const numX = x - 3.5;
+            const numY = boxY + boxH + 6;
+            const nameX = x + 3;
+            const nameY = boxY + boxH - 5;
             return (
               <g key={`b-${pin.number}-${index}`}>
-                <line x1={x} y1={boxY + boxH} x2={x} y2={boxY + boxH + 22} stroke="#7f1d1d" strokeWidth="1.6" />
+                <line x1={x} y1={inverted ? boxY + boxH + 5 : boxY + boxH} x2={x} y2={boxY + boxH + 24} stroke="#7f1d1d" strokeWidth="1.6" />
+                {inverted && (
+                  <circle cx={x} cy={boxY + boxH + 2.6} r="2.6" fill="#fdfcf5" stroke="#7f1d1d" strokeWidth="1.3" />
+                )}
+                {nc && (
+                  <g stroke="#7f1d1d" strokeWidth="1.2">
+                    <line x1={x - 3} y1={boxY + boxH + 21} x2={x + 3} y2={boxY + boxH + 27} />
+                    <line x1={x - 3} y1={boxY + boxH + 27} x2={x + 3} y2={boxY + boxH + 21} />
+                  </g>
+                )}
                 <text
-                  x={x - 3}
-                  y={boxY + boxH + 14}
+                  x={numX}
+                  y={numY}
+                  transform={`rotate(-90 ${numX} ${numY})`}
                   fontSize="7.5"
                   fontFamily="monospace"
                   fill="#475569"
@@ -275,12 +315,13 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
                   {pin.number}
                 </text>
                 <text
-                  x={x}
-                  y={boxY + boxH - 6}
-                  fontSize="7.2"
+                  x={nameX}
+                  y={nameY}
+                  transform={`rotate(-90 ${nameX} ${nameY})`}
+                  fontSize="7.4"
                   fontFamily="serif"
                   fill="#0f172a"
-                  textAnchor="middle"
+                  textAnchor="start"
                   fontWeight="600"
                 >
                   {pin.name}

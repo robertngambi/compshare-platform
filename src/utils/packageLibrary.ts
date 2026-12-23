@@ -7,8 +7,15 @@ import {
   StoredPackageDefinition,
 } from '../types';
 
-const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v15';
+const PACKAGE_LIB_STORAGE_KEY = 'compshare_backend_package_library_v22';
 const PACKAGE_LIB_LEGACY_KEYS = [
+  'compshare_backend_package_library_v21',
+  'compshare_backend_package_library_v20',
+  'compshare_backend_package_library_v19',
+  'compshare_backend_package_library_v18',
+  'compshare_backend_package_library_v17',
+  'compshare_backend_package_library_v16',
+  'compshare_backend_package_library_v15',
   'compshare_backend_package_library_v14',
   'compshare_backend_package_library_v13',
   'compshare_backend_package_library_v12',
@@ -37,13 +44,26 @@ export function isThtPackageFamily(family: PackageFamily, packageName?: string):
   if (family === 'TO') {
     return !isSmdToPackage(packageName);
   }
+  if (family === 'TACT') {
+    return Boolean(packageName && /THT|DTS-/i.test(packageName));
+  }
   return (
     family === 'DIP' ||
     family === 'SDIP' ||
     family === 'PGA' ||
     family === 'SIL' ||
     family === 'CAP_DISK' ||
-    family === 'CAP_POL'
+    family === 'CAP_POL' ||
+    family === 'DISP7' ||
+    family === 'DISP188' ||
+    family === 'LED_THT' ||
+    family === 'RES_AXIAL' ||
+    family === 'DIODE_AXIAL' ||
+    family === 'CAP_CBB21' ||
+    family === 'POGO' ||
+    family === 'FEM_HDR' ||
+    family === 'IND_DRUM_THT' ||
+    family === 'TBLOCK'
   );
 }
 
@@ -54,10 +74,10 @@ export function resolveFootprintStyle(
   const fam = (family || '').toUpperCase();
   const upper = (packageName || '').toUpperCase();
 
-  if (fam === 'CAP_POL' || /ELEC|CAP[-_]?POL|RADIAL[-_]?CAP/.test(upper)) return 'F';
+  if (fam === 'CAP_POL' || fam === 'CAP_TANT' || /ELEC|CAP[-_]?POL|RADIAL[-_]?CAP|TANT[-_]/.test(upper)) return 'F';
   if (fam === 'CAP_DISK' || /DISK|CER[-_]?THT|CAP[-_]?THT/.test(upper)) return 'G';
   if (fam === 'IND' || /^IND[-_]|INDUCTOR/.test(upper)) return 'C';
-  if (fam === 'DIODE' || fam === 'LED' || /SOD-?123|SOD-?323|SMA|SMB|SMC|DO-?214|LED[-_]/.test(upper)) return 'B';
+  if (fam === 'DIODE' || fam === 'LED' || /SOD-?123|SOD-?323|SOD-?523|SMA|SMB|SMC|DO-?214|LED[-_]/.test(upper)) return 'B';
   if (fam === 'CAP' || fam === 'RES' || /^(?:RES|CAP)[-_]?(?:01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)/.test(upper)) {
     return 'A';
   }
@@ -216,11 +236,18 @@ export function inferFamilyFromPackageName(pkgName: string): PackageFamily {
   if (upper.includes('BGA')) return 'BGA';
   if (upper.includes('PGA')) return 'PGA';
   if (upper.includes('PLCC') || upper.includes('LCC')) return 'PLCC';
+  if (upper.includes('TDFN') || upper.includes('DFN')) return 'SOIC';
   if (upper.includes('MLF')) return 'MLF';
   if (upper.includes('QFN')) return 'QFN';
   if (upper.includes('QFP')) return 'QFP';
   if (upper.includes('SDIP') || upper.includes('SPDIP')) return 'SDIP';
   if (upper.includes('DIP')) return 'DIP';
+  if (upper.startsWith('POGO') || upper.includes('SPRING-PIN')) {
+    return 'POGO';
+  }
+  if (upper.startsWith('FEM-HDR') || upper.includes('FEM_HDR') || upper.includes('FEMALE-HDR')) {
+    return 'FEM_HDR';
+  }
   if (
     upper.startsWith('SIL') ||
     upper.includes('SIL-') ||
@@ -230,6 +257,59 @@ export function inferFamilyFromPackageName(pkgName: string): PackageFamily {
     upper.includes('CONN-1X')
   ) {
     return 'SIL';
+  }
+  if (upper.startsWith('DISP-1028') || upper.includes('1028A') || upper.includes('DISP-188')) {
+    return 'DISP188';
+  }
+  if (
+    upper.startsWith('DISP-7SEG') ||
+    upper.includes('7SEG') ||
+    /^(?:36|40|56|66)[1-6]1[AB]S/.test(upper)
+  ) {
+    return 'DISP7';
+  }
+  if (upper.startsWith('CAP-ALU') || upper.includes('CAP_ALU') || upper.includes('SMD-ELEC')) {
+    return 'CAP_ALU';
+  }
+  if (upper.startsWith('TANT-') || upper.startsWith('TANT_') || upper.includes('TANTALUM')) {
+    return 'CAP_TANT';
+  }
+  if (upper.startsWith('CBB21') || upper.startsWith('CBB22') || upper.includes('CAP-CBB')) {
+    return 'CAP_CBB21';
+  }
+  if (upper.startsWith('IND-CD') && !upper.startsWith('IND-CDR')) {
+    return 'IND_DRUM_SMD';
+  }
+  if (upper.startsWith('IND-CDR')) {
+    return 'IND_CDR_SMD';
+  }
+  if (upper.startsWith('IND-PK') || upper.startsWith('IND-DRUM-THT')) {
+    return 'IND_DRUM_THT';
+  }
+  if (upper.startsWith('TBLOCK') || upper.startsWith('KF301') || upper.startsWith('TB-')) {
+    return 'TBLOCK';
+  }
+  if (upper.startsWith('IND-MOLDED') || upper.startsWith('IHLP')) {
+    return 'IND_MOLDED';
+  }
+  if (upper.startsWith('RES-AXIAL') || upper.startsWith('R-AXIAL') || upper.includes('AXIAL-RES')) {
+    return 'RES_AXIAL';
+  }
+  if (
+    upper === 'DO-41' ||
+    upper === 'DO-41-ZENER' ||
+    upper === 'DO-15' ||
+    upper.startsWith('DO-201') ||
+    upper === 'R-6' ||
+    upper === 'P600'
+  ) {
+    return 'DIODE_AXIAL';
+  }
+  if (upper.includes('LED-3MM') || upper.includes('LED-5MM') || upper.includes('LED_3MM') || upper.includes('LED_5MM') || upper.includes('LED-THT')) {
+    return 'LED_THT';
+  }
+  if (upper.startsWith('TACT') || upper.startsWith('DTS') || upper.startsWith('ITS-')) {
+    return 'TACT';
   }
   if (upper.includes('XTAL') || upper.includes('CRYSTAL') || upper.includes('3225') || upper.includes('5032') || upper.includes('HC49')) {
     return 'XTAL';
@@ -258,8 +338,12 @@ export function inferFamilyFromPackageName(pkgName: string): PackageFamily {
     upper.includes('SOD-123') ||
     upper.includes('SOD123') ||
     upper.includes('SOD-323') ||
+    upper.includes('SOD323') ||
+    upper.includes('SOD-523') ||
+    upper.includes('SOD523') ||
     upper.includes('SMA') ||
     upper.includes('SMB') ||
+    upper.includes('SMC') ||
     upper.includes('DO-214') ||
     upper.startsWith('DIODE')
   ) {
@@ -2040,8 +2124,8 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       packageName: 'RES-0603',
       family: 'RES',
       totalPins: 2,
-      D: 1.6,
-      E: 0.8,
+      D: 1.55,
+      E: 0.85,
       H: 0.45,
       L: 0.9,
       b: 1.08,
@@ -2082,6 +2166,66 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       sourceComponent: 'SMT_RES_1206',
     },
     {
+      packageName: 'RES-1508',
+      family: 'RES',
+      totalPins: 2,
+      D: 3.8,
+      E: 2.0,
+      H: 0.6,
+      L: 1.75,
+      b: 2.5,
+      e: 3.65,
+      gap: 1.9,
+      C: 3.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_1508',
+    },
+    {
+      packageName: 'RES-1812',
+      family: 'RES',
+      totalPins: 2,
+      D: 4.5,
+      E: 3.2,
+      H: 0.6,
+      L: 1.9,
+      b: 4.0,
+      e: 4.25,
+      gap: 2.35,
+      C: 4.25,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_1812',
+    },
+    {
+      packageName: 'RES-2010',
+      family: 'RES',
+      totalPins: 2,
+      D: 5.0,
+      E: 2.5,
+      H: 0.6,
+      L: 2.1,
+      b: 3.12,
+      e: 4.65,
+      gap: 2.55,
+      C: 4.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_2010',
+    },
+    {
+      packageName: 'RES-2512',
+      family: 'RES',
+      totalPins: 2,
+      D: 6.35,
+      E: 3.2,
+      H: 0.6,
+      L: 2.6,
+      b: 4.0,
+      e: 5.85,
+      gap: 3.25,
+      C: 5.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'SMT_RES_2512',
+    },
+    {
       packageName: 'CAP-0402',
       family: 'CAP',
       totalPins: 2,
@@ -2117,7 +2261,7 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       totalPins: 2,
       D: 2.0,
       E: 1.25,
-      H: 1.15,
+      H: 1.25,
       L: 1.12,
       b: 1.56,
       e: 2.2,
@@ -2125,6 +2269,81 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       C: 2.2,
       isActualChipDimensions: false,
       sourceComponent: 'CERAMIC_CAP_0805',
+    },
+    {
+      packageName: 'CAP-1206',
+      family: 'CAP',
+      totalPins: 2,
+      D: 3.2,
+      E: 1.6,
+      H: 1.6,
+      L: 1.6,
+      b: 2.0,
+      e: 3.15,
+      gap: 1.55,
+      C: 3.15,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_1206',
+    },
+    {
+      packageName: 'CAP-1508',
+      family: 'CAP',
+      totalPins: 2,
+      D: 3.8,
+      E: 2.0,
+      H: 2.0,
+      L: 1.75,
+      b: 2.5,
+      e: 3.65,
+      gap: 1.9,
+      C: 3.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_1508',
+    },
+    {
+      packageName: 'CAP-1812',
+      family: 'CAP',
+      totalPins: 2,
+      D: 4.5,
+      E: 3.2,
+      H: 3.2,
+      L: 1.9,
+      b: 4.0,
+      e: 4.25,
+      gap: 2.35,
+      C: 4.25,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_1812',
+    },
+    {
+      packageName: 'CAP-2010',
+      family: 'CAP',
+      totalPins: 2,
+      D: 5.0,
+      E: 2.5,
+      H: 2.5,
+      L: 2.1,
+      b: 3.12,
+      e: 4.65,
+      gap: 2.55,
+      C: 4.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_2010',
+    },
+    {
+      packageName: 'CAP-2512',
+      family: 'CAP',
+      totalPins: 2,
+      D: 6.35,
+      E: 3.2,
+      H: 3.2,
+      L: 2.6,
+      b: 4.0,
+      e: 5.85,
+      gap: 3.25,
+      C: 5.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'CERAMIC_CAP_2512',
     },
     {
       packageName: 'IND-0603',
@@ -2155,6 +2374,111 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       C: 2.2,
       isActualChipDimensions: false,
       sourceComponent: 'CHIP_IND_0805',
+    },
+    {
+      packageName: 'IND-1206',
+      family: 'IND',
+      totalPins: 2,
+      D: 3.2,
+      E: 1.6,
+      H: 1.1,
+      L: 1.6,
+      b: 2.0,
+      e: 3.15,
+      gap: 1.55,
+      C: 3.15,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_1206',
+    },
+    {
+      packageName: 'IND-1508',
+      family: 'IND',
+      totalPins: 2,
+      D: 3.8,
+      E: 2.0,
+      H: 1.2,
+      L: 1.75,
+      b: 2.5,
+      e: 3.65,
+      gap: 1.9,
+      C: 3.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_1508',
+    },
+    {
+      packageName: 'IND-1812',
+      family: 'IND',
+      totalPins: 2,
+      D: 4.5,
+      E: 3.2,
+      H: 1.5,
+      L: 1.9,
+      b: 4.0,
+      e: 4.25,
+      gap: 2.35,
+      C: 4.25,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_1812',
+    },
+    {
+      packageName: 'IND-2010',
+      family: 'IND',
+      totalPins: 2,
+      D: 5.0,
+      E: 2.5,
+      H: 1.4,
+      L: 2.1,
+      b: 3.12,
+      e: 4.65,
+      gap: 2.55,
+      C: 4.65,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_2010',
+    },
+    {
+      packageName: 'IND-2512',
+      family: 'IND',
+      totalPins: 2,
+      D: 6.35,
+      E: 3.2,
+      H: 1.6,
+      L: 2.6,
+      b: 4.0,
+      e: 5.85,
+      gap: 3.25,
+      C: 5.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'CHIP_IND_2512',
+    },
+    {
+      packageName: 'TDFN-8',
+      family: 'SOIC',
+      totalPins: 8,
+      D: 3.0,
+      E: 3.0,
+      H: 0.75,
+      L: 0.75,
+      b: 0.35,
+      e: 0.65,
+      gap: 0.3,
+      C: 2.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'MAX17068',
+    },
+    {
+      packageName: 'DFN-8',
+      family: 'SOIC',
+      totalPins: 8,
+      D: 3.0,
+      E: 3.0,
+      H: 0.75,
+      L: 0.75,
+      b: 0.35,
+      e: 0.65,
+      gap: 0.3,
+      C: 2.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'DFN8_3X3_TEMPLATE',
     },
     {
       packageName: 'CAP-DISK-5MM',
@@ -2415,6 +2739,1265 @@ function buildSeedPackages(): StoredPackageDefinition[] {
       isActualChipDimensions: false,
       sourceComponent: 'IRF3205S',
     },
+    {
+      packageName: 'DIP-4',
+      family: 'DIP',
+      totalPins: 4,
+      D: 6.35,
+      E: 4.58,
+      H: 3.3,
+      L: 2.35,
+      b: 1.65,
+      e: 2.54,
+      gap: 0.89,
+      C: 7.62,
+      isActualChipDimensions: false,
+      sourceComponent: 'VOM1271_DIP4',
+    },
+    {
+      packageName: 'DIP-6',
+      family: 'DIP',
+      totalPins: 6,
+      D: 6.35,
+      E: 7.12,
+      H: 3.3,
+      L: 2.35,
+      b: 1.65,
+      e: 2.54,
+      gap: 0.89,
+      C: 7.62,
+      isActualChipDimensions: false,
+      sourceComponent: '4N25_DIP6',
+    },
+    {
+      packageName: 'SOP-4',
+      family: 'SOP',
+      totalPins: 4,
+      D: 4.4,
+      E: 4.1,
+      H: 2.0,
+      L: 1.25,
+      b: 0.65,
+      e: 2.54,
+      gap: 1.89,
+      C: 6.5,
+      isActualChipDimensions: false,
+      sourceComponent: 'VOM1271_SOP4',
+    },
+    {
+      packageName: 'SOIC-6',
+      family: 'SOIC',
+      totalPins: 6,
+      D: 6.35,
+      E: 7.12,
+      H: 3.3,
+      L: 1.55,
+      b: 0.9,
+      e: 2.54,
+      gap: 1.64,
+      C: 9.5,
+      isActualChipDimensions: false,
+      sourceComponent: '4N25_SMD6',
+    },
+    {
+      packageName: 'TACT-6X6-THT',
+      family: 'TACT',
+      totalPins: 4,
+      D: 6.2,
+      E: 6.2,
+      H: 5.0,
+      L: 1.85,
+      b: 1.85,
+      e: 4.5,
+      gap: 2.65,
+      C: 6.5,
+      isActualChipDimensions: false,
+      sourceComponent: 'DTS-62K',
+      customPads: [
+        { number: 1, x: -3.25, y: -2.25, width: 1.85, height: 1.85, shape: 'round', type: 'tht', cornerRadius: 0.925 },
+        { number: 2, x: 3.25, y: -2.25, width: 1.85, height: 1.85, shape: 'round', type: 'tht', cornerRadius: 0.925 },
+        { number: 3, x: -3.25, y: 2.25, width: 1.85, height: 1.85, shape: 'round', type: 'tht', cornerRadius: 0.925 },
+        { number: 4, x: 3.25, y: 2.25, width: 1.85, height: 1.85, shape: 'round', type: 'tht', cornerRadius: 0.925 },
+      ],
+    },
+    {
+      packageName: 'TACT-6X6-SMD',
+      family: 'TACT',
+      totalPins: 4,
+      D: 6.2,
+      E: 6.2,
+      H: 5.0,
+      L: 2.1,
+      b: 1.5,
+      e: 4.5,
+      gap: 3.0,
+      C: 7.9,
+      isActualChipDimensions: false,
+      sourceComponent: 'DTSM-62K',
+      customPads: [
+        { number: 1, x: -3.95, y: -2.25, width: 2.1, height: 1.5, shape: 'rect', type: 'smd', cornerRadius: 0.12 },
+        { number: 2, x: 3.95, y: -2.25, width: 2.1, height: 1.5, shape: 'rect', type: 'smd', cornerRadius: 0.12 },
+        { number: 3, x: -3.95, y: 2.25, width: 2.1, height: 1.5, shape: 'rect', type: 'smd', cornerRadius: 0.12 },
+        { number: 4, x: 3.95, y: 2.25, width: 2.1, height: 1.5, shape: 'rect', type: 'smd', cornerRadius: 0.12 },
+      ],
+    },
+    {
+      packageName: 'TACT-5.2X5.2-SMD',
+      family: 'TACT',
+      totalPins: 4,
+      D: 5.2,
+      E: 5.2,
+      H: 2.5,
+      L: 1.45,
+      b: 1.1,
+      e: 3.7,
+      gap: 2.6,
+      C: 5.9,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-A001',
+      customPads: [
+        { number: 1, x: -2.95, y: -1.85, width: 1.45, height: 1.1, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 2.95, y: -1.85, width: 1.45, height: 1.1, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 3, x: -2.95, y: 1.85, width: 1.45, height: 1.1, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 4, x: 2.95, y: 1.85, width: 1.45, height: 1.1, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-DOME-5.2-SMD',
+      family: 'TACT',
+      totalPins: 4,
+      D: 5.2,
+      E: 5.2,
+      H: 0.8,
+      L: 1.35,
+      b: 1.05,
+      e: 3.7,
+      gap: 2.65,
+      C: 5.7,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-A003',
+      customPads: [
+        { number: 1, x: -2.85, y: -1.85, width: 1.35, height: 1.05, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 2.85, y: -1.85, width: 1.35, height: 1.05, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 3, x: -2.85, y: 1.85, width: 1.35, height: 1.05, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 4, x: 2.85, y: 1.85, width: 1.35, height: 1.05, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-3.5X2.6-SMD',
+      family: 'TACT',
+      totalPins: 2,
+      D: 3.5,
+      E: 2.6,
+      H: 1.4,
+      L: 1.1,
+      b: 1.6,
+      e: 4.1,
+      gap: 3.0,
+      C: 4.1,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-A002',
+      customPads: [
+        { number: 1, x: -2.05, y: 0, width: 1.1, height: 1.6, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 2.05, y: 0, width: 1.1, height: 1.6, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-3X6-2PIN-SMD',
+      family: 'TACT',
+      totalPins: 2,
+      D: 6.0,
+      E: 3.0,
+      H: 2.5,
+      L: 1.2,
+      b: 1.6,
+      e: 6.5,
+      gap: 5.3,
+      C: 6.5,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-B001',
+      customPads: [
+        { number: 1, x: -3.25, y: 0, width: 1.2, height: 1.6, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 3.25, y: 0, width: 1.2, height: 1.6, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-3.5X6-SMD',
+      family: 'TACT',
+      totalPins: 2,
+      D: 6.0,
+      E: 3.5,
+      H: 3.5,
+      L: 1.35,
+      b: 1.85,
+      e: 6.7,
+      gap: 5.35,
+      C: 6.7,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-C001',
+      customPads: [
+        { number: 1, x: -3.35, y: 0, width: 1.35, height: 1.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 3.35, y: 0, width: 1.35, height: 1.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-4.2X3.2-SMD',
+      family: 'TACT',
+      totalPins: 4,
+      D: 4.2,
+      E: 3.2,
+      H: 2.5,
+      L: 1.2,
+      b: 0.85,
+      e: 2.1,
+      gap: 1.25,
+      C: 4.5,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-C003',
+      customPads: [
+        { number: 1, x: -2.25, y: -1.05, width: 1.2, height: 0.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 2.25, y: -1.05, width: 1.2, height: 0.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 3, x: -2.25, y: 1.05, width: 1.2, height: 0.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 4, x: 2.25, y: 1.05, width: 1.2, height: 0.85, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TACT-SIDE-SMD',
+      family: 'TACT',
+      totalPins: 4,
+      D: 4.7,
+      E: 3.5,
+      H: 2.0,
+      L: 1.0,
+      b: 1.15,
+      e: 3.2,
+      gap: 2.2,
+      C: 5.1,
+      isActualChipDimensions: false,
+      sourceComponent: 'ITS-B003',
+      customPads: [
+        { number: 1, x: -1.6, y: -1.75, width: 1.0, height: 1.15, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: 1.6, y: -1.75, width: 1.0, height: 1.15, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 3, x: -2.55, y: 0.35, width: 1.1, height: 1.4, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 4, x: 2.55, y: 0.35, width: 1.1, height: 1.4, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+      ],
+    },
+    {
+      packageName: 'TO-263-5',
+      family: 'TO',
+      totalPins: 6,
+      D: 10.1,
+      E: 9.2,
+      H: 4.4,
+      L: 2.8,
+      b: 1.0,
+      e: 1.7,
+      gap: 0.7,
+      C: 15.2,
+      E2: 10.2,
+      W: 8.6,
+      isActualChipDimensions: false,
+      sourceComponent: 'LM2596S_TO263_5',
+      customPads: [
+        { number: 1, x: -3.4, y: 5.5, width: 1.0, height: 2.8, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 2, x: -1.7, y: 5.5, width: 1.0, height: 2.8, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 3, x: 0, y: 5.5, width: 1.0, height: 2.8, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 4, x: 1.7, y: 5.5, width: 1.0, height: 2.8, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 5, x: 3.4, y: 5.5, width: 1.0, height: 2.8, shape: 'rect', type: 'smd', cornerRadius: 0.08 },
+        { number: 6, x: 0, y: -2.2, width: 10.2, height: 8.6, shape: 'rect', type: 'smd', cornerRadius: 0.18, isThermalPad: true },
+      ],
+    },
+    {
+      packageName: 'SOT-23-4',
+      family: 'SOT',
+      totalPins: 4,
+      D: 1.6,
+      E: 2.9,
+      H: 1.1,
+      L: 1.15,
+      b: 0.6,
+      e: 0.95,
+      gap: 0.35,
+      C: 2.6,
+      isActualChipDimensions: false,
+      sourceComponent: 'BFP420_SOT23_4',
+      customPads: [
+        { number: 1, x: -1.3, y: -0.95, width: 1.15, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+        { number: 2, x: -1.3, y: 0.95, width: 1.15, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+        { number: 3, x: 1.3, y: 0.95, width: 1.15, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+        { number: 4, x: 1.3, y: -0.95, width: 1.15, height: 0.6, shape: 'rect', type: 'smd', cornerRadius: 0.06 },
+      ],
+    },
+    {
+      packageName: 'SOT-23-5',
+      family: 'SOT',
+      totalPins: 5,
+      D: 1.6,
+      E: 2.9,
+      H: 1.15,
+      L: 1.35,
+      b: 0.64,
+      e: 0.95,
+      gap: 0.31,
+      C: 2.25,
+      isActualChipDimensions: false,
+      sourceComponent: 'AP2112K_SOT23_5',
+    },
+    // =========================================================================
+    // 0.36" 7-SEGMENT DISPLAYS (1, 2, 3, 4, 5, 6 DIGITS — 3611AS..3661AS)
+    // =========================================================================
+    {
+      packageName: 'DISP-7SEG-1D-0.36',
+      family: 'DISP7',
+      totalPins: 10,
+      D: 7.8,
+      E: 14.0,
+      H: 8.5,
+      L: 1.7,
+      b: 1.7,
+      e: 2.54,
+      gap: 0.84,
+      C: 5.08,
+      isActualChipDimensions: false,
+      sourceComponent: '3611AS_1DIGIT',
+      customPads: [
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: i + 1,
+          x: -2.54,
+          y: Number((-5.08 + i * 2.54).toFixed(3)),
+          width: 1.7,
+          height: 1.7,
+          shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.1 : 0.85,
+        })),
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: 6 + i,
+          x: 2.54,
+          y: Number((5.08 - i * 2.54).toFixed(3)),
+          width: 1.7,
+          height: 1.7,
+          shape: 'round' as const,
+          type: 'tht' as const,
+          cornerRadius: 0.85,
+        })),
+      ],
+    },
+    ...(
+      [
+        { name: 'DISP-7SEG-2D-0.36', D: 15.0, perRow: 5, src: '3621AS_2DIGIT' },
+        { name: 'DISP-7SEG-3D-0.36', D: 22.5, perRow: 6, src: '3631AS_3DIGIT' },
+        { name: 'DISP-7SEG-4D-0.36', D: 30.0, perRow: 6, src: '3641AS_4DIGIT' },
+        { name: 'DISP-7SEG-5D-0.36', D: 37.5, perRow: 7, src: '3651AS_5DIGIT' },
+        { name: 'DISP-7SEG-6D-0.36', D: 44.0, perRow: 7, src: '3661AS_6DIGIT' },
+      ] as const
+    ).map(d => {
+      const spanHalf = ((d.perRow - 1) * 2.54) / 2;
+      return {
+        packageName: d.name,
+        family: 'DISP7' as const,
+        totalPins: d.perRow * 2,
+        D: d.D,
+        E: 14.0,
+        H: 7.2,
+        L: 1.7,
+        b: 1.7,
+        e: 2.54,
+        gap: 0.84,
+        C: 10.16,
+        isActualChipDimensions: false,
+        sourceComponent: d.src,
+        customPads: [
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: i + 1,
+            x: Number((-spanHalf + i * 2.54).toFixed(3)),
+            y: 5.08,
+            width: 1.7,
+            height: 1.7,
+            shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+            type: 'tht' as const,
+            cornerRadius: i === 0 ? 0.1 : 0.85,
+          })),
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: d.perRow + i + 1,
+            x: Number((spanHalf - i * 2.54).toFixed(3)),
+            y: -5.08,
+            width: 1.7,
+            height: 1.7,
+            shape: 'round' as const,
+            type: 'tht' as const,
+            cornerRadius: 0.85,
+          })),
+        ],
+      };
+    }),
+    // =========================================================================
+    // SMT ALUMINUM ELECTROLYTIC V-CHIP CAPACITORS (VT SERIES, 4×5.4 .. 10×10.2)
+    // =========================================================================
+    ...(
+      [
+        { name: 'CAP-ALU-4X5.4', D: 4.3, E: 4.3, H: 5.4, padW: 2.6, padH: 1.6, gap: 1.0, src: 'C_ALU_10uF_16V_VT' },
+        { name: 'CAP-ALU-5X5.4', D: 5.3, E: 5.3, H: 5.4, padW: 3.0, padH: 1.6, gap: 1.4, src: 'C_ALU_47uF_16V_VT' },
+        { name: 'CAP-ALU-6.3X5.4', D: 6.6, E: 6.6, H: 5.4, padW: 3.5, padH: 1.6, gap: 2.1, src: 'C_ALU_100uF_16V_VT' },
+        { name: 'CAP-ALU-6.3X7.7', D: 6.6, E: 6.6, H: 7.7, padW: 3.5, padH: 1.9, gap: 2.1, src: 'C_ALU_100uF_25V_VT' },
+        { name: 'CAP-ALU-8X10.2', D: 8.3, E: 8.3, H: 10.2, padW: 3.8, padH: 2.5, gap: 3.0, src: 'C_ALU_220uF_25V_VT' },
+        { name: 'CAP-ALU-10X10.2', D: 10.3, E: 10.3, H: 10.2, padW: 4.0, padH: 2.5, gap: 4.0, src: 'C_ALU_470uF_25V_VT' },
+      ] as const
+    ).map(c => {
+      const cx = Number((c.gap / 2 + c.padW / 2).toFixed(3));
+      return {
+        packageName: c.name,
+        family: 'CAP_ALU' as const,
+        totalPins: 2,
+        D: c.D,
+        E: c.E,
+        H: c.H,
+        L: c.padW,
+        b: c.padH,
+        e: Number((cx * 2).toFixed(3)),
+        gap: c.gap,
+        C: Number((cx * 2).toFixed(3)),
+        isActualChipDimensions: false,
+        sourceComponent: c.src,
+        customPads: [
+          { number: 1, x: -cx, y: 0, width: c.padW, height: c.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+          { number: 2, x: cx, y: 0, width: c.padW, height: c.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+        ],
+      };
+    }),
+    // =========================================================================
+    // 0.40" 7-SEGMENT DISPLAYS (1..6 DIGITS — 4011AS..4061AS)
+    // =========================================================================
+    {
+      packageName: 'DISP-7SEG-1D-0.40',
+      family: 'DISP7' as const,
+      totalPins: 10,
+      D: 10.0,
+      E: 16.0,
+      H: 8.0,
+      L: 1.7,
+      b: 1.7,
+      e: 2.54,
+      gap: 0.84,
+      C: 5.08,
+      isActualChipDimensions: false,
+      sourceComponent: '4011AS_1DIGIT',
+      customPads: [
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: i + 1,
+          x: -2.54,
+          y: Number((-5.08 + i * 2.54).toFixed(3)),
+          width: 1.7,
+          height: 1.7,
+          shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.1 : 0.85,
+        })),
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: 6 + i,
+          x: 2.54,
+          y: Number((5.08 - i * 2.54).toFixed(3)),
+          width: 1.7,
+          height: 1.7,
+          shape: 'round' as const,
+          type: 'tht' as const,
+          cornerRadius: 0.85,
+        })),
+      ],
+    },
+    ...(
+      [
+        { name: 'DISP-7SEG-2D-0.40', D: 20.0, perRow: 5, src: '4021AS_2DIGIT' },
+        { name: 'DISP-7SEG-3D-0.40', D: 30.0, perRow: 6, src: '4031AS_3DIGIT' },
+        { name: 'DISP-7SEG-4D-0.40', D: 40.0, perRow: 6, src: '4041AS_4DIGIT' },
+        { name: 'DISP-7SEG-5D-0.40', D: 50.0, perRow: 7, src: '4051AS_5DIGIT' },
+        { name: 'DISP-7SEG-6D-0.40', D: 60.0, perRow: 7, src: '4061AS_6DIGIT' },
+      ] as const
+    ).map(d => {
+      const spanHalf = ((d.perRow - 1) * 2.54) / 2;
+      return {
+        packageName: d.name,
+        family: 'DISP7' as const,
+        totalPins: d.perRow * 2,
+        D: d.D,
+        E: 16.0,
+        H: 8.0,
+        L: 1.7,
+        b: 1.7,
+        e: 2.54,
+        gap: 0.84,
+        C: 10.16,
+        isActualChipDimensions: false,
+        sourceComponent: d.src,
+        customPads: [
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: i + 1,
+            x: Number((-spanHalf + i * 2.54).toFixed(3)),
+            y: 5.08,
+            width: 1.7,
+            height: 1.7,
+            shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+            type: 'tht' as const,
+            cornerRadius: i === 0 ? 0.1 : 0.85,
+          })),
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: d.perRow + i + 1,
+            x: Number((spanHalf - i * 2.54).toFixed(3)),
+            y: -5.08,
+            width: 1.7,
+            height: 1.7,
+            shape: 'round' as const,
+            type: 'tht' as const,
+            cornerRadius: 0.85,
+          })),
+        ],
+      };
+    }),
+    // =========================================================================
+    // 0.66" 7-SEGMENT DISPLAYS (1..6 DIGITS — 6611AS..6661AS)
+    // =========================================================================
+    {
+      packageName: 'DISP-7SEG-1D-0.66',
+      family: 'DISP7' as const,
+      totalPins: 10,
+      D: 14.5,
+      E: 22.0,
+      H: 8.5,
+      L: 1.8,
+      b: 1.8,
+      e: 2.54,
+      gap: 0.74,
+      C: 7.62,
+      isActualChipDimensions: false,
+      sourceComponent: '6611AS_1DIGIT',
+      customPads: [
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: i + 1,
+          x: -3.81,
+          y: Number((-5.08 + i * 2.54).toFixed(3)),
+          width: 1.8,
+          height: 1.8,
+          shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.1 : 0.9,
+        })),
+        ...[0, 1, 2, 3, 4].map(i => ({
+          number: 6 + i,
+          x: 3.81,
+          y: Number((5.08 - i * 2.54).toFixed(3)),
+          width: 1.8,
+          height: 1.8,
+          shape: 'round' as const,
+          type: 'tht' as const,
+          cornerRadius: 0.9,
+        })),
+      ],
+    },
+    ...(
+      [
+        { name: 'DISP-7SEG-2D-0.66', D: 28.5, perRow: 5, src: '6621AS_2DIGIT' },
+        { name: 'DISP-7SEG-3D-0.66', D: 42.5, perRow: 6, src: '6631AS_3DIGIT' },
+        { name: 'DISP-7SEG-4D-0.66', D: 56.5, perRow: 6, src: '6641AS_4DIGIT' },
+        { name: 'DISP-7SEG-5D-0.66', D: 70.5, perRow: 7, src: '6651AS_5DIGIT' },
+        { name: 'DISP-7SEG-6D-0.66', D: 84.5, perRow: 7, src: '6661AS_6DIGIT' },
+      ] as const
+    ).map(d => {
+      const spanHalf = ((d.perRow - 1) * 2.54) / 2;
+      return {
+        packageName: d.name,
+        family: 'DISP7' as const,
+        totalPins: d.perRow * 2,
+        D: d.D,
+        E: 22.0,
+        H: 8.5,
+        L: 1.8,
+        b: 1.8,
+        e: 2.54,
+        gap: 0.74,
+        C: 15.24,
+        isActualChipDimensions: false,
+        sourceComponent: d.src,
+        customPads: [
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: i + 1,
+            x: Number((-spanHalf + i * 2.54).toFixed(3)),
+            y: 7.62,
+            width: 1.8,
+            height: 1.8,
+            shape: (i === 0 ? 'rect' : 'round') as 'rect' | 'round',
+            type: 'tht' as const,
+            cornerRadius: i === 0 ? 0.1 : 0.9,
+          })),
+          ...Array.from({ length: d.perRow }, (_, i) => ({
+            number: d.perRow + i + 1,
+            x: Number((spanHalf - i * 2.54).toFixed(3)),
+            y: -7.62,
+            width: 1.8,
+            height: 1.8,
+            shape: 'round' as const,
+            type: 'tht' as const,
+            cornerRadius: 0.9,
+          })),
+        ],
+      };
+    }),
+    // =========================================================================
+    // 1028A 188% BATTERY / POWER-BANK LED DISPLAY (6-pin, 2.0mm pitch)
+    // =========================================================================
+    {
+      packageName: 'DISP-1028A-188',
+      family: 'DISP188' as const,
+      totalPins: 6,
+      D: 12.0,
+      E: 8.0,
+      H: 4.4,
+      L: 1.4,
+      b: 1.4,
+      e: 2.0,
+      gap: 0.6,
+      C: 5.08,
+      isActualChipDimensions: false,
+      sourceComponent: '1028A_188PCT',
+      customPads: [
+        { number: 1, x: -2.0, y: 2.54, width: 1.4, height: 1.4, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.08 },
+        { number: 2, x: 0.0, y: 2.54, width: 1.4, height: 1.4, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.7 },
+        { number: 3, x: 2.0, y: 2.54, width: 1.4, height: 1.4, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.7 },
+        { number: 4, x: 2.0, y: -2.54, width: 1.4, height: 1.4, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.7 },
+        { number: 5, x: 0.0, y: -2.54, width: 1.4, height: 1.4, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.7 },
+        { number: 6, x: -2.0, y: -2.54, width: 1.4, height: 1.4, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.7 },
+      ],
+    },
+    // =========================================================================
+    // FULL SMT LED SERIES (0402 .. 2720; LED-0805 already seeded above)
+    // =========================================================================
+    ...(
+      [
+        { name: 'LED-0402', D: 1.0, E: 0.5, H: 0.45, L: 0.62, b: 0.7, gap: 0.5, e: 1.12 },
+        { name: 'LED-0603', D: 1.6, E: 0.8, H: 0.65, L: 0.8, b: 0.85, gap: 0.85, e: 1.65 },
+        { name: 'LED-1206', D: 3.2, E: 1.6, H: 1.1, L: 1.2, b: 1.6, gap: 1.6, e: 2.8 },
+        { name: 'LED-1210', D: 3.2, E: 2.5, H: 1.3, L: 1.2, b: 2.4, gap: 1.6, e: 2.8 },
+        { name: 'LED-1508', D: 3.8, E: 2.0, H: 1.2, L: 1.4, b: 2.0, gap: 1.8, e: 3.2 },
+        { name: 'LED-1812', D: 4.5, E: 3.2, H: 1.5, L: 1.6, b: 3.1, gap: 2.2, e: 3.8 },
+        { name: 'LED-2010', D: 5.0, E: 2.5, H: 1.4, L: 1.7, b: 2.5, gap: 2.4, e: 4.1 },
+        { name: 'LED-2512', D: 6.35, E: 3.2, H: 1.6, L: 2.0, b: 3.1, gap: 3.1, e: 5.1 },
+        { name: 'LED-2720', D: 6.8, E: 5.0, H: 1.9, L: 2.1, b: 4.6, gap: 3.3, e: 5.4 },
+      ] as const
+    ).map(l => ({
+      packageName: l.name,
+      family: 'LED' as const,
+      totalPins: 2,
+      D: l.D,
+      E: l.E,
+      H: l.H,
+      L: l.L,
+      b: l.b,
+      e: l.e,
+      gap: l.gap,
+      C: l.e,
+      isActualChipDimensions: false,
+      sourceComponent: l.name.replace('-', '_'),
+    })),
+    // =========================================================================
+    // THT RADIAL LEDS (3mm & 5mm, pitch 2.54mm, flat cathode cut on flange)
+    // =========================================================================
+    {
+      packageName: 'LED-3MM',
+      family: 'LED_THT' as const,
+      totalPins: 2,
+      D: 3.8,
+      E: 3.8,
+      H: 5.3,
+      L: 1.6,
+      b: 1.6,
+      e: 2.54,
+      gap: 0.94,
+      C: 2.54,
+      isActualChipDimensions: false,
+      sourceComponent: 'LED_3MM',
+      customPads: [
+        { number: 1, x: -1.27, y: 0, width: 1.6, height: 1.6, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+        { number: 2, x: 1.27, y: 0, width: 1.6, height: 1.6, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.8 },
+      ],
+    },
+    {
+      packageName: 'LED-5MM',
+      family: 'LED_THT' as const,
+      totalPins: 2,
+      D: 5.8,
+      E: 5.8,
+      H: 8.6,
+      L: 1.75,
+      b: 1.75,
+      e: 2.54,
+      gap: 0.79,
+      C: 2.54,
+      isActualChipDimensions: false,
+      sourceComponent: 'LED_5MM',
+      customPads: [
+        { number: 1, x: -1.27, y: 0, width: 1.75, height: 1.75, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+        { number: 2, x: 1.27, y: 0, width: 1.75, height: 1.75, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.875 },
+      ],
+    },
+    // =========================================================================
+    // THT AXIAL RESISTORS (0.25W beige, 0.5W blue-green, 1W white)
+    // =========================================================================
+    ...(
+      [
+        { name: 'RES-AXIAL-0.25W', D: 6.3, E: 2.4, H: 2.4, pitch: 10.16, pad: 1.7, src: 'R_AXIAL_0.25W_10K' },
+        { name: 'RES-AXIAL-0.5W', D: 9.0, E: 3.2, H: 3.2, pitch: 12.7, pad: 1.9, src: 'R_AXIAL_0.5W_1K' },
+        { name: 'RES-AXIAL-1W', D: 11.5, E: 4.5, H: 4.5, pitch: 15.24, pad: 2.1, src: 'R_AXIAL_1W_100R' },
+      ] as const
+    ).map(r => ({
+      packageName: r.name,
+      family: 'RES_AXIAL' as const,
+      totalPins: 2,
+      D: r.D,
+      E: r.E,
+      H: r.H,
+      L: r.pad,
+      b: r.pad,
+      e: r.pitch,
+      gap: Number((r.pitch - r.pad).toFixed(3)),
+      C: r.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: r.src,
+      customPads: [
+        { number: 1, x: -r.pitch / 2, y: 0, width: r.pad, height: r.pad, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+        { number: 2, x: r.pitch / 2, y: 0, width: r.pad, height: r.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: r.pad / 2 },
+      ],
+    })),
+    // =========================================================================
+    // THT AXIAL DIODES (DO-41, DO-15, DO-201AD, R-6 / P600)
+    // =========================================================================
+    ...(
+      [
+        { name: 'DO-41', D: 4.6, E: 2.4, H: 2.4, pitch: 10.16, pad: 1.9, src: '1N4007' },
+        { name: 'DO-15', D: 6.8, E: 3.2, H: 3.2, pitch: 12.7, pad: 2.1, src: '1N5819' },
+        { name: 'DO-201AD', D: 8.5, E: 5.0, H: 5.0, pitch: 15.24, pad: 2.5, src: '1N5408' },
+        { name: 'R-6', D: 9.1, E: 8.9, H: 8.9, pitch: 20.0, pad: 2.8, src: '6A10' },
+      ] as const
+    ).map(d => ({
+      packageName: d.name,
+      family: 'DIODE_AXIAL' as const,
+      totalPins: 2,
+      D: d.D,
+      E: d.E,
+      H: d.H,
+      L: d.pad,
+      b: d.pad,
+      e: d.pitch,
+      gap: Number((d.pitch - d.pad).toFixed(3)),
+      C: d.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: d.src,
+      customPads: [
+        { number: 1, x: -d.pitch / 2, y: 0, width: d.pad, height: d.pad, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+        { number: 2, x: d.pitch / 2, y: 0, width: d.pad, height: d.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: d.pad / 2 },
+      ],
+    })),
+    // =========================================================================
+    // SHIELDED MOLDED SMD POWER INDUCTORS (IHLP / 2R2 SERIES)
+    // =========================================================================
+    ...(
+      [
+        { name: 'IND-MOLDED-0420', D: 4.3, E: 4.0, H: 2.0, padW: 1.55, padH: 2.2, gap: 1.8, src: 'L_MOLDED_0420_2R2' },
+        { name: 'IND-MOLDED-0530', D: 5.5, E: 5.1, H: 3.0, padW: 1.6, padH: 2.6, gap: 2.6, src: 'L_MOLDED_0530_2R2' },
+        { name: 'IND-MOLDED-0630', D: 7.0, E: 6.7, H: 3.0, padW: 1.8, padH: 3.4, gap: 3.8, src: 'L_MOLDED_0630_2R2' },
+        { name: 'IND-MOLDED-1040', D: 10.2, E: 10.4, H: 4.0, padW: 2.4, padH: 4.2, gap: 5.8, src: 'L_MOLDED_1040_2R2' },
+        { name: 'IND-MOLDED-1265', D: 13.2, E: 12.9, H: 6.5, padW: 3.1, padH: 5.4, gap: 8.0, src: 'L_MOLDED_1265_2R2' },
+        { name: 'IND-MOLDED-1770', D: 17.0, E: 17.2, H: 7.0, padW: 3.8, padH: 7.0, gap: 10.6, src: 'L_MOLDED_1770_2R2' },
+      ] as const
+    ).map(ind => {
+      const cx = Number((ind.gap / 2 + ind.padW / 2).toFixed(3));
+      return {
+        packageName: ind.name,
+        family: 'IND_MOLDED' as const,
+        totalPins: 2,
+        D: ind.D,
+        E: ind.E,
+        H: ind.H,
+        L: ind.padW,
+        b: ind.padH,
+        e: Number((cx * 2).toFixed(3)),
+        gap: ind.gap,
+        C: Number((cx * 2).toFixed(3)),
+        isActualChipDimensions: false,
+        sourceComponent: ind.src,
+        customPads: [
+          { number: 1, x: -cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+          { number: 2, x: cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+        ],
+      };
+    }),
+    // =========================================================================
+    // CBB21 METALLIZED POLYPROPYLENE FILM CAPACITORS (P10 .. P27.5)
+    // =========================================================================
+    ...(
+      [
+        { name: 'CBB21-P10', D: 13.0, E: 5.0, H: 11.0, pitch: 10.0, pad: 1.9, src: 'CBB21_104J_400V' },
+        { name: 'CBB21-P15', D: 18.0, E: 7.5, H: 14.0, pitch: 15.0, pad: 2.0, src: 'CBB21_474J_400V' },
+        { name: 'CBB21-P20', D: 23.0, E: 10.5, H: 16.5, pitch: 20.0, pad: 2.2, src: 'CBB21_105J_400V' },
+        { name: 'CBB21-P22.5', D: 26.0, E: 11.5, H: 18.5, pitch: 22.5, pad: 2.3, src: 'CBB21_155J_400V' },
+        { name: 'CBB21-P27.5', D: 31.5, E: 13.5, H: 21.5, pitch: 27.5, pad: 2.4, src: 'CBB21_225J_400V' },
+      ] as const
+    ).map(c => ({
+      packageName: c.name,
+      family: 'CAP_CBB21' as const,
+      totalPins: 2,
+      D: c.D,
+      E: c.E,
+      H: c.H,
+      L: c.pad,
+      b: c.pad,
+      e: c.pitch,
+      gap: Number((c.pitch - c.pad).toFixed(3)),
+      C: c.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: c.src,
+      customPads: [
+        { number: 1, x: -c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+        { number: 2, x: c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: c.pad / 2 },
+      ],
+    })),
+    // =========================================================================
+    // FULL THT POLARIZED ELECTROLYTIC CAPACITOR SERIES (4x7 .. 18x35.5)
+    // =========================================================================
+    ...(
+      [
+        { name: 'CAP-ELEC-4X7', D: 4.0, H: 7.0, pitch: 1.5, pad: 1.05, src: 'C_ELEC_10uF_16V' },
+        { name: 'CAP-ELEC-5X11', D: 5.0, H: 11.0, pitch: 2.0, pad: 1.3, src: 'C_ELEC_47uF_16V' },
+        { name: 'CAP-ELEC-8X11.5', D: 8.0, H: 11.5, pitch: 3.5, pad: 2.0, src: 'C_ELEC_470uF_16V' },
+        { name: 'CAP-ELEC-10X16', D: 10.0, H: 16.0, pitch: 5.0, pad: 2.2, src: 'C_ELEC_1000uF_25V' },
+        { name: 'CAP-ELEC-16X25', D: 16.0, H: 25.0, pitch: 7.5, pad: 2.6, src: 'C_ELEC_4700uF_25V' },
+        { name: 'CAP-ELEC-18X35.5', D: 18.0, H: 35.5, pitch: 7.5, pad: 2.8, src: 'C_ELEC_10000uF_25V' },
+      ] as const
+    ).map(c => ({
+      packageName: c.name,
+      family: 'CAP_POL' as const,
+      totalPins: 2,
+      D: c.D,
+      E: c.D,
+      H: c.H,
+      L: c.pad,
+      b: c.pad,
+      e: c.pitch,
+      gap: Number((c.pitch - c.pad).toFixed(3)),
+      C: c.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: c.src,
+      customPads: [
+        // Pin 1 on -X is Negative (−), Pin 2 on +X is Positive (+) square pad
+        { number: 1, x: -c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: c.pad / 2 },
+        { number: 2, x: c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.1 },
+      ],
+    })),
+    // =========================================================================
+    // FULL THT CERAMIC DISK CAPACITOR SERIES (2.5mm .. 10mm pitch)
+    // =========================================================================
+    ...(
+      [
+        { name: 'CAP-DISK-2.5MM', D: 4.5, E: 1.8, H: 5.5, pitch: 2.54, pad: 1.4, src: 'C_DISK_1nF_102' },
+        { name: 'CAP-DISK-7.5MM', D: 9.5, E: 2.6, H: 10.5, pitch: 7.5, pad: 1.9, src: 'C_DISK_22nF_223' },
+        { name: 'CAP-DISK-10MM', D: 13.0, E: 3.2, H: 14.0, pitch: 10.0, pad: 2.1, src: 'C_DISK_10nF_103' },
+      ] as const
+    ).map(c => ({
+      packageName: c.name,
+      family: 'CAP_DISK' as const,
+      totalPins: 2,
+      D: c.D,
+      E: c.E,
+      H: c.H,
+      L: c.pad,
+      b: c.pad,
+      e: c.pitch,
+      gap: Number((c.pitch - c.pad).toFixed(3)),
+      C: c.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: c.src,
+      customPads: [
+        { number: 1, x: -c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: c.pad / 2 },
+        { number: 2, x: c.pitch / 2, y: 0, width: c.pad, height: c.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: c.pad / 2 },
+      ],
+    })),
+    // =========================================================================
+    // FULL SMT DIODE SERIES (SOD-523, SOD-323, SMB, SMC — alongside SOD-123 & SMA)
+    // =========================================================================
+    ...(
+      [
+        { name: 'SOD-523', D: 1.2, E: 0.8, H: 0.6, L: 0.6, b: 0.6, C: 1.45, src: '1N4148WT_SOD523' },
+        { name: 'SOD-323', D: 1.7, E: 1.25, H: 0.9, L: 0.85, b: 0.85, C: 2.15, src: '1N4148WS_SOD323' },
+        { name: 'SMB', D: 4.3, E: 3.6, H: 2.3, L: 2.0, b: 2.2, C: 4.9, src: 'SS24_SMB' },
+        { name: 'SMC', D: 6.9, E: 5.9, H: 2.4, L: 2.4, b: 3.3, C: 7.1, src: 'SS54_SMC' },
+      ] as const
+    ).map(d => ({
+      packageName: d.name,
+      family: 'DIODE' as const,
+      totalPins: 2,
+      D: d.D,
+      E: d.E,
+      H: d.H,
+      L: d.L,
+      b: d.b,
+      e: d.C,
+      gap: Number((d.C - d.L).toFixed(3)),
+      C: d.C,
+      isActualChipDimensions: false,
+      sourceComponent: d.src,
+      customPads: [
+        { number: 1, x: -d.C / 2, y: 0, width: d.L, height: d.b, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.08 },
+        { number: 2, x: d.C / 2, y: 0, width: d.L, height: d.b, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.08 },
+      ],
+    })),
+    // =========================================================================
+    // GOLDEN-YELLOW SMT POLARIZED TANTALUM CAPACITORS (A, B, C, D, E, V)
+    // KEMET / IPC-7351 land patterns; Pad 1 on -X is Positive (+) anode!
+    // =========================================================================
+    ...(
+      [
+        { name: 'TANT-A', D: 3.2, E: 1.6, H: 1.6, padW: 1.95, padH: 1.5, gap: 0.8, src: 'TANT_A_10uF_16V' },
+        { name: 'TANT-B', D: 3.5, E: 2.8, H: 1.9, padW: 1.95, padH: 2.5, gap: 1.1, src: 'TANT_B_22uF_16V' },
+        { name: 'TANT-C', D: 6.0, E: 3.2, H: 2.5, padW: 2.55, padH: 2.5, gap: 2.5, src: 'TANT_C_47uF_16V' },
+        { name: 'TANT-D', D: 7.3, E: 4.3, H: 2.8, padW: 2.55, padH: 2.7, gap: 3.8, src: 'TANT_D_100uF_16V' },
+        { name: 'TANT-E', D: 7.3, E: 4.3, H: 4.1, padW: 2.55, padH: 4.4, gap: 3.8, src: 'TANT_E_220uF_10V' },
+        { name: 'TANT-V', D: 7.3, E: 6.1, H: 3.6, padW: 2.77, padH: 3.25, gap: 3.67, src: 'TANT_V_470uF_6.3V' },
+      ] as const
+    ).map(t => {
+      const cx = Number(((t.gap + t.padW) / 2).toFixed(3));
+      return {
+        packageName: t.name,
+        family: 'CAP_TANT' as const,
+        totalPins: 2,
+        D: t.D,
+        E: t.E,
+        H: t.H,
+        L: t.padW,
+        b: t.padH,
+        e: Number((cx * 2).toFixed(3)),
+        gap: t.gap,
+        C: Number((cx * 2).toFixed(3)),
+        isActualChipDimensions: false,
+        sourceComponent: t.src,
+        customPads: [
+          { number: 1, x: -cx, y: 0, width: t.padW, height: t.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.1 },
+          { number: 2, x: cx, y: 0, width: t.padW, height: t.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.1 },
+        ],
+      };
+    }),
+    // =========================================================================
+    // SPRING-LOADED POGO PIN CONNECTORS (2.54mm pitch — SIL 2..20 & DIL 2x2..2x20)
+    // =========================================================================
+    ...([2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20] as const).map(n => {
+      const pitch = 2.54;
+      const pad = 1.6;
+      const D = Number((n * pitch).toFixed(2));
+      const xStart = -((n - 1) * pitch) / 2;
+      return {
+        packageName: `POGO-SIL-${n}`,
+        family: 'POGO' as const,
+        totalPins: n,
+        D,
+        E: 2.54,
+        H: 7.0,
+        L: pad,
+        b: pad,
+        e: pitch,
+        gap: Number((pitch - pad).toFixed(3)),
+        C: Number(((n - 1) * pitch).toFixed(2)),
+        isActualChipDimensions: false,
+        sourceComponent: `POGO_SIL_${n}P`,
+        customPads: Array.from({ length: n }, (_, i) => ({
+          number: i + 1,
+          x: Number((xStart + i * pitch).toFixed(3)),
+          y: 0,
+          width: pad,
+          height: pad,
+          shape: i === 0 ? ('rect' as const) : ('round' as const),
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.12 : pad / 2,
+        })),
+      };
+    }),
+    ...([2, 3, 4, 5, 6, 8, 10, 12, 16, 20] as const).map(cols => {
+      const pitch = 2.54;
+      const pad = 1.6;
+      const D = Number((cols * pitch).toFixed(2));
+      const xStart = -((cols - 1) * pitch) / 2;
+      const pads: PadDefinition[] = [];
+      for (let i = 0; i < cols; i++) {
+        const px = Number((xStart + i * pitch).toFixed(3));
+        pads.push({
+          number: i * 2 + 1,
+          x: px,
+          y: -pitch / 2,
+          width: pad,
+          height: pad,
+          shape: i === 0 ? ('rect' as const) : ('round' as const),
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.12 : pad / 2,
+        });
+        pads.push({
+          number: i * 2 + 2,
+          x: px,
+          y: pitch / 2,
+          width: pad,
+          height: pad,
+          shape: 'round' as const,
+          type: 'tht' as const,
+          cornerRadius: pad / 2,
+        });
+      }
+      return {
+        packageName: `POGO-DIL-2X${cols}`,
+        family: 'POGO' as const,
+        totalPins: cols * 2,
+        D,
+        E: 5.08,
+        H: 7.0,
+        L: pad,
+        b: pad,
+        e: pitch,
+        gap: Number((pitch - pad).toFixed(3)),
+        C: pitch,
+        isActualChipDimensions: false,
+        sourceComponent: `POGO_DIL_2X${cols}P`,
+        customPads: pads,
+      };
+    }),
+    // =========================================================================
+    // ENCLOSED FEMALE PIN HEADER SOCKETS (2.54mm pitch, 8.5mm tall — SIL & DIL)
+    // =========================================================================
+    ...([2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 40] as const).map(n => {
+      const pitch = 2.54;
+      const pad = 1.65;
+      const D = Number((n * pitch + 0.5).toFixed(2));
+      const xStart = -((n - 1) * pitch) / 2;
+      return {
+        packageName: `FEM-HDR-SIL-${n}`,
+        family: 'FEM_HDR' as const,
+        totalPins: n,
+        D,
+        E: 2.54,
+        H: 8.5,
+        L: pad,
+        b: pad,
+        e: pitch,
+        gap: Number((pitch - pad).toFixed(3)),
+        C: Number(((n - 1) * pitch).toFixed(2)),
+        isActualChipDimensions: false,
+        sourceComponent: `FEM_HDR_SIL_${n}P`,
+        customPads: Array.from({ length: n }, (_, i) => ({
+          number: i + 1,
+          x: Number((xStart + i * pitch).toFixed(3)),
+          y: 0,
+          width: pad,
+          height: pad,
+          shape: i === 0 ? ('rect' as const) : ('round' as const),
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.12 : pad / 2,
+        })),
+      };
+    }),
+    ...([2, 3, 4, 5, 6, 8, 10, 12, 16, 20] as const).map(cols => {
+      const pitch = 2.54;
+      const pad = 1.65;
+      const D = Number((cols * pitch + 0.5).toFixed(2));
+      const xStart = -((cols - 1) * pitch) / 2;
+      const pads: PadDefinition[] = [];
+      for (let i = 0; i < cols; i++) {
+        const px = Number((xStart + i * pitch).toFixed(3));
+        pads.push({
+          number: i * 2 + 1,
+          x: px,
+          y: -pitch / 2,
+          width: pad,
+          height: pad,
+          shape: i === 0 ? ('rect' as const) : ('round' as const),
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.12 : pad / 2,
+        });
+        pads.push({
+          number: i * 2 + 2,
+          x: px,
+          y: pitch / 2,
+          width: pad,
+          height: pad,
+          shape: 'round' as const,
+          type: 'tht' as const,
+          cornerRadius: pad / 2,
+        });
+      }
+      return {
+        packageName: `FEM-HDR-DIL-2X${cols}`,
+        family: 'FEM_HDR' as const,
+        totalPins: cols * 2,
+        D,
+        E: 5.08,
+        H: 8.5,
+        L: pad,
+        b: pad,
+        e: pitch,
+        gap: Number((pitch - pad).toFixed(3)),
+        C: pitch,
+        isActualChipDimensions: false,
+        sourceComponent: `FEM_HDR_DIL_2X${cols}P`,
+        customPads: pads,
+      };
+    }),
+    // =========================================================================
+    // DO-41 GLASS ZENER DIODE (1N47xxA series)
+    // =========================================================================
+    {
+      packageName: 'DO-41-ZENER',
+      family: 'DIODE_AXIAL' as const,
+      totalPins: 2,
+      D: 4.8,
+      E: 2.6,
+      H: 2.6,
+      L: 1.9,
+      b: 1.9,
+      e: 10.16,
+      gap: 8.26,
+      C: 10.16,
+      isActualChipDimensions: false,
+      sourceComponent: '1N4742A_12V',
+      customPads: [
+        { number: 1, x: -5.08, y: 0, width: 1.9, height: 1.9, shape: 'rect' as const, type: 'tht' as const, cornerRadius: 0.12 },
+        { number: 2, x: 5.08, y: 0, width: 1.9, height: 1.9, shape: 'round' as const, type: 'tht' as const, cornerRadius: 0.95 },
+      ],
+    },
+    // =========================================================================
+    // UNSHIELDED ROUND-DRUM SMD POWER INDUCTORS (CD32 .. CD105 — marked "220")
+    // =========================================================================
+    ...(
+      [
+        { name: 'IND-CD32', D: 3.5, E: 3.0, H: 2.1, padW: 1.3, padH: 2.8, gap: 1.2, src: 'CD32_22uH_220' },
+        { name: 'IND-CD43', D: 4.5, E: 4.0, H: 3.2, padW: 1.5, padH: 3.8, gap: 1.6, src: 'CD43_22uH_220' },
+        { name: 'IND-CD54', D: 5.8, E: 5.2, H: 4.5, padW: 1.8, padH: 4.8, gap: 2.3, src: 'CD54_22uH_220' },
+        { name: 'IND-CD73', D: 7.8, E: 7.0, H: 3.5, padW: 2.4, padH: 6.6, gap: 3.1, src: 'CD73_22uH_220' },
+        { name: 'IND-CD75', D: 7.8, E: 7.0, H: 5.0, padW: 2.4, padH: 6.6, gap: 3.1, src: 'CD75_22uH_220' },
+        { name: 'IND-CD104', D: 10.0, E: 9.0, H: 4.0, padW: 3.0, padH: 8.4, gap: 4.0, src: 'CD104_22uH_220' },
+        { name: 'IND-CD105', D: 10.0, E: 9.0, H: 5.4, padW: 3.0, padH: 8.4, gap: 4.0, src: 'CD105_22uH_220' },
+      ] as const
+    ).map(ind => {
+      const cx = Number(((ind.gap + ind.padW) / 2).toFixed(3));
+      return {
+        packageName: ind.name,
+        family: 'IND_DRUM_SMD' as const,
+        totalPins: 2,
+        D: ind.D,
+        E: ind.E,
+        H: ind.H,
+        L: ind.padW,
+        b: ind.padH,
+        e: Number((cx * 2).toFixed(3)),
+        gap: ind.gap,
+        C: Number((cx * 2).toFixed(3)),
+        isActualChipDimensions: false,
+        sourceComponent: ind.src,
+        customPads: [
+          { number: 1, x: -cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+          { number: 2, x: cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+        ],
+      };
+    }),
+    // =========================================================================
+    // NOTCHED SQUARE UNSHIELDED SMD WIREWOUND INDUCTORS (CDR32 .. CDR105)
+    // =========================================================================
+    ...(
+      [
+        { name: 'IND-CDR32', D: 3.2, E: 3.2, H: 2.0, padW: 1.2, padH: 2.8, gap: 1.4, src: 'CDR32_22uH_220' },
+        { name: 'IND-CDR43', D: 4.5, E: 4.5, H: 3.2, padW: 1.5, padH: 3.8, gap: 1.8, src: 'CDR43_22uH_220' },
+        { name: 'IND-CDR54', D: 5.7, E: 5.7, H: 4.5, padW: 1.9, padH: 5.0, gap: 2.2, src: 'CDR54_22uH_220' },
+        { name: 'IND-CDR74', D: 7.7, E: 7.1, H: 4.8, padW: 2.2, padH: 6.0, gap: 3.8, src: 'CDR74_22uH_220' },
+        { name: 'IND-CDR105', D: 10.0, E: 9.2, H: 5.2, padW: 2.6, padH: 7.8, gap: 5.2, src: 'CDR105_22uH_220' },
+      ] as const
+    ).map(ind => {
+      const cx = Number(((ind.gap + ind.padW) / 2).toFixed(3));
+      return {
+        packageName: ind.name,
+        family: 'IND_CDR_SMD' as const,
+        totalPins: 2,
+        D: ind.D,
+        E: ind.E,
+        H: ind.H,
+        L: ind.padW,
+        b: ind.padH,
+        e: Number((cx * 2).toFixed(3)),
+        gap: ind.gap,
+        C: Number((cx * 2).toFixed(3)),
+        isActualChipDimensions: false,
+        sourceComponent: ind.src,
+        customPads: [
+          { number: 1, x: -cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+          { number: 2, x: cx, y: 0, width: ind.padW, height: ind.padH, shape: 'rect' as const, type: 'smd' as const, cornerRadius: 0.12 },
+        ],
+      };
+    }),
+    // =========================================================================
+    // VERTICAL RADIAL DRUM CHOKE THT INDUCTORS (PK0406 .. PK1216)
+    // =========================================================================
+    ...(
+      [
+        { name: 'IND-PK0406', D: 4.5, H: 6.5, pitch: 2.0, pad: 1.25, src: 'PK0406_10uH' },
+        { name: 'IND-PK0608', D: 6.2, H: 8.0, pitch: 2.54, pad: 1.6, src: 'PK0608_22uH' },
+        { name: 'IND-PK0810', D: 8.2, H: 10.0, pitch: 5.0, pad: 1.8, src: 'PK0810_47uH' },
+        { name: 'IND-PK0912', D: 9.2, H: 12.0, pitch: 5.0, pad: 1.9, src: 'PK0912_100uH' },
+        { name: 'IND-PK1012', D: 10.2, H: 12.5, pitch: 5.0, pad: 2.0, src: 'PK1012_220uH' },
+        { name: 'IND-PK1216', D: 12.2, H: 16.0, pitch: 7.5, pad: 2.2, src: 'PK1216_470uH' },
+      ] as const
+    ).map(ind => ({
+      packageName: ind.name,
+      family: 'IND_DRUM_THT' as const,
+      totalPins: 2,
+      D: ind.D,
+      E: ind.D,
+      H: ind.H,
+      L: ind.pad,
+      b: ind.pad,
+      e: ind.pitch,
+      gap: Number((ind.pitch - ind.pad).toFixed(3)),
+      C: ind.pitch,
+      isActualChipDimensions: false,
+      sourceComponent: ind.src,
+      customPads: [
+        { number: 1, x: -ind.pitch / 2, y: 0, width: ind.pad, height: ind.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: ind.pad / 2 },
+        { number: 2, x: ind.pitch / 2, y: 0, width: ind.pad, height: ind.pad, shape: 'round' as const, type: 'tht' as const, cornerRadius: ind.pad / 2 },
+      ],
+    })),
+    // =========================================================================
+    // GREEN PCB SCREW TERMINAL BLOCKS (KF301 5.08mm pitch — 2P .. 24P)
+    // =========================================================================
+    ...([2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24] as const).map(n => {
+      const pitch = 5.08;
+      const pad = 2.25;
+      const D = Number((n * pitch + 0.5).toFixed(2));
+      const xStart = -((n - 1) * pitch) / 2;
+      return {
+        packageName: `TBLOCK-5.08-${n}P`,
+        family: 'TBLOCK' as const,
+        totalPins: n,
+        D,
+        E: 7.6,
+        H: 10.0,
+        L: pad,
+        b: pad,
+        e: pitch,
+        gap: Number((pitch - pad).toFixed(3)),
+        C: Number(((n - 1) * pitch).toFixed(2)),
+        isActualChipDimensions: false,
+        sourceComponent: `KF301_5.08_${n}P`,
+        customPads: Array.from({ length: n }, (_, i) => ({
+          number: i + 1,
+          x: Number((xStart + i * pitch).toFixed(3)),
+          y: 0,
+          width: pad,
+          height: pad,
+          shape: i === 0 ? ('rect' as const) : ('round' as const),
+          type: 'tht' as const,
+          cornerRadius: i === 0 ? 0.16 : pad / 2,
+        })),
+      };
+    }),
   ];
 
   return seeds.map(s => createPackageDefinition(s, false));
@@ -3007,17 +4590,21 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
   'CAP-0201': { packageName: 'CAP-0201', family: 'CAP', totalPins: 2, D: 0.6, E: 0.3, H: 0.3, L: 0.42, b: 0.54, e: 0.72, gap: 0.3, C: 0.72, isActualChipDimensions: false },
   'CAP-0402': { packageName: 'CAP-0402', family: 'CAP', totalPins: 2, D: 1.0, E: 0.5, H: 0.5, L: 0.62, b: 0.74, e: 1.15, gap: 0.53, C: 1.15, isActualChipDimensions: false },
   'CAP-0603': { packageName: 'CAP-0603', family: 'CAP', totalPins: 2, D: 1.6, E: 0.8, H: 0.8, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
-  'CAP-0805': { packageName: 'CAP-0805', family: 'CAP', totalPins: 2, D: 2.0, E: 1.25, H: 1.15, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
-  'CAP-1206': { packageName: 'CAP-1206', family: 'CAP', totalPins: 2, D: 3.2, E: 1.6, H: 1.25, L: 1.6, b: 2.0, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
-  'CAP-1210': { packageName: 'CAP-1210', family: 'CAP', totalPins: 2, D: 3.2, E: 2.5, H: 1.4, L: 1.6, b: 3.12, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
-  'CAP-1812': { packageName: 'CAP-1812', family: 'CAP', totalPins: 2, D: 4.5, E: 3.2, H: 1.6, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
+  'CAP-0805': { packageName: 'CAP-0805', family: 'CAP', totalPins: 2, D: 2.0, E: 1.25, H: 1.25, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
+  'CAP-1206': { packageName: 'CAP-1206', family: 'CAP', totalPins: 2, D: 3.2, E: 1.6, H: 1.6, L: 1.6, b: 2.0, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'CAP-1210': { packageName: 'CAP-1210', family: 'CAP', totalPins: 2, D: 3.2, E: 2.5, H: 2.5, L: 1.6, b: 3.12, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'CAP-1508': { packageName: 'CAP-1508', family: 'CAP', totalPins: 2, D: 3.8, E: 2.0, H: 2.0, L: 1.75, b: 2.5, e: 3.65, gap: 1.9, C: 3.65, isActualChipDimensions: false },
+  'CAP-1812': { packageName: 'CAP-1812', family: 'CAP', totalPins: 2, D: 4.5, E: 3.2, H: 3.2, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
+  'CAP-2010': { packageName: 'CAP-2010', family: 'CAP', totalPins: 2, D: 5.0, E: 2.5, H: 2.5, L: 2.1, b: 3.12, e: 4.65, gap: 2.55, C: 4.65, isActualChipDimensions: false },
+  'CAP-2512': { packageName: 'CAP-2512', family: 'CAP', totalPins: 2, D: 6.35, E: 3.2, H: 3.2, L: 2.6, b: 4.0, e: 5.85, gap: 3.25, C: 5.85, isActualChipDimensions: false },
   'RES-01005': { packageName: 'RES-01005', family: 'RES', totalPins: 2, D: 0.4, E: 0.2, H: 0.15, L: 0.32, b: 0.44, e: 0.5, gap: 0.18, C: 0.5, isActualChipDimensions: false },
   'RES-0201': { packageName: 'RES-0201', family: 'RES', totalPins: 2, D: 0.6, E: 0.3, H: 0.25, L: 0.42, b: 0.54, e: 0.72, gap: 0.3, C: 0.72, isActualChipDimensions: false },
   'RES-0402': { packageName: 'RES-0402', family: 'RES', totalPins: 2, D: 1.0, E: 0.5, H: 0.35, L: 0.62, b: 0.74, e: 1.15, gap: 0.53, C: 1.15, isActualChipDimensions: false },
-  'RES-0603': { packageName: 'RES-0603', family: 'RES', totalPins: 2, D: 1.6, E: 0.8, H: 0.45, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
+  'RES-0603': { packageName: 'RES-0603', family: 'RES', totalPins: 2, D: 1.55, E: 0.85, H: 0.45, L: 0.9, b: 1.08, e: 1.75, gap: 0.85, C: 1.75, isActualChipDimensions: false },
   'RES-0805': { packageName: 'RES-0805', family: 'RES', totalPins: 2, D: 2.0, E: 1.25, H: 0.55, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
   'RES-1206': { packageName: 'RES-1206', family: 'RES', totalPins: 2, D: 3.1, E: 1.55, H: 0.6, L: 1.6, b: 1.94, e: 3.1, gap: 1.5, C: 3.1, isActualChipDimensions: false },
   'RES-1210': { packageName: 'RES-1210', family: 'RES', totalPins: 2, D: 3.1, E: 2.5, H: 0.6, L: 1.6, b: 3.12, e: 3.1, gap: 1.5, C: 3.1, isActualChipDimensions: false },
+  'RES-1508': { packageName: 'RES-1508', family: 'RES', totalPins: 2, D: 3.8, E: 2.0, H: 0.6, L: 1.75, b: 2.5, e: 3.65, gap: 1.9, C: 3.65, isActualChipDimensions: false },
   'RES-1812': { packageName: 'RES-1812', family: 'RES', totalPins: 2, D: 4.5, E: 3.2, H: 0.6, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
   'RES-2010': { packageName: 'RES-2010', family: 'RES', totalPins: 2, D: 5.0, E: 2.5, H: 0.6, L: 2.1, b: 3.12, e: 4.65, gap: 2.55, C: 4.65, isActualChipDimensions: false },
   'RES-2512': { packageName: 'RES-2512', family: 'RES', totalPins: 2, D: 6.35, E: 3.2, H: 0.6, L: 2.6, b: 4.0, e: 5.85, gap: 3.25, C: 5.85, isActualChipDimensions: false },
@@ -3027,14 +4614,36 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
   'IND-0805': { packageName: 'IND-0805', family: 'IND', totalPins: 2, D: 2.0, E: 1.25, H: 0.95, L: 1.12, b: 1.56, e: 2.2, gap: 1.08, C: 2.2, isActualChipDimensions: false },
   'IND-1206': { packageName: 'IND-1206', family: 'IND', totalPins: 2, D: 3.2, E: 1.6, H: 1.1, L: 1.6, b: 2.0, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
   'IND-1210': { packageName: 'IND-1210', family: 'IND', totalPins: 2, D: 3.2, E: 2.5, H: 1.3, L: 1.6, b: 3.12, e: 3.15, gap: 1.55, C: 3.15, isActualChipDimensions: false },
+  'IND-1508': { packageName: 'IND-1508', family: 'IND', totalPins: 2, D: 3.8, E: 2.0, H: 1.2, L: 1.75, b: 2.5, e: 3.65, gap: 1.9, C: 3.65, isActualChipDimensions: false },
   'IND-1812': { packageName: 'IND-1812', family: 'IND', totalPins: 2, D: 4.5, E: 3.2, H: 1.5, L: 1.9, b: 4.0, e: 4.25, gap: 2.35, C: 4.25, isActualChipDimensions: false },
-  'CAP-DISK-2.5MM': { packageName: 'CAP-DISK-2.5MM', family: 'CAP_DISK', totalPins: 2, D: 4.5, E: 1.4, H: 5.5, L: 1.4, b: 1.4, e: 2.54, gap: 1.14, C: 2.54, isActualChipDimensions: false },
-  'CAP-DISK-5MM': { packageName: 'CAP-DISK-5MM', family: 'CAP_DISK', totalPins: 2, D: 5.5, E: 1.5, H: 6.5, L: 1.6, b: 1.6, e: 5.08, gap: 3.48, C: 5.08, isActualChipDimensions: false },
+  'IND-2010': { packageName: 'IND-2010', family: 'IND', totalPins: 2, D: 5.0, E: 2.5, H: 1.4, L: 2.1, b: 3.12, e: 4.65, gap: 2.55, C: 4.65, isActualChipDimensions: false },
+  'IND-2512': { packageName: 'IND-2512', family: 'IND', totalPins: 2, D: 6.35, E: 3.2, H: 1.6, L: 2.6, b: 4.0, e: 5.85, gap: 3.25, C: 5.85, isActualChipDimensions: false },
+  'TDFN-8': { packageName: 'TDFN-8', family: 'SOIC', totalPins: 8, D: 3.0, E: 3.0, H: 0.75, L: 0.75, b: 0.35, e: 0.65, gap: 0.3, C: 2.85, isActualChipDimensions: false },
+  'DFN-8': { packageName: 'DFN-8', family: 'SOIC', totalPins: 8, D: 3.0, E: 3.0, H: 0.75, L: 0.75, b: 0.35, e: 0.65, gap: 0.3, C: 2.85, isActualChipDimensions: false },
+  'CAP-DISK-2.5MM': { packageName: 'CAP-DISK-2.5MM', family: 'CAP_DISK', totalPins: 2, D: 4.5, E: 1.8, H: 5.5, L: 1.4, b: 1.4, e: 2.54, gap: 1.14, C: 2.54, isActualChipDimensions: false },
+  'CAP-DISK-5MM': { packageName: 'CAP-DISK-5MM', family: 'CAP_DISK', totalPins: 2, D: 5.5, E: 2.0, H: 6.5, L: 1.6, b: 1.6, e: 5.08, gap: 3.48, C: 5.08, isActualChipDimensions: false },
+  'CAP-DISK-7.5MM': { packageName: 'CAP-DISK-7.5MM', family: 'CAP_DISK', totalPins: 2, D: 9.5, E: 2.6, H: 10.5, L: 1.9, b: 1.9, e: 7.5, gap: 5.6, C: 7.5, isActualChipDimensions: false },
+  'CAP-DISK-10MM': { packageName: 'CAP-DISK-10MM', family: 'CAP_DISK', totalPins: 2, D: 13.0, E: 3.2, H: 14.0, L: 2.1, b: 2.1, e: 10.0, gap: 7.9, C: 10.0, isActualChipDimensions: false },
+  'CAP-ELEC-4X7': { packageName: 'CAP-ELEC-4X7', family: 'CAP_POL', totalPins: 2, D: 4.0, E: 4.0, H: 7.0, L: 1.05, b: 1.05, e: 1.5, gap: 0.45, C: 1.5, isActualChipDimensions: false },
+  'CAP-ELEC-5X11': { packageName: 'CAP-ELEC-5X11', family: 'CAP_POL', totalPins: 2, D: 5.0, E: 5.0, H: 11.0, L: 1.3, b: 1.3, e: 2.0, gap: 0.7, C: 2.0, isActualChipDimensions: false },
   'CAP-ELEC-6.3X11': { packageName: 'CAP-ELEC-6.3X11', family: 'CAP_POL', totalPins: 2, D: 6.3, E: 6.3, H: 11.0, L: 1.8, b: 1.8, e: 2.54, gap: 0.74, C: 2.54, isActualChipDimensions: false },
   'CAP-ELEC-8X11.5': { packageName: 'CAP-ELEC-8X11.5', family: 'CAP_POL', totalPins: 2, D: 8.0, E: 8.0, H: 11.5, L: 2.0, b: 2.0, e: 3.5, gap: 1.5, C: 3.5, isActualChipDimensions: false },
+  'CAP-ELEC-10X16': { packageName: 'CAP-ELEC-10X16', family: 'CAP_POL', totalPins: 2, D: 10.0, E: 10.0, H: 16.0, L: 2.2, b: 2.2, e: 5.0, gap: 2.8, C: 5.0, isActualChipDimensions: false },
   'CAP-ELEC-12.5X20': { packageName: 'CAP-ELEC-12.5X20', family: 'CAP_POL', totalPins: 2, D: 12.5, E: 12.5, H: 20.0, L: 2.4, b: 2.4, e: 5.0, gap: 2.6, C: 5.0, isActualChipDimensions: false },
+  'CAP-ELEC-16X25': { packageName: 'CAP-ELEC-16X25', family: 'CAP_POL', totalPins: 2, D: 16.0, E: 16.0, H: 25.0, L: 2.6, b: 2.6, e: 7.5, gap: 4.9, C: 7.5, isActualChipDimensions: false },
+  'CAP-ELEC-18X35.5': { packageName: 'CAP-ELEC-18X35.5', family: 'CAP_POL', totalPins: 2, D: 18.0, E: 18.0, H: 35.5, L: 2.8, b: 2.8, e: 7.5, gap: 4.7, C: 7.5, isActualChipDimensions: false },
+  'SOD-523': { packageName: 'SOD-523', family: 'DIODE', totalPins: 2, D: 1.2, E: 0.8, H: 0.6, L: 0.6, b: 0.6, e: 1.45, gap: 0.85, C: 1.45, isActualChipDimensions: false },
+  'SOD-323': { packageName: 'SOD-323', family: 'DIODE', totalPins: 2, D: 1.7, E: 1.25, H: 0.9, L: 0.85, b: 0.85, e: 2.15, gap: 1.3, C: 2.15, isActualChipDimensions: false },
   'SOD-123': { packageName: 'SOD-123', family: 'DIODE', totalPins: 2, D: 2.7, E: 1.6, H: 1.1, L: 1.0, b: 1.1, e: 3.1, gap: 2.1, C: 3.1, isActualChipDimensions: false },
   'SMA': { packageName: 'SMA', family: 'DIODE', totalPins: 2, D: 4.5, E: 2.6, H: 2.1, L: 1.8, b: 1.6, e: 4.8, gap: 3.0, C: 4.8, isActualChipDimensions: false },
+  'SMB': { packageName: 'SMB', family: 'DIODE', totalPins: 2, D: 4.3, E: 3.6, H: 2.3, L: 2.0, b: 2.2, e: 4.9, gap: 2.9, C: 4.9, isActualChipDimensions: false },
+  'SMC': { packageName: 'SMC', family: 'DIODE', totalPins: 2, D: 6.9, E: 5.9, H: 2.4, L: 2.4, b: 3.3, e: 7.1, gap: 4.7, C: 7.1, isActualChipDimensions: false },
+  'TANT-A': { packageName: 'TANT-A', family: 'CAP_TANT', totalPins: 2, D: 3.2, E: 1.6, H: 1.6, L: 1.95, b: 1.5, e: 2.75, gap: 0.8, C: 2.75, isActualChipDimensions: false },
+  'TANT-B': { packageName: 'TANT-B', family: 'CAP_TANT', totalPins: 2, D: 3.5, E: 2.8, H: 1.9, L: 1.95, b: 2.5, e: 3.05, gap: 1.1, C: 3.05, isActualChipDimensions: false },
+  'TANT-C': { packageName: 'TANT-C', family: 'CAP_TANT', totalPins: 2, D: 6.0, E: 3.2, H: 2.5, L: 2.55, b: 2.5, e: 5.05, gap: 2.5, C: 5.05, isActualChipDimensions: false },
+  'TANT-D': { packageName: 'TANT-D', family: 'CAP_TANT', totalPins: 2, D: 7.3, E: 4.3, H: 2.8, L: 2.55, b: 2.7, e: 6.35, gap: 3.8, C: 6.35, isActualChipDimensions: false },
+  'TANT-E': { packageName: 'TANT-E', family: 'CAP_TANT', totalPins: 2, D: 7.3, E: 4.3, H: 4.1, L: 2.55, b: 4.4, e: 6.35, gap: 3.8, C: 6.35, isActualChipDimensions: false },
+  'TANT-V': { packageName: 'TANT-V', family: 'CAP_TANT', totalPins: 2, D: 7.3, E: 6.1, H: 3.6, L: 2.77, b: 3.25, e: 6.44, gap: 3.67, C: 6.44, isActualChipDimensions: false },
   'LED-0603': { packageName: 'LED-0603', family: 'LED', totalPins: 2, D: 1.6, E: 0.8, H: 0.65, L: 0.8, b: 0.85, e: 1.65, gap: 0.85, C: 1.65, isActualChipDimensions: false },
   'LED-0805': { packageName: 'LED-0805', family: 'LED', totalPins: 2, D: 2.0, E: 1.25, H: 0.8, L: 1.0, b: 1.25, e: 2.1, gap: 1.1, C: 2.1, isActualChipDimensions: false },
   'TO-220': { packageName: 'TO-220', family: 'TO', totalPins: 3, D: 10.16, E: 3.1, H: 15.2, L: 2.85, b: 1.75, e: 2.54, gap: 0.79, C: 5.08, isActualChipDimensions: false },
@@ -3071,6 +4680,10 @@ const WEB_JEDEC_PACKAGE_CATALOG: Record<string, ChipInputParams> = {
     C: 3.6,
     isActualChipDimensions: false,
   },
+  'DIP-4': { packageName: 'DIP-4', family: 'DIP', totalPins: 4, D: 6.35, E: 4.58, H: 3.3, L: 2.35, b: 1.65, e: 2.54, gap: 0.89, C: 7.62, isActualChipDimensions: false },
+  'DIP-6': { packageName: 'DIP-6', family: 'DIP', totalPins: 6, D: 6.35, E: 7.12, H: 3.3, L: 2.35, b: 1.65, e: 2.54, gap: 0.89, C: 7.62, isActualChipDimensions: false },
+  'SOP-4': { packageName: 'SOP-4', family: 'SOP', totalPins: 4, D: 4.4, E: 4.1, H: 2.0, L: 1.25, b: 0.65, e: 2.54, gap: 1.89, C: 6.5, isActualChipDimensions: false },
+  'SOIC-6': { packageName: 'SOIC-6', family: 'SOIC', totalPins: 6, D: 6.35, E: 7.12, H: 3.3, L: 1.55, b: 0.9, e: 2.54, gap: 1.64, C: 9.5, isActualChipDimensions: false },
 };
 
 /**
@@ -3241,6 +4854,29 @@ export function buildSpecFromPackageName(
 ): ChipInputParams | null {
   const upper = rawPkgName.trim().toUpperCase();
   if (!upper) return null;
+
+  // Explicit MAX17068 / TDFN-8 / DFN-8 dual-row 4L+4R handler (no thermal pad)
+  if (
+    upper.includes('MAX17068') ||
+    (sourceComponent && sourceComponent.toUpperCase().includes('MAX17068')) ||
+    /^(?:T?DFN[-_]?8|DFN[-_]?0?8)/.test(upper)
+  ) {
+    return {
+      packageName: upper.includes('MAX17068') ? 'TDFN-8' : upper,
+      family: 'SOIC',
+      totalPins: 8,
+      D: 3.0,
+      E: 3.0,
+      H: 0.75,
+      L: 0.75,
+      b: 0.35,
+      e: 0.65,
+      gap: 0.3,
+      C: 2.85,
+      isActualChipDimensions: false,
+      sourceComponent: sourceComponent || 'MAX17068',
+    };
+  }
 
   // Check backend library and built-in JEDEC catalog directly first
   const lookup = lookupPackageForManualCheck(upper);
@@ -3917,15 +5553,38 @@ export function createPackageDefinition(
   return def;
 }
 
+// Module-level in-memory cache so repeated lookups never re-read/JSON.parse the ~370KB library
+let _cachedPackageLib: StoredPackageDefinition[] | null = null;
+let _cachedPackageMap: Map<string, StoredPackageDefinition> | null = null;
+const _cachedWebFallbackMap = new Map<string, StoredPackageDefinition>();
+
+function setPackageLibraryCache(list: StoredPackageDefinition[]): void {
+  _cachedPackageLib = list;
+  const map = new Map<string, StoredPackageDefinition>();
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    const key = p.packageName.toUpperCase();
+    if (!map.has(key)) {
+      map.set(key, p);
+    }
+  }
+  _cachedPackageMap = map;
+}
+
 /**
- * Retrieve all packages stored in the backend Packages Library (migrating custom entries from v1 once)
+ * Retrieve all packages stored in the backend Packages Library (cached in memory after first load)
  */
 export function getPackageLibrary(): StoredPackageDefinition[] {
+  if (_cachedPackageLib) {
+    return _cachedPackageLib;
+  }
+
   try {
     const raw = localStorage.getItem(PACKAGE_LIB_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StoredPackageDefinition[];
       if (Array.isArray(parsed) && parsed.length > 0) {
+        setPackageLibraryCache(parsed);
         return parsed;
       }
     }
@@ -3955,6 +5614,7 @@ export function getPackageLibrary(): StoredPackageDefinition[] {
     }
   }
 
+  setPackageLibraryCache(seeded);
   try {
     localStorage.setItem(PACKAGE_LIB_STORAGE_KEY, JSON.stringify(seeded));
   } catch {
@@ -3964,32 +5624,118 @@ export function getPackageLibrary(): StoredPackageDefinition[] {
 }
 
 /**
- * Look up a saved package in the backend library by name (case-insensitive)
+ * Look up a saved package in the backend library by name (case-insensitive, O(1) via Map cache)
  */
 export function findPackageInLibrary(packageName: string): StoredPackageDefinition | undefined {
   const clean = packageName.trim().toUpperCase();
-  const lib = getPackageLibrary();
-  return lib.find(p => p.packageName.toUpperCase() === clean);
+  if (!_cachedPackageMap) {
+    getPackageLibrary();
+  }
+  const found = _cachedPackageMap?.get(clean);
+  if (found) return found;
+  if (
+    (clean.startsWith('RES-') || clean.startsWith('CAP-') || clean.startsWith('IND-')) &&
+    WEB_JEDEC_PACKAGE_CATALOG[clean]
+  ) {
+    const cachedFallback = _cachedWebFallbackMap.get(clean);
+    if (cachedFallback) return cachedFallback;
+    const built = createPackageDefinition(WEB_JEDEC_PACKAGE_CATALOG[clean], false);
+    _cachedWebFallbackMap.set(clean, built);
+    return built;
+  }
+  return undefined;
 }
 
 /**
- * Store or update a package in the backend Packages Library
+ * Store or update multiple packages in a single localStorage write
  */
-export function savePackageToLibrary(pkgDef: StoredPackageDefinition): StoredPackageDefinition[] {
+export function savePackagesToLibraryBatch(
+  pkgDefs: StoredPackageDefinition[],
+  options?: { skipIfExists?: boolean }
+): StoredPackageDefinition[] {
   const lib = getPackageLibrary();
-  const idx = lib.findIndex(p => p.packageName.toUpperCase() === pkgDef.packageName.toUpperCase());
-  const next = [...lib];
-  if (idx >= 0) {
-    next[idx] = { ...pkgDef, createdAt: Date.now() };
-  } else {
-    next.unshift(pkgDef);
+  if (!pkgDefs || pkgDefs.length === 0) return lib;
+  const skipIfExists = Boolean(options?.skipIfExists);
+  let next = lib;
+  let changed = false;
+
+  for (let i = 0; i < pkgDefs.length; i++) {
+    const pkgDef = pkgDefs[i];
+    if (!pkgDef?.packageName) continue;
+    const key = pkgDef.packageName.toUpperCase();
+    const existing = _cachedPackageMap?.get(key);
+    if (skipIfExists && existing) {
+      continue;
+    }
+    if (!changed) {
+      next = [...lib];
+      changed = true;
+    }
+    const idx = next.findIndex(p => p.packageName.toUpperCase() === key);
+    if (idx >= 0) {
+      next[idx] = { ...pkgDef, createdAt: Date.now() };
+    } else {
+      next.unshift(pkgDef);
+    }
   }
+
+  if (!changed) return lib;
+
+  setPackageLibraryCache(next);
   try {
     localStorage.setItem(PACKAGE_LIB_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore storage quota errors
   }
   return next;
+}
+
+/**
+ * Store or update a package in the backend Packages Library
+ */
+export function savePackageToLibrary(pkgDef: StoredPackageDefinition): StoredPackageDefinition[] {
+  return savePackagesToLibraryBatch([pkgDef]);
+}
+
+/**
+ * Dual-row TDFN-8 (3.0 x 3.0 mm) package definition for MAX17068:
+ * Strictly 4 pads on left + 4 pads on right, 0.65 mm pitch, 0.75 x 0.35 mm pads, no thermal center pad.
+ */
+export function getMax17068PackageSpec(): StoredPackageDefinition {
+  return createPackageDefinition(
+    {
+      packageName: 'TDFN-8',
+      family: 'SOIC',
+      totalPins: 8,
+      D: 3.0,
+      E: 3.0,
+      H: 0.75,
+      L: 0.75,
+      b: 0.35,
+      e: 0.65,
+      gap: 0.3,
+      C: 2.85,
+      isActualChipDimensions: false,
+      sourceComponent: 'MAX17068',
+    },
+    true
+  );
+}
+
+/**
+ * Returns true if the given pad array strictly contains 4 left pads and 4 right pads (no thermal / top / bottom pads).
+ */
+export function isDualSide8PadLayout(pads?: PadDefinition[]): boolean {
+  if (!Array.isArray(pads) || pads.length !== 8) return false;
+  let left = 0;
+  let right = 0;
+  for (const p of pads) {
+    if (p.isThermalPad) return false;
+    if (Math.abs(p.x) < 0.4) return false;
+    if (p.x < 0) left += 1;
+    else right += 1;
+  }
+  return left === 4 && right === 4;
 }
 
 /**

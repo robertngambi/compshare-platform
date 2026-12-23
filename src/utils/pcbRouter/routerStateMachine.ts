@@ -108,7 +108,7 @@ export class PcbRouterStateMachine {
   }
 
   shouldSkipPointerMove(clientX: number, clientY: number): boolean {
-    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 2.2) {
+    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 1.0) {
       return true;
     }
     this.lastClientX = clientX;
@@ -196,8 +196,8 @@ export class PcbRouterStateMachine {
     // Flexible soft-weave rescue: throttled + fast preview grid so routing stays silky smooth
     if (
       segResult.blocked &&
-      Math.hypot(rawTarget.x - tail.x, rawTarget.y - tail.y) > 0.35 &&
-      nowMs - this.lastRescueComputeMs >= 85
+      Math.hypot(rawTarget.x - tail.x, rawTarget.y - tail.y) > 0.25 &&
+      nowMs - this.lastRescueComputeMs >= 40
     ) {
       this.lastRescueComputeMs = nowMs;
       const weave = computeWeavingGhostPath(
@@ -256,19 +256,28 @@ export class PcbRouterStateMachine {
 
     const ghostTarget: TargetLookupResult | null =
       wideSnap &&
-      Math.hypot(wideSnap.x - tail.x, wideSnap.y - tail.y) > 0.35 &&
+      Math.hypot(wideSnap.x - tail.x, wideSnap.y - tail.y) > 0.3 &&
       wideSnap.kind !== 'trace' &&
       (!hasSpecificNet || isSameNetName(this.activeNet, wideSnap.netName))
         ? { x: wideSnap.x, y: wideSnap.y, netName: wideSnap.netName, label: wideSnap.label }
-        : safeAutoTarget;
+        : safeAutoTarget && Math.hypot(safeAutoTarget.x - tail.x, safeAutoTarget.y - tail.y) > 0.3
+        ? safeAutoTarget
+        : Math.hypot(rawTarget.x - tail.x, rawTarget.y - tail.y) > 0.35
+        ? {
+            x: rawTarget.x,
+            y: rawTarget.y,
+            netName: this.activeNet || 'NET',
+            label: '__cursor__',
+          }
+        : null;
 
     if (ghostTarget && Math.hypot(ghostTarget.x - tail.x, ghostTarget.y - tail.y) > 0.25) {
       if (
         !this.ghostPath ||
         !this.ghostPath.target ||
-        (Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.12 &&
-          nowMs - this.lastGhostComputeMs >= 65) ||
-        nowMs - this.lastGhostComputeMs >= 110
+        (Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.08 &&
+          nowMs - this.lastGhostComputeMs >= 36) ||
+        nowMs - this.lastGhostComputeMs >= 90
       ) {
         this.ghostPath = computeWeavingGhostPath(
           tail,
@@ -310,7 +319,7 @@ export class PcbRouterStateMachine {
     const compatCandidates = this.filterCompatibleCandidates(snapCandidates);
 
     if (this.committedPoints.length === 0) {
-      const startSnap = snapToTargetPad(clickPt, compatCandidates, 1.15);
+      const startSnap = snapToTargetPad(clickPt, compatCandidates, 1.45);
       const startPt = startSnap ? { x: startSnap.x, y: startSnap.y } : snappedClickPt;
       this.committedPoints = [startPt];
       this.lastValidEndPoint = startPt;

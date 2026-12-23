@@ -1,19 +1,44 @@
 import React, { useMemo, useState } from 'react';
-import { RefreshCw, Search, X } from 'lucide-react';
-import { ElectronicComponent } from '../../types';
+import { Eye, RefreshCw, Search, X } from 'lucide-react';
+import { ElectronicComponent, StoredPackageDefinition } from '../../types';
 import { resolveComponentTaxonomy } from '../../utils/componentClassifier';
+import { getPackageLibrary } from '../../utils/packageLibrary';
+import { SchematicSymbolViewer } from '../SchematicSymbolViewer';
+import { FootprintViewer } from '../FootprintViewer';
+import { ThreeDModelViewer } from '../ThreeDModelViewer';
 
 interface PcbPartLibraryModalProps {
   isOpen: boolean;
   components: ElectronicComponent[];
   onPlaceComponent: (comp: ElectronicComponent) => void;
+  onOverrideComponentFootprint?: (componentId: string, pkg: StoredPackageDefinition) => void;
   onClose: () => void;
 }
+
+const shortLabel = (name: string, maxLen = 22): string => {
+  const cleaned = name
+    .replace('Integrated Circuits (ICs)', 'ICs')
+    .replace('Resistors & Potentiometers', 'Resistors')
+    .replace('Capacitors', 'Caps')
+    .replace('Inductors & Transformers', 'Inductors')
+    .replace('Diodes & Rectifiers', 'Diodes')
+    .replace('Transistors & MOSFETs', 'Transistors')
+    .replace('Connectors & Headers', 'Connectors')
+    .replace('Switches & Buttons', 'Switches')
+    .replace('Displays & Indicators', 'Displays')
+    .replace('Optoelectronics', 'Opto')
+    .replace('Voltage Regulators', 'Regulators')
+    .replace('Power Management', 'Power')
+    .replace('General Purpose', 'General')
+    .replace('Through-Hole', 'THT');
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+};
 
 export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
   isOpen,
   components,
   onPlaceComponent,
+  onOverrideComponentFootprint,
   onClose,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -23,6 +48,9 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
     components[0]?.id || null
   );
   const [refreshTick, setRefreshTick] = useState(0);
+  const [isViewModalOpen, setIsViewModalOpen] = useState(false);
+  const [viewSelectedPkgId, setViewSelectedPkgId] = useState<string>('');
+  const [footprintNotice, setFootprintNotice] = useState<string | null>(null);
 
   const enrichedComponents = useMemo(() => {
     void refreshTick;
@@ -79,16 +107,55 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
     [filteredRows, enrichedComponents, highlightedId]
   );
 
+  const packageChoices = useMemo(() => {
+    if (!isViewModalOpen || !activeEntry) return [];
+    const pinCount = activeEntry.comp.pins?.length || 0;
+    const allPkgs = getPackageLibrary();
+    const matchingPin = allPkgs.filter(p => p.totalPins === pinCount);
+    const others = allPkgs.filter(p => p.totalPins !== pinCount).slice(0, 80);
+    return [...matchingPin, ...others];
+  }, [isViewModalOpen, activeEntry]);
+
+  const previewComponent = useMemo<ElectronicComponent | null>(() => {
+    if (!activeEntry) return null;
+    const base = activeEntry.comp;
+    if (!viewSelectedPkgId) return base;
+    const chosenPkg = packageChoices.find(p => p.id === viewSelectedPkgId);
+    if (!chosenPkg) return base;
+    return {
+      ...base,
+      packageType: chosenPkg.packageName,
+      packageSpec: chosenPkg,
+      pads: chosenPkg.pads,
+      mountType: chosenPkg.mountType,
+    };
+  }, [activeEntry, viewSelectedPkgId, packageChoices]);
+
   if (!isOpen) return null;
 
   const activeComp = activeEntry?.comp || null;
 
-  // Compute crisp miniature SVG schematic symbol for bottom-left preview box
+  const openViewModal = () => {
+    if (!activeComp) return;
+    setViewSelectedPkgId(activeComp.packageSpec?.id || '');
+    setFootprintNotice(null);
+    setIsViewModalOpen(true);
+  };
+
+  const handleApplyFootprint = () => {
+    if (!activeComp || !viewSelectedPkgId) return;
+    const chosenPkg = packageChoices.find(p => p.id === viewSelectedPkgId);
+    if (!chosenPkg) return;
+    onOverrideComponentFootprint?.(activeComp.id, chosenPkg);
+    setFootprintNotice(`Footprint switched to ${chosenPkg.packageName} for this project.`);
+  };
+
+  // Compact miniature SVG schematic symbol for bottom-left preview box
   const renderSchematicSymbolPreview = () => {
     if (!activeComp) {
       return (
-        <div className="h-full flex items-center justify-center text-xs text-slate-500 text-center px-3">
-          Select a component row to preview its schematic symbol
+        <div className="h-full flex items-center justify-center text-[10px] text-slate-500 text-center px-2">
+          Select a component to preview its symbol
         </div>
       );
     }
@@ -203,54 +270,53 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6">
-      <div className="w-full max-w-4xl h-[82vh] max-h-[650px] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden text-slate-900">
-        {/* Top Bar matching Screenshot: Orange "Part library", Refresh, Close */}
-        <div className="px-5 py-3 bg-slate-50 flex items-center justify-between shrink-0">
-          <h2 className="text-lg font-extrabold text-[#ea580c]">Part library</h2>
-          <div className="flex items-center gap-3">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-5">
+      <div className="w-full max-w-4xl h-[82vh] max-h-[640px] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden text-slate-900">
+        {/* Top Bar */}
+        <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <h2 className="text-base font-extrabold text-[#ea580c]">Part library</h2>
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setRefreshTick(t => t + 1)}
               title="Refresh CompShare Component Library"
-              className="px-4 py-1.5 rounded-full bg-white hover:bg-slate-100 text-xs font-semibold text-slate-800 flex items-center gap-1.5 shadow-sm cursor-pointer"
+              className="px-3 py-1 rounded-full bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-semibold text-slate-800 flex items-center gap-1 shadow-xs cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3 h-3" />
               <span>Refresh</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               title="Close Part Library"
-              className="p-1.5 rounded-lg text-slate-600 hover:text-black hover:bg-slate-200 cursor-pointer"
+              className="p-1 rounded-lg text-slate-600 hover:text-black hover:bg-slate-200 cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Main Split Workspace */}
-        <div className="flex-1 flex overflow-hidden p-3 gap-3 bg-slate-50">
-          {/* LEFT PANEL: Categories -> Sub Categories -> Active part schematic symbol */}
-          <div className="w-56 sm:w-64 flex flex-col rounded-xl bg-white shadow-sm shrink-0 overflow-hidden">
-            {/* Categories Box */}
-            <div className="px-3 py-1.5 bg-slate-100/80 text-xs font-bold text-slate-800">
+        <div className="flex-1 flex overflow-hidden p-2 gap-2 bg-slate-50">
+          {/* LEFT PANEL: Compact Categories -> Sub Categories -> Active symbol */}
+          <div className="w-44 sm:w-48 flex flex-col rounded-xl bg-white shadow-xs border border-slate-200 shrink-0 overflow-hidden">
+            <div className="px-2 py-1 bg-slate-100 text-[10px] font-bold uppercase tracking-wide text-slate-700">
               Categories
             </div>
-            <div className="flex-1 min-h-[110px] overflow-y-auto divide-y divide-slate-100 text-xs">
+            <div className="flex-1 min-h-[100px] overflow-y-auto divide-y divide-slate-100 text-[10px]">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedCategory('ALL');
                   setSelectedSubCategory('ALL');
                 }}
-                className={`w-full text-left px-2.5 py-1.5 cursor-pointer ${
+                className={`w-full text-left px-2 py-0.5 leading-tight cursor-pointer ${
                   selectedCategory === 'ALL'
                     ? 'bg-sky-100 font-bold text-sky-900'
                     : 'hover:bg-slate-100 text-slate-800'
                 }`}
               >
-                All Categories ({enrichedComponents.length})
+                All ({enrichedComponents.length})
               </button>
               {categoriesList.map(cat => (
                 <button
@@ -260,55 +326,53 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
                     setSelectedCategory(cat);
                     setSelectedSubCategory('ALL');
                   }}
-                  className={`w-full text-left px-2.5 py-1.5 truncate cursor-pointer ${
+                  className={`w-full text-left px-2 py-0.5 leading-tight truncate cursor-pointer ${
                     selectedCategory === cat
                       ? 'bg-sky-100 font-bold text-sky-900'
                       : 'hover:bg-slate-100 text-slate-800'
                   }`}
                   title={cat}
                 >
-                  {cat}
+                  {shortLabel(cat, 22)}
                 </button>
               ))}
             </div>
 
-            {/* Sub Categories Box */}
-            <div className="px-3 py-1.5 bg-slate-100/80 text-xs font-bold text-slate-800">
+            <div className="px-2 py-1 bg-slate-100 text-[10px] font-bold uppercase tracking-wide text-slate-700 border-t border-slate-200">
               Sub Categories
             </div>
-            <div className="h-28 overflow-y-auto divide-y divide-slate-100 text-xs">
+            <div className="h-24 overflow-y-auto divide-y divide-slate-100 text-[10px]">
               <button
                 type="button"
                 onClick={() => setSelectedSubCategory('ALL')}
-                className={`w-full text-left px-2.5 py-1 cursor-pointer ${
+                className={`w-full text-left px-2 py-0.5 leading-tight cursor-pointer ${
                   selectedSubCategory === 'ALL'
                     ? 'bg-emerald-100 font-bold text-emerald-900'
                     : 'hover:bg-slate-100 text-slate-700'
                 }`}
               >
-                All Sub-Categories
+                All Subs
               </button>
               {subCategoriesList.map(sub => (
                 <button
                   key={sub}
                   type="button"
                   onClick={() => setSelectedSubCategory(sub)}
-                  className={`w-full text-left px-2.5 py-1 truncate cursor-pointer ${
+                  className={`w-full text-left px-2 py-0.5 leading-tight truncate cursor-pointer ${
                     selectedSubCategory === sub
                       ? 'bg-emerald-100 font-bold text-emerald-900'
                       : 'hover:bg-slate-100 text-slate-700'
                   }`}
                   title={sub}
                 >
-                  {sub}
+                  {shortLabel(sub, 20)}
                 </button>
               ))}
             </div>
 
-            {/* Active part schematic symbol Preview Box */}
-            <div className="h-44 bg-[#fdf2ce] p-1.5 flex flex-col">
-              <div className="text-[10px] font-bold text-slate-700 text-center">
-                Active part schematic symbol
+            <div className="h-40 bg-[#fdf2ce] p-1 flex flex-col border-t border-amber-200">
+              <div className="text-[9px] font-bold text-slate-700 text-center">
+                Symbol preview
               </div>
               <div className="flex-1 overflow-hidden">
                 {renderSchematicSymbolPreview()}
@@ -316,41 +380,46 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
             </div>
           </div>
 
-          {/* RIGHT PANEL: Search bar + Components Table (Name | Part details | Package details) */}
-          <div className="flex-1 flex flex-col overflow-hidden gap-2">
-            {/* Search bar */}
-            <div className="relative shrink-0">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-2.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search component ..."
-                autoFocus
-                className="w-full pl-9 pr-4 py-1.5 rounded-full bg-white shadow-sm text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-              />
+          {/* RIGHT PANEL: Search bar + View button + Compact Components Table */}
+          <div className="flex-1 flex flex-col overflow-hidden gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="Search component ..."
+                  autoFocus
+                  className="w-full pl-8 pr-3 py-1 rounded-full bg-white border border-slate-200 shadow-xs text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={!activeComp}
+                onClick={openViewModal}
+                title="View schematic, footprint, 3D model, and change footprint for this project"
+                className="px-3 py-1 rounded-full bg-white hover:bg-sky-50 border border-slate-300 disabled:opacity-40 text-[11px] font-bold text-[#0e6b87] flex items-center gap-1 shadow-xs cursor-pointer shrink-0"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>View</span>
+              </button>
             </div>
 
-            {/* Components Table */}
-            <div className="flex-1 rounded-xl shadow-sm overflow-y-auto bg-white">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 bg-slate-100 text-slate-800 z-10">
+            {/* Compact Components Table */}
+            <div className="flex-1 rounded-xl border border-slate-200 shadow-xs overflow-y-auto bg-white">
+              <table className="w-full text-left border-collapse text-[10px]">
+                <thead className="sticky top-0 bg-slate-100 text-slate-800 z-10 border-b border-slate-200">
                   <tr>
-                    <th className="py-2 px-3 font-semibold w-1/4">
-                      Name
-                    </th>
-                    <th className="py-2 px-3 font-semibold w-2/5">
-                      Part details
-                    </th>
-                    <th className="py-2 px-3 font-semibold">
-                      Package details
-                    </th>
+                    <th className="py-1 px-2 font-bold w-1/4">Name</th>
+                    <th className="py-1 px-2 font-bold w-2/5">Part details</th>
+                    <th className="py-1 px-2 font-bold">Package details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={3} className="py-10 text-center text-slate-500">
+                      <td colSpan={3} className="py-8 text-center text-slate-500 text-[11px]">
                         No components match the current filter.
                       </td>
                     </tr>
@@ -360,26 +429,26 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
                       const dims = comp.packageSpec?.dimensions;
                       const pkgDetail = dims
                         ? `${comp.packageType} (${dims.D}×${dims.E}mm • ${comp.pins.length}p)`
-                        : `${comp.packageType} • ${comp.pins.length} pins`;
+                        : `${comp.packageType} • ${comp.pins.length}p`;
                       return (
                         <tr
                           key={comp.id}
                           onClick={() => setHighlightedId(comp.id)}
                           onDoubleClick={() => onPlaceComponent(comp)}
-                          title="Click to inspect symbol • Double-click to place component"
-                          className={`cursor-pointer transition ${
+                          title="Click to inspect • Double-click to place"
+                          className={`cursor-pointer transition leading-tight ${
                             isSel
                               ? 'bg-sky-100 text-slate-950 font-semibold'
                               : 'hover:bg-slate-50 text-slate-800'
                           }`}
                         >
-                          <td className="py-2 px-3 truncate max-w-[140px]">
+                          <td className="py-0.5 px-2 truncate max-w-[140px]">
                             {comp.name}
                           </td>
-                          <td className="py-2 px-3 truncate max-w-[230px] text-slate-600">
+                          <td className="py-0.5 px-2 truncate max-w-[240px] text-slate-600">
                             {comp.description || `${comp.manufacturer || 'Standard'} component`}
                           </td>
-                          <td className="py-2 px-3 truncate max-w-[160px] text-slate-700">
+                          <td className="py-0.5 px-2 truncate max-w-[165px] text-slate-700">
                             {pkgDetail}
                           </td>
                         </tr>
@@ -390,16 +459,16 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
               </table>
             </div>
 
-            {/* Bottom Action Bar: hint on left, Select & Close buttons on bottom right */}
-            <div className="flex items-center justify-between pt-1 shrink-0">
-              <span className="text-[11px] text-slate-500">
-                Double-click any component row or click <strong>Select</strong> to place it on canvas.
+            {/* Bottom Action Bar */}
+            <div className="flex items-center justify-between pt-0.5 shrink-0">
+              <span className="text-[10px] text-slate-500">
+                Double-click a row or click <strong>Select</strong> to place. Use <strong>View</strong> to inspect 3D or change footprint.
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 shadow-sm cursor-pointer"
+                  className="px-3.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
                 >
                   Close
                 </button>
@@ -409,7 +478,7 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
                   onClick={() => {
                     if (activeComp) onPlaceComponent(activeComp);
                   }}
-                  className="px-5 py-1.5 rounded-lg bg-[#0e6b87] hover:bg-[#095369] disabled:opacity-40 text-xs font-bold text-white cursor-pointer"
+                  className="px-4 py-1 rounded-lg bg-[#0e6b87] hover:bg-[#095369] disabled:opacity-40 text-[11px] font-bold text-white cursor-pointer"
                 >
                   Select
                 </button>
@@ -418,6 +487,123 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Component View Modal (Schematic + Footprint + 3D View + Change Footprint) */}
+      {isViewModalOpen && previewComponent && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setIsViewModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-5xl h-[82vh] max-h-[680px] bg-white border-2 border-slate-700 rounded-2xl shadow-2xl flex flex-col overflow-hidden text-slate-900"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-sm font-extrabold text-[#ea580c]">
+                  {previewComponent.name}
+                </h3>
+                <p className="text-[10px] text-slate-600">
+                  {previewComponent.packageType} • {previewComponent.pins?.length || 0} pins • {previewComponent.category || 'Component'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={viewSelectedPkgId}
+                  onChange={e => {
+                    setViewSelectedPkgId(e.target.value);
+                    setFootprintNotice(null);
+                  }}
+                  className="px-2 py-1 border border-slate-300 rounded text-[11px] bg-white max-w-[200px]"
+                  title="Choose an alternate footprint package"
+                >
+                  <option value="">Current ({activeComp?.packageType})</option>
+                  {packageChoices.map(pkg => (
+                    <option key={pkg.id} value={pkg.id}>
+                      {pkg.packageName} ({pkg.totalPins}p • {pkg.mountType})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!viewSelectedPkgId || !onOverrideComponentFootprint}
+                  onClick={handleApplyFootprint}
+                  className="px-3 py-1 rounded bg-[#117a49] hover:bg-[#0d6039] disabled:opacity-40 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  Apply Footprint
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsViewModalOpen(false)}
+                  className="p-1 rounded hover:bg-slate-200 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {footprintNotice && (
+              <div className="px-5 py-1.5 bg-emerald-50 border-b border-emerald-200 text-[11px] font-semibold text-emerald-800">
+                {footprintNotice}
+              </div>
+            )}
+
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-3 p-3 bg-slate-100 overflow-hidden">
+              <div className="bg-white rounded-xl border border-slate-200 flex flex-col overflow-hidden">
+                <div className="px-2.5 py-1 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-700">
+                  Schematic Symbol
+                </div>
+                <div className="flex-1 min-h-[200px] overflow-hidden p-1">
+                  <SchematicSymbolViewer component={previewComponent} />
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 flex flex-col overflow-hidden">
+                <div className="px-2.5 py-1 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-700">
+                  PCB Footprint ({previewComponent.packageType})
+                </div>
+                <div className="flex-1 min-h-[200px] overflow-hidden p-1">
+                  <FootprintViewer component={previewComponent} />
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl border border-slate-200 flex flex-col overflow-hidden">
+                <div className="px-2.5 py-1 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-700">
+                  3D View
+                </div>
+                <div className="flex-1 min-h-[200px] overflow-hidden">
+                  <ThreeDModelViewer component={previewComponent} />
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between shrink-0">
+              <span className="text-[10px] text-slate-600 truncate max-w-xl">
+                {previewComponent.description || 'No description provided.'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsViewModalOpen(false)}
+                  className="px-3.5 py-1 rounded bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onPlaceComponent(previewComponent);
+                    setIsViewModalOpen(false);
+                  }}
+                  className="px-4 py-1 rounded bg-[#0e6b87] hover:bg-[#095369] text-[11px] font-bold text-white cursor-pointer"
+                >
+                  Place on Canvas
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

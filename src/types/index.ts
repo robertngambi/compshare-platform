@@ -124,7 +124,23 @@ export interface StoredPackageDefinition {
     | 'LED'
     | 'CAP_DISK'
     | 'CAP_POL'
-    | 'XTAL';
+    | 'CAP_ALU'
+    | 'XTAL'
+    | 'TACT'
+    | 'DISP7'
+    | 'DISP188'
+    | 'LED_THT'
+    | 'RES_AXIAL'
+    | 'DIODE_AXIAL'
+    | 'IND_MOLDED'
+    | 'CAP_CBB21'
+    | 'CAP_TANT'
+    | 'POGO'
+    | 'FEM_HDR'
+    | 'IND_DRUM_SMD'
+    | 'IND_CDR_SMD'
+    | 'IND_DRUM_THT'
+    | 'TBLOCK';
   footprintStyle?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
   mountType: 'SMT' | 'Through-Hole' | 'BGA';
   totalPins: number;
@@ -238,6 +254,12 @@ export type PcbLayerId =
   | 'bottom'
   | 'inner1'
   | 'inner2'
+  | 'inner3'
+  | 'inner4'
+  | 'inner5'
+  | 'inner6'
+  | 'inner7'
+  | 'inner8'
   | 'silkTop'
   | 'silkBottom'
   | 'maskTop'
@@ -278,7 +300,7 @@ export interface PcbCustomPadPreset {
 export type SchematicPageSize = 'A4' | 'A3' | 'A2' | 'A1';
 
 export interface PcbSetupConfig {
-  layerCount: 1 | 2 | 4 | 6;
+  layerCount: 2 | 4 | 6 | 8 | 10;
   boardThickness: string;
   copperThickness: string;
   pcbColor: string;

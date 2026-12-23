@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Folder } from 'lucide-react';
 import { ElectronicComponent } from '../types';
 import { deduplicateComponentsByName } from '../utils/converterEngine';
@@ -17,7 +17,7 @@ interface LibraryViewProps {
   searchQuery: string;
 }
 
-export const LibraryView: React.FC<LibraryViewProps> = ({
+export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   title,
   components,
   selectedComponentId,
@@ -27,24 +27,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   searchQuery,
 }) => {
   // Search first, then deduplicate by exact name so components with same name in multiple formats count as 1 original part
-  const searchMatched = components.filter(c => {
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.sourceSoftware.toLowerCase().includes(q) ||
-        c.destinationSoftware.toLowerCase().includes(q) ||
-        c.description.toLowerCase().includes(q) ||
-        c.packageType.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const groupedUnique = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const searchMatched = q
+      ? components.filter(
+          c =>
+            c.name.toLowerCase().includes(q) ||
+            c.sourceSoftware.toLowerCase().includes(q) ||
+            c.destinationSoftware.toLowerCase().includes(q) ||
+            c.description.toLowerCase().includes(q) ||
+            c.packageType.toLowerCase().includes(q)
+        )
+      : components;
 
-  const groupedUnique = deduplicateComponentsByName(searchMatched).filter(group => {
-    if (filterType === 'all') return true;
-    return group.variants.some(v => v.type === filterType);
-  });
+    return deduplicateComponentsByName(searchMatched).filter(group => {
+      if (filterType === 'all') return true;
+      return group.variants.some(v => v.type === filterType);
+    });
+  }, [components, searchQuery, filterType]);
 
   return (
     <div className="flex-1 flex flex-col p-4 overflow-y-auto select-none space-y-3">
@@ -136,5 +136,5 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       )}
     </div>
   );
-};
+});
 

@@ -22,6 +22,7 @@ import {
   ChatMessage,
   ThemeBottomColor,
   PlatformStats,
+  StoredPackageDefinition,
 } from './types';
 import {
   INITIAL_USER,
@@ -42,9 +43,12 @@ import {
 } from './utils/converterEngine';
 import {
   findPackageInLibrary,
+  getMax17068PackageSpec,
+  isDualSide8PadLayout,
   registerPackageFromComponent,
   runFootprintDRC,
   savePackageToLibrary,
+  savePackagesToLibraryBatch,
 } from './utils/packageLibrary';
 import { resolveComponentTaxonomy } from './utils/componentClassifier';
 import { Sidebar, NavTab } from './components/Sidebar';
@@ -106,6 +110,7 @@ export default function App() {
           pkgUpper === 'SOP-14' ||
           pkgUpper === 'SOP-16' ||
           pkgUpper === 'SOT-23' ||
+          pkgUpper === 'SOT-23-4' ||
           pkgUpper === 'SOT-23-5' ||
           pkgUpper === 'SOT-23-6' ||
           pkgUpper === 'SOT-363' ||
@@ -131,8 +136,37 @@ export default function App() {
           pkgUpper === 'SMA' ||
           pkgUpper === 'SMB' ||
           pkgUpper === 'SMC' ||
-          (pkgUpper === 'DIP-8' && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
-        const refreshedSpec = shouldRefreshPads ? findPackageInLibrary(pkgUpper) : undefined;
+          pkgUpper === 'DIP-4' ||
+          pkgUpper === 'DIP-6' ||
+          pkgUpper === 'DIP-14' ||
+          pkgUpper === 'DIP-16' ||
+          pkgUpper === 'DIP-28' ||
+          pkgUpper === 'SDIP-28' ||
+          pkgUpper === 'SOP-4' ||
+          pkgUpper === 'SOIC-6' ||
+          pkgUpper.startsWith('TACT-') ||
+          pkgUpper.startsWith('DISP-7SEG') ||
+          pkgUpper.startsWith('DISP-1028') ||
+          pkgUpper.startsWith('CAP-ALU-') ||
+          pkgUpper.startsWith('CBB21') ||
+          pkgUpper.startsWith('TANT-') ||
+          pkgUpper.startsWith('POGO-') ||
+          pkgUpper.startsWith('FEM-HDR-') ||
+          pkgUpper.startsWith('TBLOCK-') ||
+          pkgUpper === 'DO-41' ||
+          pkgUpper === 'DO-41-ZENER' ||
+          pkgUpper === 'DO-15' ||
+          pkgUpper === 'DO-201AD' ||
+          pkgUpper === 'R-6' ||
+          pkgUpper.includes('DFN') ||
+          (pkgUpper === 'DIP-8' && Array.isArray(c.pads) && c.pads.some(p => p.shape === 'round' || p.width < 2.2));
+        const isMax17068 = (c.name || '').toUpperCase().includes('MAX17068');
+        const refreshedSpec =
+          isMax17068 && !isDualSide8PadLayout(c.pads)
+            ? getMax17068PackageSpec()
+            : shouldRefreshPads
+            ? findPackageInLibrary(pkgUpper)
+            : undefined;
         const cleanedPins =
           isQfnOrMlf &&
           c.pins &&
@@ -144,11 +178,11 @@ export default function App() {
           c.fileName && c.fileName.toLowerCase().endsWith('.dpif')
             ? c.fileName.replace(/\.dpif$/i, '.pdif')
             : c.fileName;
-
         return {
           ...c,
           fileName: normalizedFileName,
           pins: cleanedPins,
+          ...(isMax17068 && refreshedSpec ? { packageType: 'TDFN-8' } : {}),
           sourceSoftware:
             c.sourceSoftware === 'Neutral Standard (STEP/Gerber)'
               ? 'CompShare Format (.csf)'
@@ -179,7 +213,24 @@ export default function App() {
             ic.id.startsWith('comp_d_') ||
             ic.id.startsWith('comp_led_') ||
             ic.id.startsWith('comp_to_') ||
-            ic.id.startsWith('comp_sot_')) &&
+            ic.id.startsWith('comp_sot_') ||
+            ic.id.startsWith('comp_opto_') ||
+            ic.id.startsWith('comp_sw_') ||
+            ic.id.startsWith('comp_disp7_') ||
+            ic.id.startsWith('comp_disp188_') ||
+            ic.id.startsWith('comp_ind_molded_') ||
+            ic.id.startsWith('comp_cbb21_') ||
+            ic.id.startsWith('comp_cap_alu_') ||
+            ic.id.startsWith('comp_cap_elec_') ||
+            ic.id.startsWith('comp_cap_disk_') ||
+            ic.id.startsWith('comp_d_smd_') ||
+            ic.id.startsWith('comp_tant_') ||
+            ic.id.startsWith('comp_pogo_') ||
+            ic.id.startsWith('comp_fem_hdr_') ||
+            ic.id.startsWith('comp_zener_') ||
+            ic.id.startsWith('comp_ind_cd') ||
+            ic.id.startsWith('comp_ind_pk') ||
+            ic.id.startsWith('comp_tblock_')) &&
           !mappedList.some(c => c.id === ic.id)
       );
       if (missingBuiltins.length > 0) {
@@ -299,9 +350,36 @@ export default function App() {
     localStorage.setItem('compshare_user', JSON.stringify(currentUser));
   }, [currentUser]);
 
+  const didMountComponentsRef = useRef(false);
+  const latestComponentsRef = useRef<ElectronicComponent[]>(components);
+  latestComponentsRef.current = components;
+
   useEffect(() => {
-    localStorage.setItem('compshare_components', JSON.stringify(components));
+    if (!didMountComponentsRef.current) {
+      didMountComponentsRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem('compshare_components', JSON.stringify(latestComponentsRef.current));
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
   }, [components]);
+
+  useEffect(() => {
+    const flush = () => {
+      try {
+        localStorage.setItem('compshare_components', JSON.stringify(latestComponentsRef.current));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => window.removeEventListener('beforeunload', flush);
+  }, []);
 
   useEffect(() => {
     localStorage.setItem('compshare_chat', JSON.stringify(chatMessages));
@@ -391,24 +469,75 @@ export default function App() {
       unsub = subscribeSharedComponents(cloudItems => {
         cloudSnapshotReadyRef.current = true;
         if (!cloudItems || cloudItems.length === 0) return;
-        cloudItems.forEach(item => {
+        const normalizedCloudItems = cloudItems.map(item => {
+          const isMax17068 = (item.name || '').toUpperCase().includes('MAX17068');
+          if (isMax17068 && !isDualSide8PadLayout(item.pads)) {
+            const spec = getMax17068PackageSpec();
+            savePackageToLibrary(spec);
+            const fixed: ElectronicComponent = {
+              ...item,
+              packageType: 'TDFN-8',
+              pads: spec.pads,
+              packageSpec: spec,
+              drcReport: spec.drc,
+              conversionTimestamp: Math.max(Date.now(), (item.conversionTimestamp || 0) + 1),
+            };
+            const fbUser = auth.currentUser;
+            const isAdminEmail =
+              fbUser?.emailVerified &&
+              fbUser.email?.toLowerCase() === 'robertngambi303@gmail.com';
+            if (fbUser && fbUser.emailVerified && (item.ownerId === fbUser.uid || isAdminEmail)) {
+              void syncComponentToCloud(fixed).catch(err =>
+                console.warn('MAX17068 footprint cloud update skipped:', err)
+              );
+            }
+            return fixed;
+          }
+          const pkgUpper = (item.packageType || '').toUpperCase();
+          if (pkgUpper.startsWith('RES-') || pkgUpper.startsWith('CAP-') || pkgUpper.startsWith('IND-')) {
+            const latestSpec = findPackageInLibrary(pkgUpper);
+            if (latestSpec) {
+              return {
+                ...item,
+                pads: latestSpec.pads,
+                packageSpec: latestSpec,
+                drcReport: latestSpec.drc,
+              };
+            }
+          }
+          return item;
+        });
+        const specsToSave: StoredPackageDefinition[] = [];
+        normalizedCloudItems.forEach(item => {
           cloudSyncedIdsRef.current.add(toFirestoreSafeId(item.id));
-          if (item.packageSpec) {
-            savePackageToLibrary(item.packageSpec);
-          } else {
+          const pkgUpper = (item.packageType || '').toUpperCase();
+          const isStandardPassive =
+            pkgUpper.startsWith('RES-') || pkgUpper.startsWith('CAP-') || pkgUpper.startsWith('IND-');
+          if (item.packageSpec && !isStandardPassive) {
+            specsToSave.push(item.packageSpec);
+          } else if (!isStandardPassive && !findPackageInLibrary(pkgUpper)) {
             registerPackageFromComponent(item);
           }
         });
+        if (specsToSave.length > 0) {
+          savePackagesToLibraryBatch(specsToSave, { skipIfExists: true });
+        }
         setComponents(prev => {
           const map = new Map<string, ElectronicComponent>();
           prev.forEach(item => map.set(toFirestoreSafeId(item.id), item));
-          cloudItems.forEach(cloudItem => {
+          let changed = false;
+          normalizedCloudItems.forEach(cloudItem => {
             const key = toFirestoreSafeId(cloudItem.id);
             const existing = map.get(key);
-            if (!existing || (cloudItem.conversionTimestamp || 0) >= (existing.conversionTimestamp || 0)) {
-              map.set(key, existing ? { ...existing, ...cloudItem } : cloudItem);
+            if (!existing) {
+              map.set(key, cloudItem);
+              changed = true;
+            } else if ((cloudItem.conversionTimestamp || 0) > (existing.conversionTimestamp || 0)) {
+              map.set(key, { ...existing, ...cloudItem });
+              changed = true;
             }
           });
+          if (!changed) return prev;
           return Array.from(map.values()).sort(
             (a, b) => (b.conversionTimestamp || 0) - (a.conversionTimestamp || 0)
           );
@@ -925,6 +1054,9 @@ export default function App() {
           setCurrentTab('myLibrary');
           setIsAiBotOpen(true);
         }}
+        onCreateCustomComponent={newComp => {
+          setComponents(prev => [newComp, ...prev]);
+        }}
       />
     );
   }
@@ -934,7 +1066,7 @@ export default function App() {
       className={`min-h-screen w-full bg-gradient-to-b ${themeGradients[currentTheme]} p-0 m-0 flex flex-col font-sans antialiased text-gray-900 transition-colors duration-500`}
     >
       {/* 100% Full-Width Side-to-Side Application Container */}
-      <div className="w-full flex-1 flex flex-col min-h-screen bg-white/90 backdrop-blur-md overflow-hidden relative">
+      <div className="w-full flex-1 flex flex-col min-h-screen bg-white/95 overflow-hidden relative">
         {/* Full-Time Website Top Header Bar - 100% width */}
         <header className="w-full px-3 sm:px-6 py-2.5 border-b border-gray-400 flex items-center justify-between gap-3 bg-white/95 select-none shrink-0 z-20">
           {/* Left: Mobile Sidebar Less-Than Button (<) + Logo */}
@@ -1079,7 +1211,7 @@ export default function App() {
         {isMobileMenuOpen && (
           <div className="md:hidden fixed inset-0 z-50 flex flex-col">
             <div
-              className="fixed inset-0 bg-black/50 backdrop-blur-xs transition-opacity"
+              className="fixed inset-0 bg-black/55 transition-opacity"
               onClick={() => setIsMobileMenuOpen(false)}
             />
             <div className="relative z-50 bg-white border-b-2 border-gray-400 shadow-2xl p-4 space-y-4 animate-fadeIn max-h-[85vh] overflow-y-auto">
@@ -1244,7 +1376,7 @@ export default function App() {
               {isSidebarOpen && (
                 <div className="lg:hidden fixed inset-0 z-40 flex">
                   <div
-                    className="fixed inset-0 bg-black/40 backdrop-blur-2xs transition-opacity"
+                    className="fixed inset-0 bg-black/45 transition-opacity"
                     onClick={() => setIsSidebarOpen(false)}
                   />
                   <div className="relative z-50 h-full shadow-2xl animate-fadeIn flex shrink-0">
@@ -1264,7 +1396,7 @@ export default function App() {
               {/* Main Middle Screen Workspace (Fills 100% remaining width side-to-side) */}
               <main className="flex-1 flex flex-col overflow-hidden bg-transparent w-full min-w-0">
                 {/* Search Bar on Top with secret passcode listener */}
-                <div className="px-3 sm:px-6 py-2.5 border-b border-gray-300 bg-white/70 backdrop-blur-xs">
+                <div className="px-3 sm:px-6 py-2.5 border-b border-gray-300 bg-white/95">
                   <div className="relative w-full max-w-3xl mx-auto flex items-center">
                     <input
                       type="text"

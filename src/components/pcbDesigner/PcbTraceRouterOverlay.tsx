@@ -66,35 +66,35 @@ export const PcbTraceRouterOverlay = React.forwardRef<
         />
       )}
 
-      {/* Dashed Obstacle-Weaving A* Ghost Route (Enter target) */}
+      {/* Dashed Obstacle-Weaving A* Ghost Route (smaller dotted segments up to destination) */}
       {ghostPath && ghostPath.points.length >= 2 && (
         <g pointerEvents="none">
           <polyline
             points={ghostPath.points.map(p => `${p.x},${p.y}`).join(' ')}
             fill="none"
             stroke={ghostPath.valid ? layerColor : '#ef4444'}
-            strokeWidth={Math.max(0.18, strokeW * 0.92)}
-            strokeOpacity={ghostPath.valid ? 0.48 : 0.35}
-            strokeDasharray="0.7 0.45"
+            strokeWidth={Math.max(0.16, strokeW * 0.85)}
+            strokeOpacity={ghostPath.valid ? 0.62 : 0.42}
+            strokeDasharray="0.34 0.28"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          {ghostPath.target && (
+          {ghostPath.target && ghostPath.target.label !== '__cursor__' && (
             <circle
               cx={ghostPath.target.x}
               cy={ghostPath.target.y}
               r={0.62}
               fill="none"
               stroke={ghostPath.valid ? '#fde047' : '#ef4444'}
-              strokeOpacity={0.85}
-              strokeDasharray="0.3 0.2"
+              strokeOpacity={0.9}
+              strokeDasharray="0.28 0.2"
               strokeWidth={0.13}
             />
           )}
         </g>
       )}
 
-      {/* Live Clearance-Aware / Obstacle-Hugging Preview Segment */}
+      {/* Live Clearance-Aware / Obstacle-Hugging Ghostly Dotted Preview Segment */}
       {previewPoints.length >= 2 && (
         <>
           {hugged && !blocked && (
@@ -102,8 +102,9 @@ export const PcbTraceRouterOverlay = React.forwardRef<
               points={previewPoints.map(p => `${p.x},${p.y}`).join(' ')}
               fill="none"
               stroke="#38bdf8"
-              strokeWidth={strokeW + 0.22}
+              strokeWidth={strokeW + 0.18}
               strokeOpacity={0.28}
+              strokeDasharray="0.4 0.3"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -113,7 +114,8 @@ export const PcbTraceRouterOverlay = React.forwardRef<
             fill="none"
             stroke={blocked ? '#ef4444' : layerColor}
             strokeWidth={strokeW}
-            strokeOpacity={blocked ? 0.65 : 0.88}
+            strokeOpacity={blocked ? 0.7 : 0.78}
+            strokeDasharray="0.42 0.32"
             strokeLinecap="round"
             strokeLinejoin="round"
           />

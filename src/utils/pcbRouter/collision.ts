@@ -136,6 +136,15 @@ export function isFeatureExemptEndpoint(
   const featNet = (feature.netName || '').trim().toUpperCase();
   const isNeutralVia = feature.kind === 'via' && (!featNet || featNet === 'VIA');
 
+  if (feature.kind === 'pad' || feature.kind === 'custom_pad') {
+    if (originPt && Math.hypot(originPt.x - feature.cx, originPt.y - feature.cy) <= 0.08) {
+      return true;
+    }
+    if (targetSnapPt && Math.hypot(targetSnapPt.x - feature.cx, targetSnapPt.y - feature.cy) <= 0.08) {
+      return true;
+    }
+  }
+
   if (isSpecificNetName(activeNet)) {
     // Active net is known: NEVER exempt foreign-net pads or traces; only allow neutral un-netted vias at exact endpoints
     if (isNeutralVia) {

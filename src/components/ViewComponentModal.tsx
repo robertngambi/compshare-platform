@@ -338,7 +338,7 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 sm:p-4 md:p-6 animate-fadeIn overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2 sm:p-4 md:p-6 animate-fadeIn overflow-y-auto">
       <div className="relative w-full max-w-4xl bg-white border-2 border-gray-400 rounded-lg shadow-2xl overflow-hidden flex flex-col my-auto max-h-[95vh]">
         {/* Modal Header */}
         <div className="p-2.5 sm:p-3.5 border-b border-gray-300 flex items-center justify-between gap-2 bg-gray-50">
@@ -957,7 +957,7 @@ export const ViewComponentModal: React.FC<ViewComponentModalProps> = ({
       {/* Pop-up Short Container when a format in 'Available formats' is clicked */}
       {selectedFormatVariant && (
         <div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs animate-fadeIn"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/60 animate-fadeIn"
           onClick={() => setSelectedFormatVariant(null)}
         >
           <div

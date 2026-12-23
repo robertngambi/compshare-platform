@@ -69,10 +69,15 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     boardGroup: THREE.Group;
     isMouseDown: boolean;
     prevMouse: { x: number; y: number };
+    requestRender?: () => void;
   } | null>(null);
   const partGroupsRef = useRef<THREE.Group[]>([]);
   const isRotatingRef = useRef(isRotating);
   isRotatingRef.current = isRotating;
+
+  useEffect(() => {
+    if (isRotating) controlsRef.current?.requestRender?.();
+  }, [isRotating]);
   const showComponentsRef = useRef(showComponents);
   showComponentsRef.current = showComponents;
 
@@ -137,16 +142,25 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     camera.position.set(0, maxSpan * 0.88, maxSpan * 1.15);
     camera.lookAt(0, 0, 0);
 
-    // 2. Renderer + Software-WebGL guard + RoomEnvironment IBL
+    // 2. Renderer + Software-WebGL guard BEFORE context creation + RoomEnvironment IBL
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param));
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    const gl = renderer.getContext();
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
-    const isSoftwareGl = /SwiftShader|llvmpipe|Softpipe|Basic Render/i.test(rendererStr);
-
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -829,11 +843,94 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     boardGroup.rotation.x = 0.34;
     boardGroup.rotation.y = -0.42;
 
+    let animId = 0;
+    let isDisposed = false;
+    let renderBusy = false;
+    let renderDirty = false;
+
+    const afterDraw = (cb: () => void) => {
+      try {
+        const glCtx = renderer.getContext() as WebGL2RenderingContext;
+        const sync = glCtx.fenceSync?.(glCtx.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (!sync) {
+          animId = window.setTimeout(cb, 80);
+          return;
+        }
+        glCtx.flush();
+        const poll = () => {
+          if (isDisposed) {
+            glCtx.deleteSync(sync);
+            return;
+          }
+          const state = glCtx.getSyncParameter(sync, glCtx.SYNC_STATUS);
+          if (state === glCtx.UNSIGNALED) {
+            animId = window.setTimeout(poll, 8);
+          } else {
+            glCtx.deleteSync(sync);
+            animId = window.setTimeout(cb, 80);
+          }
+        };
+        animId = window.setTimeout(poll, 8);
+      } catch {
+        animId = window.setTimeout(cb, 80);
+      }
+    };
+
+    const tick = () => {
+      if (isDisposed) return;
+      renderBusy = true;
+      if (isRotatingRef.current && controlsRef.current && !controlsRef.current.isMouseDown) {
+        controlsRef.current.boardGroup.rotation.y += 0.0055;
+      }
+      renderer.render(scene, camera);
+      const done = () => {
+        renderBusy = false;
+        if (isDisposed) return;
+        if (renderDirty) {
+          renderDirty = false;
+          requestRender();
+        } else if (isRotatingRef.current && controlsRef.current && !controlsRef.current.isMouseDown) {
+          if (isSoftwareGl) tick();
+          else animId = requestAnimationFrame(tick);
+        }
+      };
+      if (isSoftwareGl) afterDraw(done);
+      else done();
+    };
+
+    const requestRender = () => {
+      if (isDisposed) return;
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      animId = requestAnimationFrame(() => {
+        if (isDisposed) return;
+        renderDirty = false;
+        renderer.render(scene, camera);
+        const done = () => {
+          renderBusy = false;
+          if (isDisposed) return;
+          if (renderDirty) {
+            renderDirty = false;
+            requestRender();
+          } else if (isRotatingRef.current && controlsRef.current && !controlsRef.current.isMouseDown) {
+            if (isSoftwareGl) tick();
+            else animId = requestAnimationFrame(tick);
+          }
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    };
+
     controlsRef.current = {
       camera,
       boardGroup,
       isMouseDown: false,
       prevMouse: { x: 0, y: 0 },
+      requestRender,
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -855,9 +952,11 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
         ctrl.boardGroup.rotation.x += dy * 0.011;
       }
       ctrl.prevMouse = { x: e.clientX, y: e.clientY };
+      requestRender();
     };
     const onMouseUp = () => {
       if (controlsRef.current) controlsRef.current.isMouseDown = false;
+      if (isRotatingRef.current) requestRender();
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -866,12 +965,14 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
         const delta = e.deltaY !== 0 ? e.deltaY : e.deltaX;
         controlsRef.current.boardGroup.rotation.y += delta * 0.0025;
         controlsRef.current.boardGroup.rotation.x += (e.deltaX || 0) * 0.0015;
+        requestRender();
         return;
       }
       const cam = controlsRef.current.camera;
       cam.zoom = Math.max(0.35, Math.min(10.0, cam.zoom * (e.deltaY < 0 ? 1.12 : 0.88)));
       cam.updateProjectionMatrix();
       setZoom(Number(cam.zoom.toFixed(2)));
+      requestRender();
     };
 
     container.addEventListener('mousedown', onMouseDown);
@@ -879,15 +980,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     window.addEventListener('mouseup', onMouseUp);
     container.addEventListener('wheel', onWheel, { passive: false });
 
-    let animId = 0;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      if (isRotatingRef.current && controlsRef.current && !controlsRef.current.isMouseDown) {
-        controlsRef.current.boardGroup.rotation.y += 0.0055;
-      }
-      renderer.render(scene, camera);
-    };
-    animate();
+    requestRender();
 
     const onResize = () => {
       if (!mountRef.current) return;
@@ -896,11 +989,14 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      requestRender();
     };
     window.addEventListener('resize', onResize);
 
     return () => {
+      isDisposed = true;
       cancelAnimationFrame(animId);
+      clearTimeout(animId);
       container.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
@@ -943,6 +1039,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     partGroupsRef.current.forEach(pg => {
       pg.visible = showComponents;
     });
+    controlsRef.current?.requestRender?.();
   }, [showComponents]);
 
   useEffect(() => {
@@ -957,6 +1054,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     }
     cam.updateProjectionMatrix();
     setZoom(Number(cam.zoom.toFixed(2)));
+    controlsRef.current.requestRender?.();
   }, [externalZoomTrigger, flippedBottom]);
 
   const handleZoom = (mode: 'in' | 'out' | 'reset') => {
@@ -971,6 +1069,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
     }
     cam.updateProjectionMatrix();
     setZoom(Number(cam.zoom.toFixed(2)));
+    controlsRef.current.requestRender?.();
   };
 
   const handleFlip = () => {
@@ -978,6 +1077,7 @@ export const PcbCanvas3DView: React.FC<PcbCanvas3DViewProps> = ({
       const next = !prev;
       if (controlsRef.current) {
         controlsRef.current.boardGroup.rotation.z = next ? Math.PI : 0;
+        controlsRef.current.requestRender?.();
       }
       return next;
     });

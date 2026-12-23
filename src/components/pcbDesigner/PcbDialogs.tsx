@@ -568,7 +568,7 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
         includePartValues: setup.includePartValues !== false,
         clearanceMm: setup.clearanceMm ?? 0.2,
         padToTraceClearanceMm: setup.padToTraceClearanceMm ?? 0.25,
-        zonalClearanceMm: setup.zonalClearanceMm ?? 0.35,
+        zonalClearanceMm: setup.zonalClearanceMm ?? 0.2,
         maskClearanceMm: setup.maskClearanceMm ?? 0.1,
       });
       setIsNewPcbPromptOpen(false);
@@ -588,12 +588,12 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
     }));
   };
 
-  const handleLayerCountChange = (count: 1 | 2 | 4 | 6) => {
+  const handleLayerCountChange = (count: 2 | 4 | 6 | 8 | 10) => {
     const baseLayers = createDefaultLayers(count);
     setDraft(prev => ({
       ...prev,
       layerCount: count,
-      boardMode: count === 1 ? 'single_layer' : prev.boardMode === 'single_layer' ? 'standard' : prev.boardMode,
+      boardMode: prev.boardMode === 'single_layer' ? 'standard' : prev.boardMode,
       layers: baseLayers.map(b => {
         const existing = prev.layers.find(l => l.id === b.id);
         return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
@@ -601,10 +601,9 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
     }));
   };
 
-  const topLayer = draft.layers.find(l => l.id === 'top')!;
-  const bottomLayer = draft.layers.find(l => l.id === 'bottom')!;
-  const inner1Layer = draft.layers.find(l => l.id === 'inner1')!;
-  const inner2Layer = draft.layers.find(l => l.id === 'inner2')!;
+  const copperLayerRows = draft.layers.filter(
+    l => l.id === 'top' || l.id === 'bottom' || l.id.startsWith('inner')
+  );
 
   return (
     <>
@@ -627,13 +626,14 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                 <label className="text-[11px] font-semibold text-slate-700">Layers:</label>
                 <select
                   value={draft.layerCount}
-                  onChange={e => handleLayerCountChange(Number(e.target.value) as 1 | 2 | 4 | 6)}
+                  onChange={e => handleLayerCountChange(Number(e.target.value) as 2 | 4 | 6 | 8 | 10)}
                   className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white"
                 >
-                  <option value={1}>1</option>
                   <option value={2}>2</option>
                   <option value={4}>4</option>
                   <option value={6}>6</option>
+                  <option value={8}>8</option>
+                  <option value={10}>10</option>
                 </select>
               </div>
 
@@ -799,26 +799,22 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                 <div className="col-span-4">Thickness:</div>
               </div>
 
-              {[
-                { label: 'Top:', layer: topLayer },
-                { label: 'Bottom:', layer: bottomLayer },
-                { label: 'Second:', layer: inner1Layer },
-                { label: 'Third:', layer: inner2Layer },
-              ].map((row, idx) => (
-                <React.Fragment key={row.layer.id}>
+              <div className="max-h-56 overflow-y-auto pr-1 space-y-1.5">
+              {copperLayerRows.map((layer, idx) => (
+                <React.Fragment key={layer.id}>
                   {idx === 2 && <div className="border-t border-slate-300 my-1" />}
                   <div className="grid grid-cols-12 items-center gap-1.5">
-                    <div className="col-span-3 text-[11px] font-semibold text-slate-700 text-right">
-                      {row.label}
+                    <div className="col-span-3 text-[11px] font-semibold text-slate-700 text-right truncate">
+                      {layer.name.replace(' Layer', '')}:
                     </div>
                     <div className="col-span-5 flex items-center gap-1 border border-slate-400 rounded px-1.5 py-1">
                       <span
                         className="w-5 h-3.5 rounded shrink-0"
-                        style={{ backgroundColor: row.layer.color }}
+                        style={{ backgroundColor: layer.color }}
                       />
                       <select
-                        value={row.layer.color}
-                        onChange={e => updateLayerProp(row.layer.id, 'color', e.target.value)}
+                        value={layer.color}
+                        onChange={e => updateLayerProp(layer.id, 'color', e.target.value)}
                         className="w-full text-[11px] bg-white focus:outline-none"
                       >
                         {LAYER_SWATCHES.map(hex => (
@@ -830,8 +826,8 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                     </div>
                     <div className="col-span-4">
                       <select
-                        value={row.layer.thickness}
-                        onChange={e => updateLayerProp(row.layer.id, 'thickness', e.target.value)}
+                        value={layer.thickness}
+                        onChange={e => updateLayerProp(layer.id, 'thickness', e.target.value)}
                         className="w-full px-1.5 py-1 border border-slate-400 rounded text-[11px] bg-white"
                       >
                         <option value="Auto">Auto</option>
@@ -843,6 +839,7 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                   </div>
                 </React.Fragment>
               ))}
+              </div>
 
               <div className="pt-3 border-t border-slate-300 flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 cursor-pointer">
@@ -923,11 +920,11 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                     step="0.05"
                     min="0.05"
                     max="5"
-                    value={draft.zonalClearanceMm ?? 0.35}
+                    value={draft.zonalClearanceMm ?? 0.2}
                     onChange={e =>
                       setDraft(prev => ({
                         ...prev,
-                        zonalClearanceMm: Math.max(0.05, Number(e.target.value) || 0.35),
+                        zonalClearanceMm: Math.max(0.05, Number(e.target.value) || 0.2),
                       }))
                     }
                     className="w-full px-2.5 py-1 border border-slate-400 rounded font-mono text-xs bg-white"

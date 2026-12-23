@@ -18,12 +18,14 @@ interface PcbDesignerModuleProps {
   libraryComponents: ElectronicComponent[];
   onExitToCompShare: () => void;
   onRequestNewComponentInCompShare: () => void;
+  onCreateCustomComponent?: (comp: ElectronicComponent) => void;
 }
 
 export const PcbDesignerModule: React.FC<PcbDesignerModuleProps> = ({
   libraryComponents,
   onExitToCompShare,
   onRequestNewComponentInCompShare,
+  onCreateCustomComponent,
 }) => {
   const [recentProjects, setRecentProjects] = useState<PcbProject[]>(() =>
     loadSavedPcbProjects()
@@ -77,6 +79,7 @@ export const PcbDesignerModule: React.FC<PcbDesignerModuleProps> = ({
           onRequestNewProject={() => setIsNewModalOpen(true)}
           onRequestOpenProject={() => setIsOpenModalOpen(true)}
           onRequestNewComponentInCompShare={onRequestNewComponentInCompShare}
+          onCreateCustomComponent={onCreateCustomComponent}
           onBackToLauncher={() => setActiveProject(null)}
           onExitToCompShare={onExitToCompShare}
         />

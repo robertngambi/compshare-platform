@@ -73,16 +73,37 @@ export const resolveSilkTextSizeMm = (sizeStr?: string): number => {
   return Math.max(0.4, Math.min(8.0, Number(mm.toFixed(3))));
 };
 
-export const createDefaultLayers = (layerCount: 1 | 2 | 4 | 6 = 4): PcbLayerConfig[] => [
-  { id: 'top', name: 'Top Layer', color: '#e11d48', thickness: 'Auto', visible: true },
-  { id: 'bottom', name: 'Bottom Layer', color: '#2563eb', thickness: 'Auto', visible: layerCount >= 2 },
-  { id: 'inner1', name: 'Second Layer', color: '#ea580c', thickness: 'Auto', visible: layerCount >= 4 },
-  { id: 'inner2', name: 'Third Layer', color: '#eab308', thickness: 'Auto', visible: layerCount >= 4 },
-  { id: 'silkTop', name: 'Top Silkscreen', color: '#facc15', thickness: 'Auto', visible: true },
-  { id: 'silkBottom', name: 'Bottom Silkscreen', color: '#84cc16', thickness: 'Auto', visible: true },
-  { id: 'maskTop', name: 'Solder Mask', color: '#15803d', thickness: 'Auto', visible: true },
-  { id: 'outline', name: 'Board Outline', color: '#0ea5e9', thickness: 'Auto', visible: true },
-];
+export const isCopperLayerId = (id: string): boolean =>
+  id === 'top' || id === 'bottom' || id.startsWith('inner');
+
+export const createDefaultLayers = (layerCount: 2 | 4 | 6 | 8 | 10 = 4): PcbLayerConfig[] => {
+  const layers: PcbLayerConfig[] = [
+    { id: 'top', name: 'Top Layer', color: '#e11d48', thickness: 'Auto', visible: true },
+    { id: 'bottom', name: 'Bottom Layer', color: '#2563eb', thickness: 'Auto', visible: true },
+  ];
+  const innerDefs: Array<{ id: PcbLayerConfig['id']; name: string; color: string; minLayers: number }> = [
+    { id: 'inner1', name: 'Inner 1', color: '#ea580c', minLayers: 4 },
+    { id: 'inner2', name: 'Inner 2', color: '#eab308', minLayers: 4 },
+    { id: 'inner3', name: 'Inner 3', color: '#16a34a', minLayers: 6 },
+    { id: 'inner4', name: 'Inner 4', color: '#0d9488', minLayers: 6 },
+    { id: 'inner5', name: 'Inner 5', color: '#7c3aed', minLayers: 8 },
+    { id: 'inner6', name: 'Inner 6', color: '#db2777', minLayers: 8 },
+    { id: 'inner7', name: 'Inner 7', color: '#0284c7', minLayers: 10 },
+    { id: 'inner8', name: 'Inner 8', color: '#65a30d', minLayers: 10 },
+  ];
+  innerDefs.forEach(def => {
+    if (layerCount >= def.minLayers) {
+      layers.push({ id: def.id, name: def.name, color: def.color, thickness: 'Auto', visible: true });
+    }
+  });
+  layers.push(
+    { id: 'silkTop', name: 'Top Silkscreen', color: '#facc15', thickness: 'Auto', visible: true },
+    { id: 'silkBottom', name: 'Bottom Silkscreen', color: '#84cc16', thickness: 'Auto', visible: true },
+    { id: 'maskTop', name: 'Solder Mask', color: '#15803d', thickness: 'Auto', visible: true },
+    { id: 'outline', name: 'Board Outline', color: '#0ea5e9', thickness: 'Auto', visible: true }
+  );
+  return layers;
+};
 
 export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   layerCount: 4,
@@ -94,7 +115,7 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   silkTextFont: 'Mogan Gothic',
   includeReferences: true,
   includePartValues: true,
-  boardMode: 'single_layer',
+  boardMode: 'standard',
   boardWidthMm: 100,
   boardHeightMm: 72,
   traceWidthMm: 0.35,
@@ -102,7 +123,7 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   traceCornerStyle: 'miter45',
   clearanceMm: 0.2,
   padToTraceClearanceMm: 0.25,
-  zonalClearanceMm: 0.35,
+  zonalClearanceMm: 0.2,
   maskClearanceMm: 0.1,
   viaDrillMm: 0.4,
   layers: createDefaultLayers(4),
@@ -299,17 +320,19 @@ export const runPcbOrSchematicChecks = (
       });
     });
 
-    // Component overlap check
+    // Pad-to-pad clearance check (allows small components to sit close as long as pads clear)
+    const minPadClearance = Math.max(0.05, project.setup.clearanceMm);
     for (let i = 0; i < project.components.length; i++) {
       for (let j = i + 1; j < project.components.length; j++) {
         const a = project.components[i];
         const b = project.components[j];
-        if (a.pcbLayer === b.pcbLayer && Math.hypot(a.pcbX - b.pcbX, a.pcbY - b.pcbY) < 3.2) {
+        const info = computePadClearanceBetween(a, b);
+        if (info.clearanceMm < minPadClearance - 1e-3) {
           seriousErrors.push({
             id: `drc-overlap-${a.instanceId}-${b.instanceId}`,
             severity: 'error',
             code: 'DRC-E03',
-            message: `Courtyard / pad collision detected between ${a.designator} and ${b.designator}.`,
+            message: `Pad-to-pad clearance violation (${Math.max(0, info.clearanceMm).toFixed(2)}mm < ${minPadClearance}mm) between ${a.designator} and ${b.designator}.`,
           });
         }
       }
@@ -699,6 +722,98 @@ export const rotateOffset = (
     x: dx * cos - dy * sin,
     y: dx * sin + dy * cos,
   };
+};
+
+export interface PadClearanceInfo {
+  clearanceMm: number;
+  pushX: number;
+  pushY: number;
+}
+
+/**
+ * Computes minimum edge-to-edge clearance between rotated world-space pads of two placed PCB components.
+ * Opposite-side SMD pads ignore each other; THT pads check against all layers.
+ * Negative clearanceMm indicates pad overlap depth.
+ */
+export const computePadClearanceBetween = (
+  a: PcbPlacedComponent,
+  b: PcbPlacedComponent
+): PadClearanceInfo => {
+  const aPads = Array.isArray(a.pads) ? a.pads : [];
+  const bPads = Array.isArray(b.pads) ? b.pads : [];
+  if (aPads.length === 0 || bPads.length === 0) {
+    return { clearanceMm: Infinity, pushX: 0, pushY: 0 };
+  }
+
+  const aRad = ((a.pcbRotation || 0) * Math.PI) / 180;
+  const aCos = Math.abs(Math.cos(aRad));
+  const aSin = Math.abs(Math.sin(aRad));
+  const bRad = ((b.pcbRotation || 0) * Math.PI) / 180;
+  const bCos = Math.abs(Math.cos(bRad));
+  const bSin = Math.abs(Math.sin(bRad));
+  const sameLayer = a.pcbLayer === b.pcbLayer;
+
+  let minGap = Infinity;
+  let bestPushX = 1;
+  let bestPushY = 0;
+
+  for (let i = 0; i < aPads.length; i++) {
+    const ap = aPads[i];
+    const ar = rotateOffset(ap.x, ap.y, a.pcbRotation || 0);
+    const ax = a.pcbX + ar.x;
+    const ay = a.pcbY + ar.y;
+    const ahw = (ap.width * aCos + ap.height * aSin) / 2;
+    const ahh = (ap.width * aSin + ap.height * aCos) / 2;
+
+    for (let j = 0; j < bPads.length; j++) {
+      const bp = bPads[j];
+      if (!sameLayer && ap.type !== 'tht' && bp.type !== 'tht') continue;
+
+      const br = rotateOffset(bp.x, bp.y, b.pcbRotation || 0);
+      const bx = b.pcbX + br.x;
+      const by = b.pcbY + br.y;
+      const bhw = (bp.width * bCos + bp.height * bSin) / 2;
+      const bhh = (bp.width * bSin + bp.height * bCos) / 2;
+
+      const dx = ax - bx;
+      const dy = ay - by;
+      const ox = ahw + bhw - Math.abs(dx);
+      const oy = ahh + bhh - Math.abs(dy);
+
+      let gap: number;
+      let px = 0;
+      let py = 0;
+
+      if (ox > 0 && oy > 0) {
+        if (ox <= oy) {
+          gap = -ox;
+          px = dx >= 0 ? 1 : -1;
+        } else {
+          gap = -oy;
+          py = dy >= 0 ? 1 : -1;
+        }
+      } else {
+        const gx = Math.max(0, -ox);
+        const gy = Math.max(0, -oy);
+        gap = Math.hypot(gx, gy);
+        if (gap > 1e-6) {
+          px = (dx >= 0 ? 1 : -1) * (gx / gap);
+          py = (dy >= 0 ? 1 : -1) * (gy / gap);
+        } else {
+          px = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 1 : -1) : 0;
+          py = Math.abs(dx) < Math.abs(dy) ? (dy >= 0 ? 1 : -1) : 0;
+        }
+      }
+
+      if (gap < minGap) {
+        minGap = gap;
+        bestPushX = px;
+        bestPushY = py;
+      }
+    }
+  }
+
+  return { clearanceMm: minGap, pushX: bestPushX, pushY: bestPushY };
 };
 
 const distPointToSegment = (

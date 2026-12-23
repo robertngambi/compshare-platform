@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Folder, Clock, ArrowUpRight } from 'lucide-react';
 import { ElectronicComponent } from '../types';
 import { deduplicateComponentsByName } from '../utils/converterEngine';
@@ -12,7 +12,7 @@ interface RecentsViewProps {
   onGoToNew: () => void;
 }
 
-export const RecentsView: React.FC<RecentsViewProps> = ({
+export const RecentsView: React.FC<RecentsViewProps> = React.memo(({
   recentComponents,
   selectedComponentId,
   onSelectComponent,
@@ -21,9 +21,14 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
 }) => {
   const [filterType, setFilterType] = useState<'all' | 'Imported' | 'Converted'>('all');
 
-  const allGrouped = deduplicateComponentsByName(recentComponents);
-  const importedGrouped = allGrouped.filter(g => g.variants.some(v => v.type === 'Imported'));
-  const convertedGrouped = allGrouped.filter(g => g.variants.some(v => v.type === 'Converted'));
+  const { allGrouped, importedGrouped, convertedGrouped } = useMemo(() => {
+    const all = deduplicateComponentsByName(recentComponents);
+    return {
+      allGrouped: all,
+      importedGrouped: all.filter(g => g.variants.some(v => v.type === 'Imported')),
+      convertedGrouped: all.filter(g => g.variants.some(v => v.type === 'Converted')),
+    };
+  }, [recentComponents]);
 
   const filtered =
     filterType === 'Imported'
@@ -161,5 +166,5 @@ export const RecentsView: React.FC<RecentsViewProps> = ({
       )}
     </div>
   );
-};
+});
 

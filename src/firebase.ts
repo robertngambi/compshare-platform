@@ -1,6 +1,7 @@
-import { initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
+  getFirestore,
   initializeFirestore,
   doc,
   getDoc,
@@ -18,12 +19,21 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 import { ElectronicComponent, UserProfile } from './types';
 
-export const app = initializeApp(firebaseConfig);
-export const db = initializeFirestore(
-  app,
-  { experimentalAutoDetectLongPolling: true },
-  firebaseConfig.firestoreDatabaseId
-);
+export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+export const db = (() => {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+})();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -92,13 +102,19 @@ export async function testConnection(): Promise<void> {
 
 testConnection();
 
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  if (val === null || typeof val !== 'object') return false;
+  const proto = Object.getPrototypeOf(val);
+  return proto === Object.prototype || proto === null;
+}
+
 function stripUndefinedDeep<T>(val: T): T {
   if (Array.isArray(val)) {
     return val.map(item => stripUndefinedDeep(item)) as unknown as T;
   }
-  if (val !== null && typeof val === 'object') {
+  if (isPlainObject(val)) {
     const out: Record<string, unknown> = {};
-    Object.entries(val as Record<string, unknown>).forEach(([k, v]) => {
+    Object.entries(val).forEach(([k, v]) => {
       if (v !== undefined) {
         out[k] = stripUndefinedDeep(v);
       }
@@ -135,8 +151,12 @@ export function buildSharedComponentPayload(
     destinationSoftware: String(comp.destinationSoftware || 'CompShare Format (.csf)').slice(0, 80),
     description: safeStr(comp.description).slice(0, 2000),
     packageType: safeStr(comp.packageType, 'SOIC-8').trim().slice(0, 100) || 'SOIC-8',
-    pins: Array.isArray(comp.pins) ? comp.pins.slice(0, 512) : [],
-    pads: Array.isArray(comp.pads) ? comp.pads.slice(0, 512) : [],
+    pins: Array.isArray(comp.pins)
+      ? comp.pins.filter(p => p && typeof p === 'object').slice(0, 512)
+      : [],
+    pads: Array.isArray(comp.pads)
+      ? comp.pads.filter(p => p && typeof p === 'object').slice(0, 512)
+      : [],
     ercVerified: Boolean(comp.ercVerified),
     updatedAt: serverTimestamp(),
   };
@@ -271,7 +291,7 @@ export async function syncComponentToCloud(comp: ElectronicComponent): Promise<v
         await deleteDoc(docRef);
         const createPayload = buildSharedComponentPayload(
           comp,
-          existingOwnerId || activeUser.uid,
+          activeUser.uid,
           activeUser.displayName || comp.ownerName || 'CompShare Engineer',
           true
         );

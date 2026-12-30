@@ -153,6 +153,17 @@ export default function App() {
           pkgUpper.startsWith('POGO-') ||
           pkgUpper.startsWith('FEM-HDR-') ||
           pkgUpper.startsWith('TBLOCK-') ||
+          pkgUpper.startsWith('MOV-') ||
+          pkgUpper.startsWith('POT-') ||
+          pkgUpper.startsWith('XTAL-') ||
+          pkgUpper.startsWith('USB-') ||
+          pkgUpper.startsWith('TOROID-') ||
+          pkgUpper.startsWith('EE') ||
+          pkgUpper.startsWith('UU') ||
+          pkgUpper.startsWith('UF') ||
+          pkgUpper.startsWith('CBGA-') ||
+          pkgUpper.startsWith('VFBGA-') ||
+          pkgUpper.startsWith('BGA-') ||
           pkgUpper === 'DO-41' ||
           pkgUpper === 'DO-41-ZENER' ||
           pkgUpper === 'DO-15' ||
@@ -167,13 +178,18 @@ export default function App() {
             : shouldRefreshPads
             ? findPackageInLibrary(pkgUpper)
             : undefined;
-        const cleanedPins =
-          isQfnOrMlf &&
-          c.pins &&
-          c.pins.length % 4 === 1 &&
-          c.pins[c.pins.length - 1]?.name === 'EP_GND'
-            ? c.pins.slice(0, c.pins.length - 1)
-            : c.pins;
+        const hasBogusSotPins =
+          (pkgUpper === 'SOT-23' || pkgUpper === 'SOT-223') &&
+          Array.isArray(c.pins) &&
+          c.pins.length > 10;
+        const cleanedPins = hasBogusSotPins
+          ? generatePinsForPackage(pkgUpper, c.name)
+          : isQfnOrMlf &&
+            c.pins &&
+            c.pins.length % 4 === 1 &&
+            c.pins[c.pins.length - 1]?.name === 'EP_GND'
+          ? c.pins.slice(0, c.pins.length - 1)
+          : c.pins;
         const normalizedFileName =
           c.fileName && c.fileName.toLowerCase().endsWith('.dpif')
             ? c.fileName.replace(/\.dpif$/i, '.pdif')
@@ -200,41 +216,16 @@ export default function App() {
             : {}),
         };
       });
-      const missingBuiltins = INITIAL_COMPONENTS.filter(
-        ic =>
-          (ic.id === 'comp_gnd_symbol' ||
-            ic.id === 'comp_cap_0805_100nf' ||
-            ic.id === 'comp_res_0805_10k' ||
-            ic.id === 'comp_xtal_3225_16mhz' ||
-            ic.id.startsWith('comp_conn_sil_') ||
-            ic.id.startsWith('comp_r_') ||
-            ic.id.startsWith('comp_c_') ||
-            ic.id.startsWith('comp_l_') ||
-            ic.id.startsWith('comp_d_') ||
-            ic.id.startsWith('comp_led_') ||
-            ic.id.startsWith('comp_to_') ||
-            ic.id.startsWith('comp_sot_') ||
-            ic.id.startsWith('comp_opto_') ||
-            ic.id.startsWith('comp_sw_') ||
-            ic.id.startsWith('comp_disp7_') ||
-            ic.id.startsWith('comp_disp188_') ||
-            ic.id.startsWith('comp_ind_molded_') ||
-            ic.id.startsWith('comp_cbb21_') ||
-            ic.id.startsWith('comp_cap_alu_') ||
-            ic.id.startsWith('comp_cap_elec_') ||
-            ic.id.startsWith('comp_cap_disk_') ||
-            ic.id.startsWith('comp_d_smd_') ||
-            ic.id.startsWith('comp_tant_') ||
-            ic.id.startsWith('comp_pogo_') ||
-            ic.id.startsWith('comp_fem_hdr_') ||
-            ic.id.startsWith('comp_zener_') ||
-            ic.id.startsWith('comp_ind_cd') ||
-            ic.id.startsWith('comp_ind_pk') ||
-            ic.id.startsWith('comp_tblock_')) &&
-          !mappedList.some(c => c.id === ic.id)
-      );
+      const existingIds = new Set(mappedList.map(c => c.id));
+      const missingBuiltins = INITIAL_COMPONENTS.filter(ic => !existingIds.has(ic.id));
       if (missingBuiltins.length > 0) {
-        return [...mappedList, ...missingBuiltins];
+        const merged = [...mappedList, ...missingBuiltins];
+        try {
+          localStorage.setItem('compshare_components', JSON.stringify(merged));
+        } catch {
+          // ignore storage quota errors
+        }
+        return merged;
       }
       return mappedList;
     } catch {
@@ -457,6 +448,8 @@ export default function App() {
           }, 2500);
         }
       }
+    }, err => {
+      console.warn('Auth state listener skipped:', err?.message || err);
     });
     return () => unsubAuth();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1053,9 +1046,6 @@ export default function App() {
           setCurrentSection('platform');
           setCurrentTab('myLibrary');
           setIsAiBotOpen(true);
-        }}
-        onCreateCustomComponent={newComp => {
-          setComponents(prev => [newComp, ...prev]);
         }}
       />
     );

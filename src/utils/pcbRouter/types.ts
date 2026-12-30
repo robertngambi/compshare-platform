@@ -50,6 +50,7 @@ export interface GhostPathResult {
   target: { x: number; y: number; netName: string; label: string } | null;
   valid: boolean;
   retriesUsed: number;
+  crossLayerNoVia?: boolean;
 }
 
 export type RouterPhase = 'IDLE' | 'PREVIEW' | 'COMMITTED_VERTEX' | 'FINISH';

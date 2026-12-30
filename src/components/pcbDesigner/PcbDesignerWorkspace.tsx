@@ -52,6 +52,7 @@ import {
   SCHEMATIC_PAGE_DIMENSIONS,
   computeBoardRatsnest,
   computePadClearanceBetween,
+  computePadStitchOffsets,
   computeSchematicWireJunctions,
   createPcbBoardInProject,
   exportCsfoProjectFile,
@@ -63,6 +64,7 @@ import {
   exportPcbStepFile,
   getNextDesignator,
   isCopperLayerId,
+  loadGlobalCustomPadPresets,
   resolveSilkFontCss,
   resolveSilkTextSizeMm,
   rotateOffset,
@@ -71,24 +73,41 @@ import {
   switchPcbBoardInProject,
 } from '../../utils/pcbProjectStorage';
 import {
+  deleteSharedSlotFromCloud,
+  subscribeSharedSlots,
+  syncSharedSlotToCloud,
+} from '../../firebase';
+import {
+  applyDelayLineMeander,
+  applyPushModeToTraces,
+  computeMultiRoutePaths,
+  computeTraceLengthMm,
+} from '../../utils/pcbTraceAdvanced';
+import {
+  deleteSchematicArchiveEntry,
+  loadSchematicArchive,
+  type SavedSchematicCircuit,
+} from '../../utils/schematicArchiveStorage';
+import {
   analyzePcbOutlines,
   buildArcSvgPathD,
   buildProjectObstaclesForZone,
   getZoneBoundaryPoints,
   makeRectPoly,
   Point2D,
+  pointInPolygon,
   polygonsToSvgPath,
   rebuild_plane,
 } from '../../utils/powerPlaneGeometry';
 import { EditSchematicDialog, EditSetupDialog, SchematicEditDraft, SpecificationsDialog } from './PcbDialogs';
 import { PcbPartLibraryModal } from './PcbPartLibraryModal';
-import { PcbComponentCreatorModal } from './PcbComponentCreatorModal';
 import {
   BoardOutlineDimensionModal,
   CustomTraceWidthModal,
   EditCreatePadModal,
   NetTieDialog,
   RuleCheckModal,
+  TextEditorDialog,
   TraceActionDialog,
   ViaStyleDialog,
   ZoneNetDialog,
@@ -138,7 +157,6 @@ interface PcbDesignerWorkspaceProps {
   onRequestNewProject: () => void;
   onRequestOpenProject: () => void;
   onRequestNewComponentInCompShare: () => void;
-  onCreateCustomComponent?: (comp: ElectronicComponent) => void;
   onBackToLauncher: () => void;
   onExitToCompShare: () => void;
 }
@@ -285,11 +303,17 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
   onRequestNewProject,
   onRequestOpenProject,
   onRequestNewComponentInCompShare,
-  onCreateCustomComponent,
   onBackToLauncher,
   onExitToCompShare,
 }) => {
-  const [isCreatorModalOpen, setIsCreatorModalOpen] = useState(false);
+  const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
+  const [textEditorState, setTextEditorState] = useState<{
+    isOpen: boolean;
+    scope: 'schematic' | 'pcb';
+    targetGraphicId?: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [activeSection, setActiveSection] = useState<ActiveSection>('schematic');
   const [activeTool, setActiveTool] = useState<DesignerTool>('select');
   const [activeLayer, setActiveLayer] = useState<PcbLayerId>('top');
@@ -360,13 +384,29 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     y: number;
     preset: PcbCustomPadPreset;
   } | null>(null);
+  const [sharedCloudSlots, setSharedCloudSlots] = useState<PcbCustomPadPreset[]>([]);
 
-  // Zone Right-Click Menu
-  const [zoneContextMenu, setZoneContextMenu] = useState<{
-    x: number;
-    y: number;
-    zoneId: string;
-  } | null>(null);
+  // Subscribe to cross-user shared THT slot presets library in Firestore
+  useEffect(() => {
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = subscribeSharedSlots(slots => {
+        setSharedCloudSlots(slots);
+        if (slots.length > 0) {
+          const local = loadGlobalCustomPadPresets();
+          const merged = new Map<string, PcbCustomPadPreset>();
+          local.forEach(p => merged.set(p.id, p));
+          slots.forEach(s => merged.set(s.id, s));
+          saveGlobalCustomPadPresets(Array.from(merged.values()));
+        }
+      });
+    } catch {
+      // Offline / uninitialized fallback uses localStorage presets
+    }
+    return () => {
+      if (unsub) unsub();
+    };
+  }, []);
 
   // Trace Click Action Dialog, Drag State & Board Outline Right-Click Dimension Modal
   const [traceActionMenu, setTraceActionMenu] = useState<{
@@ -375,6 +415,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     y: number;
   } | null>(null);
   const [movingTraceId, setMovingTraceId] = useState<string | null>(null);
+  const [selectedTraceIds, setSelectedTraceIds] = useState<string[]>([]);
+  const [delayLineTargetMm, setDelayLineTargetMm] = useState<number | null>(null);
+  const [delayLineRefTraceId, setDelayLineRefTraceId] = useState<string | null>(null);
+  const [pushModeActive, setPushModeActive] = useState(false);
+  const [multiRouteActive, setMultiRouteActive] = useState(false);
+  const [multiRouteOrigins, setMultiRouteOrigins] = useState<Array<{ x: number; y: number; netName: string }>>([]);
+  const [traceHoverCursor, setTraceHoverCursor] = useState<string | null>(null);
+  const [schematicContextMenu, setSchematicContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [isSchematicArchiveOpen, setIsSchematicArchiveOpen] = useState(false);
+  const [schematicArchiveItems, setSchematicArchiveItems] = useState<SavedSchematicCircuit[]>([]);
   const [traceDragState, setTraceDragState] = useState<{
     traceId: string;
     startSvgX: number;
@@ -382,6 +432,9 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     origPoints: Array<{ x: number; y: number }>;
     pinStartFixed: boolean;
     pinEndFixed: boolean;
+    segmentIndex?: number;
+    cornerIndex?: number;
+    isHorizSeg?: boolean;
   } | null>(null);
   const lastTraceClickRef = useRef<{
     time: number;
@@ -394,6 +447,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
   const shapePointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const [dimModalGraphicId, setDimModalGraphicId] = useState<string | null>(null);
   const [netTieEditId, setNetTieEditId] = useState<string | null>(null);
+  const [compContextMenu, setCompContextMenu] = useState<{
+    instanceId: string;
+    x: number;
+    y: number;
+  } | null>(null);
 
   // Viewport Zoom & Scroll Containers
   const [schZoom, setSchZoom] = useState(1);
@@ -413,6 +471,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
   const pcbSvgRef = useRef<SVGSVGElement | null>(null);
   const routerOverlayRef = useRef<PcbTraceRouterOverlayHandle | null>(null);
   const routerStateMachineRef = useRef<PcbRouterStateMachine>(new PcbRouterStateMachine());
+  const mouseSvgRafRef = useRef<number | null>(null);
+  const pendingMouseSvgRef = useRef<{ x: number; y: number } | null>(null);
   const pendingZoomAnchorRef = useRef<{
     scope: 'schematic' | 'pcb';
     container: HTMLDivElement;
@@ -426,10 +486,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
 
   // Interactive Pointer State (Drag, Label Drag, PowerPort Drag, Pad Drag, Graphic Drag/Resize, Shift-Pan, Marquee Selection, Drawing)
   const [dragMoveState, setDragMoveState] = useState<{
+    scope: 'schematic' | 'pcb';
     startSvgX: number;
     startSvgY: number;
-    origPositions: Array<{ id: string; x: number; y: number }>;
+    dx: number;
+    dy: number;
+    origPositions: Array<{ id: string; x: number; y: number; rot?: number }>;
   } | null>(null);
+  const dragMoveRef = useRef<typeof dragMoveState>(null);
+  dragMoveRef.current = dragMoveState;
+  const compGroupRefs = useRef<Map<string, SVGGElement>>(new Map());
+  const customPadRefs = useRef<Map<string, SVGGElement>>(new Map());
+  const viaGroupRefs = useRef<Map<string, SVGGElement>>(new Map());
   const [labelDragState, setLabelDragState] = useState<{
     instanceId: string;
     field: 'schRef' | 'schVal' | 'pcbRef' | 'pcbVal';
@@ -452,12 +520,20 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     startSvgY: number;
     origX: number;
     origY: number;
+    dx?: number;
+    dy?: number;
   } | null>(null);
+  const padDragRef = useRef<typeof padDragState>(null);
+  padDragRef.current = padDragState;
   const [viaDragState, setViaDragState] = useState<{
     startSvgX: number;
     startSvgY: number;
     origVias: Array<{ id: string; x: number; y: number }>;
+    dx?: number;
+    dy?: number;
   } | null>(null);
+  const viaDragRef = useRef<typeof viaDragState>(null);
+  viaDragRef.current = viaDragState;
   const [wireDragState, setWireDragState] = useState<{
     wireId: string;
     startSvgX: number;
@@ -466,7 +542,22 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
   } | null>(null);
   const [graphicDragState, setGraphicDragState] = useState<{
     graphicId: string;
-    mode: 'move' | 'p1' | 'p2' | 'poly_pt' | 'arc_start' | 'arc_end';
+    mode:
+      | 'move'
+      | 'p1'
+      | 'p2'
+      | 'poly_pt'
+      | 'arc_start'
+      | 'arc_end'
+      | 'edge_l'
+      | 'edge_r'
+      | 'edge_t'
+      | 'edge_b'
+      | 'corner_tl'
+      | 'corner_tr'
+      | 'corner_bl'
+      | 'corner_br'
+      | 'circle_r';
     pointIndex?: number;
     startSvgX: number;
     startSvgY: number;
@@ -509,6 +600,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     x2: number;
     y2: number;
     pts?: Array<{ x: number; y: number }>;
+    arcIndices?: number[];
     arcStep?: 'radius' | 'sweep';
     arcCx?: number;
     arcCy?: number;
@@ -551,9 +643,114 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       setSelectedTraceId(null);
       setSelectedGraphicId(null);
     }
+    if (tool === 'via' && project.setup.boardMode === 'flexible' && project.setup.layerCount === 1) {
+      flashBanner('Vias are disabled on 1-layer Flexible PCB');
+      return;
+    }
     setShapeDraft(null);
     lastPolyClickRef.current = null;
     setActiveTool(tool);
+  };
+
+  const buildPolySvgPathD = (
+    pts: Array<{ x: number; y: number }>,
+    arcIndices?: number[],
+    isClosed?: boolean
+  ): string => {
+    if (pts.length === 0) return '';
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    const arcSet = new Set(arcIndices || []);
+    const n = pts.length;
+    const trimRatio = 0.36;
+    const parts: string[] = [];
+
+    for (let i = 0; i < n; i++) {
+      const cur = pts[i];
+      const hasPrev = i > 0 || isClosed;
+      const hasNext = i < n - 1 || isClosed;
+      if (hasPrev && hasNext && arcSet.has(i)) {
+        const prev = pts[(i - 1 + n) % n];
+        const next = pts[(i + 1) % n];
+        const v1x = prev.x - cur.x;
+        const v1y = prev.y - cur.y;
+        const v2x = next.x - cur.x;
+        const v2y = next.y - cur.y;
+        const l1 = Math.hypot(v1x, v1y);
+        const l2 = Math.hypot(v2x, v2y);
+        const t = Math.min(l1, l2) * trimRatio;
+        if (l1 > 1e-4 && l2 > 1e-4 && t > 1e-4) {
+          const sx = cur.x + (v1x / l1) * t;
+          const sy = cur.y + (v1y / l1) * t;
+          const ex = cur.x + (v2x / l2) * t;
+          const ey = cur.y + (v2y / l2) * t;
+          if (i === 0) {
+            parts.push(`M ${sx} ${sy}`);
+          } else {
+            parts.push(`L ${sx} ${sy}`);
+          }
+          parts.push(`Q ${cur.x} ${cur.y} ${ex} ${ey}`);
+          continue;
+        }
+      }
+      if (i === 0) {
+        parts.push(`M ${cur.x} ${cur.y}`);
+      } else {
+        parts.push(`L ${cur.x} ${cur.y}`);
+      }
+    }
+    if (isClosed) {
+      parts.push('Z');
+    }
+    return parts.join(' ');
+  };
+
+  const applySingleLayerJumpers = (
+    setup: PcbSetupConfig,
+    traces: PcbProject['traces'],
+    vias: PcbProject['vias']
+  ): { traces: PcbProject['traces']; vias: PcbProject['vias'] } => {
+    if (setup.boardMode !== 'single_layer') {
+      const restoredTraces = traces.map(tr => {
+        if (!tr.isJumperWire && !tr.jumperRef) return tr;
+        const { isJumperWire: _jw, jumperRef: _jr, ...clean } = tr;
+        return clean;
+      });
+      const restoredVias = vias.filter(v => v.styleName !== 'Jumper Via');
+      return { traces: restoredTraces, vias: restoredVias };
+    }
+    let nextVias = [...vias];
+    let jIdx = 1;
+    // Preserve highest existing J# number
+    for (const tr of traces) {
+      if (tr.jumperRef) {
+        const m = /^J(\d+)$/i.exec(tr.jumperRef);
+        if (m) jIdx = Math.max(jIdx, Number(m[1]) + 1);
+      }
+    }
+    const ensureViaAt = (pt: { x: number; y: number }, netName: string) => {
+      const exists = nextVias.some(v => Math.hypot(v.x - pt.x, v.y - pt.y) < 0.35);
+      if (!exists) {
+        nextVias.push({
+          id: `via_jmp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          x: pt.x,
+          y: pt.y,
+          drillMm: setup.viaDrillMm || 0.4,
+          outerMm: Number(((setup.viaDrillMm || 0.4) * 2.1).toFixed(2)),
+          netName,
+          styleName: 'Jumper Via',
+        });
+      }
+    };
+    const nextTraces = traces.map(tr => {
+      if (tr.layer === 'top' && tr.points.length >= 2) {
+        const ref = tr.jumperRef || `J${jIdx++}`;
+        ensureViaAt(tr.points[0], tr.netName);
+        ensureViaAt(tr.points[tr.points.length - 1], tr.netName);
+        return { ...tr, isJumperWire: true, jumperRef: ref };
+      }
+      return tr;
+    });
+    return { traces: nextTraces, vias: nextVias };
   };
 
   const flashBanner = (msg: string) => {
@@ -561,10 +758,166 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     setTimeout(() => setStatusBanner(prev => (prev === msg ? null : prev)), 2600);
   };
 
+  // Fast reactive 3mm stitch-via reconciliation (runs only when stitch vias or stitch-enabled zones exist)
+  const STITCH_CLEARANCE_MM = 3.0;
+  const generateZoneStitchVias = (
+    proj: PcbProject,
+    zone: PcbZone,
+    outers: Point2D[][],
+    cutouts: Point2D[][],
+    nonStitchVias: PcbProject['vias']
+  ): PcbProject['vias'] => {
+    if (!zone.applyStitches || zone.isCutout) return [];
+    const pitch = Math.max(0.8, zone.stitchPitchMm || 3);
+    const viaDrill = proj.setup.viaDrillMm || 0.4;
+    const viaOuter = Number((viaDrill * 2).toFixed(2));
+    const viaRadius = viaOuter * 0.5;
+    const edgeMinClear = STITCH_CLEARANCE_MM + viaRadius;
+    const zoneBoundary = getZoneBoundaryPoints(zone);
+    if (zoneBoundary.length < 3) return [];
+    const copperLayerIds = proj.setup.layers
+      .filter(l => l.id === 'top' || l.id === 'bottom' || l.id.startsWith('inner'))
+      .map(l => l.id);
+
+    const minDistToPolyEdge = (px: number, py: number, poly: Point2D[]): number => {
+      let best = Infinity;
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const d = closestPointOnSeg({ x: px, y: py }, a, b).dist;
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
+    const padCircles: Array<{ x: number; y: number; r: number }> = [];
+    for (const c of proj.components) {
+      const rad = ((c.pcbRotation || 0) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      for (const p of c.pads || []) {
+        padCircles.push({
+          x: c.pcbX + p.x * cos - p.y * sin,
+          y: c.pcbY + p.x * sin + p.y * cos,
+          r: Math.hypot(p.width * 0.5, p.height * 0.5),
+        });
+      }
+    }
+    for (const cp of proj.customPads) {
+      padCircles.push({
+        x: cp.x,
+        y: cp.y,
+        r: Math.hypot(cp.width * 0.5, cp.height * 0.5),
+      });
+    }
+
+    const added: PcbProject['vias'] = [];
+    let rowIdx = 0;
+    for (let y = zone.y + pitch * 0.5; y < zone.y + zone.height - edgeMinClear; y += pitch) {
+      const xOffset = zone.stitchStyle === 'staggered' && rowIdx % 2 === 1 ? pitch * 0.5 : 0;
+      for (let x = zone.x + pitch * 0.5 + xOffset; x < zone.x + zone.width - edgeMinClear; x += pitch) {
+        const rx = Number(x.toFixed(2));
+        const ry = Number(y.toFixed(2));
+        if (!pointInPolygon(rx, ry, zoneBoundary)) continue;
+        if (!outers.some(poly => pointInPolygon(rx, ry, poly))) continue;
+        if (cutouts.some(hole => pointInPolygon(rx, ry, hole))) continue;
+        if (outers.some(poly => minDistToPolyEdge(rx, ry, poly) < edgeMinClear)) continue;
+        if (cutouts.some(hole => minDistToPolyEdge(rx, ry, hole) < edgeMinClear)) continue;
+
+        let blocked = false;
+        for (const pc of padCircles) {
+          if (Math.hypot(pc.x - rx, pc.y - ry) < pc.r + viaRadius + STITCH_CLEARANCE_MM) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        for (const v of nonStitchVias) {
+          if (Math.hypot(v.x - rx, v.y - ry) < viaRadius + v.outerMm * 0.5 + STITCH_CLEARANCE_MM) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+
+        for (const tr of proj.traces) {
+          const req = viaRadius + Math.max(0.1, (tr.widthMm || 0.25) * 0.5) + STITCH_CLEARANCE_MM;
+          for (let i = 0; i < tr.points.length - 1; i++) {
+            if (closestPointOnSeg({ x: rx, y: ry }, tr.points[i], tr.points[i + 1]).dist < req) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) break;
+        }
+        if (blocked) continue;
+
+        added.push({
+          id: `via_stitch_${zone.id}_${added.length}`,
+          zoneId: zone.id,
+          x: rx,
+          y: ry,
+          drillMm: viaDrill,
+          outerMm: viaOuter,
+          netName: zone.netName,
+          styleName: 'Stitch Via',
+          layers: copperLayerIds,
+          startLayer: copperLayerIds[0] || 'top',
+          endLayer: copperLayerIds[copperLayerIds.length - 1] || 'bottom',
+        });
+        if (added.length >= 220) break;
+      }
+      if (added.length >= 220) break;
+      rowIdx++;
+    }
+    return added;
+  };
+
+  const reconcileStitchVias = (next: PcbProject): PcbProject => {
+    const hasStitchZones = next.zones.some(z => z.applyStitches && !z.isCutout);
+    const hasStitchVias = next.vias.some(
+      v => v.styleName === 'Stitch Via' || v.id.startsWith('via_stitch_')
+    );
+    if (!hasStitchZones && !hasStitchVias) return next;
+    if (
+      next.components === project.components &&
+      next.traces === project.traces &&
+      next.customPads === project.customPads &&
+      next.zones === project.zones &&
+      next.graphics === project.graphics &&
+      next.setup.boardWidthMm === project.setup.boardWidthMm &&
+      next.setup.boardHeightMm === project.setup.boardHeightMm &&
+      next.setup.viaDrillMm === project.setup.viaDrillMm &&
+      next.vias === project.vias
+    ) {
+      return next;
+    }
+
+    const outlineGfx = next.graphics.filter(g => g.scope === 'pcb' && g.isBoardOutline);
+    const analysis = analyzePcbOutlines(outlineGfx);
+    const outers =
+      analysis.outerContours.length > 0
+        ? analysis.outerContours
+        : [makeRectPoly(0, 0, next.setup.boardWidthMm, next.setup.boardHeightMm)];
+    const cutouts = analysis.cutoutHoles;
+    const nonStitchVias = next.vias.filter(
+      v => v.styleName !== 'Stitch Via' && !v.id.startsWith('via_stitch_')
+    );
+    const stitchOut: PcbProject['vias'] = [];
+    for (const z of next.zones) {
+      if (z.applyStitches && !z.isCutout) {
+        stitchOut.push(...generateZoneStitchVias(next, z, outers, cutouts, nonStitchVias));
+      }
+    }
+    return { ...next, vias: [...nonStitchVias, ...stitchOut] };
+  };
+
   const commitProject = (next: PcbProject) => {
+    const reconciled = reconcileStitchVias(next);
     setUndoStack(prev => [...prev.slice(-24), project]);
     setRedoStack([]);
-    onChangeProject({ ...next, updatedAt: Date.now() });
+    onChangeProject({ ...reconciled, updatedAt: Date.now() });
   };
 
   const handleUndo = () => {
@@ -598,6 +951,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
   const lastCheckResultsRef = useRef<ReturnType<typeof runPcbOrSchematicChecks> | null>(null);
   const lastRatsnestRef = useRef<ReturnType<typeof computeBoardRatsnest>>([]);
   const lastSpatialIndexRef = useRef<CopperSpatialIndex | null>(null);
+  const lastSnapCandidatesRef = useRef<SnapCandidate[]>([]);
   const lastZonePathsRef = useRef<Map<string, string>>(new Map());
 
   // Real ERC / DRC check summary (Box 1) — paused during live drag for 60fps responsiveness
@@ -1020,6 +1374,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         if (
           requireSpecificNet &&
           isSpecificNetName(vNet) &&
+          netFilter !== 'VIA' &&
           !isSameNetName(netFilter, vNet)
         ) {
           continue;
@@ -1105,25 +1460,38 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     isDraggingAny,
   ]);
 
-  // Precomputed Pad/Via/Trace Snap Candidates with layer + net tags for fast router filtering
+  // Precomputed Pad/Via/Trace Snap Candidates with O(1) wire/pin lookup maps (paused during live drag for 60fps speed)
   const pcbSnapCandidates: SnapCandidate[] = useMemo(() => {
+    if (isDraggingAny && lastSnapCandidatesRef.current.length > 0) {
+      return lastSnapCandidatesRef.current;
+    }
+    const wireNetByPin = new Map<string, string>();
+    for (const w of project.wires) {
+      if (w.fromInstanceId && w.fromPin !== undefined) {
+        wireNetByPin.set(`${w.fromInstanceId}:${w.fromPin}`, w.netName);
+      }
+      if (w.toInstanceId && w.toPin !== undefined) {
+        wireNetByPin.set(`${w.toInstanceId}:${w.toPin}`, w.netName);
+      }
+    }
     const cands: SnapCandidate[] = [];
     for (const comp of project.components) {
+      const pinNameByNum = new Map<string, string>();
+      for (const p of comp.pins || []) {
+        pinNameByNum.set(String(p.number), p.name);
+      }
       for (const pad of comp.pads || []) {
         const rot = rotateOffset(pad.x, pad.y, comp.pcbRotation);
         const ax = comp.pcbX + rot.x;
         const ay = comp.pcbY + rot.y;
-        const matchingWire = project.wires.find(
-          w =>
-            (w.fromInstanceId === comp.instanceId && String(w.fromPin) === String(pad.number)) ||
-            (w.toInstanceId === comp.instanceId && String(w.toPin) === String(pad.number))
-        );
-        const matchingPin = (comp.pins || []).find(p => String(p.number) === String(pad.number));
+        const pinKey = String(pad.number);
+        const wireNet = wireNetByPin.get(`${comp.instanceId}:${pinKey}`);
+        const pinNet = pinNameByNum.get(pinKey);
         cands.push({
           x: ax,
           y: ay,
           kind: 'pad',
-          netName: matchingWire?.netName || matchingPin?.name || `${comp.designator}.${pad.number}`,
+          netName: wireNet || pinNet || `${comp.designator}.${pad.number}`,
           label: `${comp.designator}.${pad.number}`,
           layer: pad.type === 'tht' ? 'all' : comp.pcbLayer,
         });
@@ -1156,8 +1524,50 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         layer: 'all',
       });
     }
+    lastSnapCandidatesRef.current = cands;
     return cands;
-  }, [project.components, project.customPads, project.vias, project.wires, project.traces]);
+  }, [project.components, project.customPads, project.vias, project.wires, project.traces, isDraggingAny]);
+
+  // Fast lookup of component pads & custom pads touched by any routed trace endpoint (exposed gold, no resist)
+  const routedPadKeySet = useMemo(() => {
+    const set = new Set<string>();
+    if (project.traces.length === 0) return set;
+    const endpoints: Array<{ x: number; y: number; layer: PcbLayerId }> = [];
+    for (const tr of project.traces) {
+      if (tr.points.length === 0) continue;
+      endpoints.push({ x: tr.points[0].x, y: tr.points[0].y, layer: tr.layer });
+      if (tr.points.length > 1) {
+        const last = tr.points[tr.points.length - 1];
+        endpoints.push({ x: last.x, y: last.y, layer: tr.layer });
+      }
+    }
+    for (const comp of project.components) {
+      for (const pad of comp.pads || []) {
+        const rot = rotateOffset(pad.x, pad.y, comp.pcbRotation);
+        const ax = comp.pcbX + rot.x;
+        const ay = comp.pcbY + rot.y;
+        const tol = Math.max(0.85, Math.max(pad.width, pad.height) * 0.65);
+        for (const ep of endpoints) {
+          if (pad.type !== 'tht' && ep.layer !== comp.pcbLayer) continue;
+          if (Math.hypot(ep.x - ax, ep.y - ay) <= tol) {
+            set.add(`${comp.instanceId}:${pad.number}`);
+            break;
+          }
+        }
+      }
+    }
+    for (const cp of project.customPads) {
+      const tol = Math.max(0.85, Math.max(cp.width, cp.height) * 0.65);
+      for (const ep of endpoints) {
+        if (cp.mountType !== 'tht' && ep.layer !== cp.layer) continue;
+        if (Math.hypot(ep.x - cp.x, ep.y - cp.y) <= tol) {
+          set.add(`cp:${cp.id}`);
+          break;
+        }
+      }
+    }
+    return set;
+  }, [project.traces, project.components, project.customPads]);
 
   // Compute auto-target destination for A* weaving ghost route from current draft tail (strictly same-net + reachable layer)
   const findAutoGhostTarget = (
@@ -1387,8 +1797,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
 
     const count = project.components.length;
     const designator = getNextDesignator(libComp, project.components);
-    const col = count % 3;
-    const row = Math.floor(count / 3);
+    const col = count % 6;
+    const row = Math.floor(count / 6);
     const newItem: PcbPlacedComponent = {
       instanceId: `inst_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       componentId: libComp.id,
@@ -1396,11 +1806,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       name: libComp.name,
       packageType: libComp.packageType,
       schematicPageId: activeSchPageId,
-      schX: scope === 'schematic' ? x : 220 + col * 240,
-      schY: scope === 'schematic' ? y : 170 + row * 170,
+      schX: scope === 'schematic' ? x : 220 + (count % 3) * 240,
+      schY: scope === 'schematic' ? y : 170 + Math.floor(count / 3) * 170,
       schRotation: 0,
-      pcbX: scope === 'pcb' ? x : -28 + col * 28,
-      pcbY: scope === 'pcb' ? y : -18 + row * 22,
+      pcbX: scope === 'pcb' ? x : -15 + col * 6,
+      pcbY: scope === 'pcb' ? y : -9 + row * 5,
       pcbRotation: 0,
       pcbLayer: scope === 'pcb' && activeLayer === 'bottom' ? 'bottom' : 'top',
       showPcbValue: true,
@@ -1611,6 +2021,81 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     };
   }, [panState]);
 
+  // Global window pointer tracking with rAF throttling for instant 60fps component dragging (never drops)
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  useEffect(() => {
+    if (!dragMoveState) return;
+    let rafId: number | null = null;
+    let pendingClientX = 0;
+    let pendingClientY = 0;
+
+    const flushMove = () => {
+      rafId = null;
+      const st = dragMoveRef.current;
+      if (!st) return;
+      const svg = st.scope === 'schematic' ? schSvgRef.current : pcbSvgRef.current;
+      if (!svg) return;
+      const pt = svgPointFromEvent(svg, pendingClientX, pendingClientY);
+      const rawDx = pt.x - st.startSvgX;
+      const rawDy = pt.y - st.startSvgY;
+      st.dx = rawDx;
+      st.dy = rawDy;
+      for (const orig of st.origPositions) {
+        const el = compGroupRefs.current.get(`${st.scope}:${orig.id}`);
+        if (el) {
+          const nx = st.scope === 'schematic' ? snapSch(orig.x + rawDx) : snapPcb(orig.x + rawDx);
+          const ny = st.scope === 'schematic' ? snapSch(orig.y + rawDy) : snapPcb(orig.y + rawDy);
+          el.setAttribute('transform', `translate(${nx}, ${ny}) rotate(${orig.rot ?? 0})`);
+        }
+      }
+    };
+
+    const onWinMove = (e: PointerEvent) => {
+      pendingClientX = e.clientX;
+      pendingClientY = e.clientY;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushMove);
+      }
+    };
+
+    const onWinUp = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      const st = dragMoveRef.current;
+      if (!st) return;
+      setDragMoveState(null);
+      if (Math.abs(st.dx) < 0.001 && Math.abs(st.dy) < 0.001) return;
+      if (st.scope === 'pcb') {
+        const movedIds = st.origPositions.map(o => o.id);
+        finalizePcbMove(movedIds, st.dx, st.dy, st.origPositions);
+      } else {
+        const cur = projectRef.current;
+        commitProject({
+          ...cur,
+          components: cur.components.map(c => {
+            const orig = st.origPositions.find(o => o.id === c.instanceId);
+            if (!orig) return c;
+            return { ...c, schX: snapSch(orig.x + st.dx), schY: snapSch(orig.y + st.dy) };
+          }),
+        });
+      }
+    };
+
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onWinMove);
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(dragMoveState)]);
+
   // Global Keyboard Shortcuts: R (Rotate), M (Move), Enter (AI Complete Trace), Ctrl +/-/0 (Canvas Zoom), Escape (Release/Cancel), Delete
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1635,7 +2120,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         const rm = routerStateMachineRef.current;
         const enterRes = rm.tryCommitGhost(copperSpatialIndex, {
           traceWidthMm: project.setup.traceWidthMm,
-          clearanceMm: project.setup.clearanceMm || 0.2,
+          clearanceMm: project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2,
           cornerStyle: project.setup.traceCornerStyle || 'miter45',
         });
         if (!enterRes.valid) {
@@ -1682,7 +2167,15 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         });
         flashBanner(`Trace corner style: ${label}`);
       } else if (e.key === 'm' || e.key === 'M') {
-        if (selectedIds.length > 0) {
+        if (activeTool === 'poly' && shapeDraft?.pts && shapeDraft.pts.length >= 2) {
+          e.preventDefault();
+          const lastIdx = shapeDraft.pts.length - 1;
+          const prevArcs = shapeDraft.arcIndices || [];
+          const has = prevArcs.includes(lastIdx);
+          const nextArcs = has ? prevArcs.filter(i => i !== lastIdx) : [...prevArcs, lastIdx];
+          setShapeDraft({ ...shapeDraft, arcIndices: nextArcs });
+          flashBanner(has ? `Straight corner at point ${lastIdx + 1}` : `Rounded arch corner applied at point ${lastIdx + 1} (M)`);
+        } else if (selectedIds.length > 0) {
           setMoveModeActive(prev => !prev);
           flashBanner('Move mode: drag selected component(s) to relocate');
         }
@@ -1702,6 +2195,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         setMovingTraceId(null);
         setTraceDragState(null);
         setTraceActionMenu(null);
+        setCompContextMenu(null);
         setDimModalGraphicId(null);
         setNetTieEditId(null);
         setSelectedWireId(null);
@@ -1711,7 +2205,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         setActiveTool('select');
         setOpenMenu(null);
         setOpenPadBaseKind(null);
-        setZoneContextMenu(null);
+        setEditingZoneId(null);
+        setTextEditorState(null);
         setPadPresetContextMenu(null);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         handleDeleteSelected();
@@ -1735,60 +2230,57 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     };
   };
 
-  // Gentle auto-clearance + trace endpoint update when moving PCB components
-  const finalizePcbMove = (movedIds: string[]) => {
+  // Instant drop with trace endpoint sync (no push-away clearance so components place tightly & fast)
+  const finalizePcbMove = (
+    movedIds: string[],
+    dx = 0,
+    dy = 0,
+    origPositions?: Array<{ id: string; x: number; y: number }>
+  ) => {
     const idSet = new Set(movedIds);
-    const movedComps = project.components.filter(c => idSet.has(c.instanceId));
+    const cur = projectRef.current;
+    const movedComps = cur.components.filter(c => idSet.has(c.instanceId));
     if (movedComps.length === 0) return;
 
-    // Enforce pad-to-pad clearance rule only, allowing small components to sit closely beside each other
-    const requiredClearance = Math.max(0.05, project.setup.clearanceMm);
-    const adjustedComponents = project.components.map(c => {
+    const adjustedComponents = cur.components.map(c => {
       if (!idSet.has(c.instanceId)) return c;
-      let cx = snapPcb(c.pcbX);
-      let cy = snapPcb(c.pcbY);
-      for (let pass = 0; pass < 3; pass++) {
-        let adjusted = false;
-        const candidate: PcbPlacedComponent = { ...c, pcbX: cx, pcbY: cy };
-        project.components.forEach(other => {
-          if (other.instanceId === c.instanceId || idSet.has(other.instanceId)) return;
-          const info = computePadClearanceBetween({ ...candidate, pcbX: cx, pcbY: cy }, other);
-          if (info.clearanceMm < requiredClearance) {
-            const push = requiredClearance - info.clearanceMm + 0.01;
-            cx += info.pushX * push;
-            cy += info.pushY * push;
-            adjusted = true;
-          }
-        });
-        if (!adjusted) break;
-      }
+      const orig = origPositions?.find(o => o.id === c.instanceId);
+      const cx = orig ? snapPcb(orig.x + dx) : snapPcb(c.pcbX);
+      const cy = orig ? snapPcb(orig.y + dy) : snapPcb(c.pcbY);
       return { ...c, pcbX: Number(cx.toFixed(3)), pcbY: Number(cy.toFixed(3)) };
     });
 
+    const adjustedById = new Map(adjustedComponents.map(ac => [ac.instanceId, ac]));
     // Update attached trace endpoints cleanly if within tolerance of any moved pad
-    const updatedTraces = project.traces.map(tr => {
+    const updatedTraces = cur.traces.map(tr => {
       if (tr.points.length < 2) return tr;
       const pts = [...tr.points];
+      let touched = false;
       movedComps.forEach(mc => {
+        const newComp = adjustedById.get(mc.instanceId);
+        if (!newComp) return;
         mc.pads.forEach(pad => {
           const rot = rotateOffset(pad.x, pad.y, mc.pcbRotation);
-          const newComp = adjustedComponents.find(ac => ac.instanceId === mc.instanceId)!;
+          const oldX = mc.pcbX + rot.x;
+          const oldY = mc.pcbY + rot.y;
           const newX = newComp.pcbX + rot.x;
           const newY = newComp.pcbY + rot.y;
-          if (Math.hypot(pts[0].x - newX, pts[0].y - newY) < 6) {
+          if (Math.hypot(pts[0].x - oldX, pts[0].y - oldY) < 1.2) {
             pts[0] = { x: newX, y: newY };
+            touched = true;
           }
           const lastIdx = pts.length - 1;
-          if (Math.hypot(pts[lastIdx].x - newX, pts[lastIdx].y - newY) < 6) {
+          if (Math.hypot(pts[lastIdx].x - oldX, pts[lastIdx].y - oldY) < 1.2) {
             pts[lastIdx] = { x: newX, y: newY };
+            touched = true;
           }
         });
       });
-      return { ...tr, points: pts };
+      return touched ? { ...tr, points: pts } : tr;
     });
 
     commitProject({
-      ...project,
+      ...cur,
       components: adjustedComponents,
       traces: updatedTraces,
     });
@@ -1823,13 +2315,61 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       }
       setWirePoints([]);
       setWireStartPin(null);
+      if (activeTool === 'poly' && shapeDraft?.pts && shapeDraft.pts.length >= 2) {
+        const finalPts = shapeDraft.pts;
+        const newId = `gfx_${Date.now()}`;
+        commitProject({
+          ...project,
+          graphics: [
+            ...project.graphics,
+            {
+              id: newId,
+              scope: 'schematic',
+              schematicPageId: activeSchPageId,
+              kind: 'poly',
+              layer: 'outline',
+              x1: finalPts[0].x,
+              y1: finalPts[0].y,
+              x2: finalPts[finalPts.length - 1].x,
+              y2: finalPts[finalPts.length - 1].y,
+              points: finalPts,
+              polyArcIndices: shapeDraft.arcIndices,
+              isClosed: false,
+            },
+          ],
+        });
+        setSelectedGraphicId(newId);
+      }
+      const wasCarryingOrActive =
+        wirePoints.length > 0 ||
+        Boolean(shapeDraft) ||
+        Boolean(carriedComponent) ||
+        Boolean(pendingPadPreset) ||
+        Boolean(dragMoveState) ||
+        Boolean(labelDragState) ||
+        Boolean(powerPortDragState) ||
+        Boolean(wireDragState) ||
+        Boolean(graphicDragState) ||
+        activeTool === 'place_component' ||
+        activeTool === 'vcc' ||
+        activeTool === 'gnd' ||
+        activeTool === 'net_tie';
       setShapeDraft(null);
       lastPolyClickRef.current = null;
       shapePointerDownPosRef.current = null;
       setCarriedComponent(null);
       setPendingPadPreset(null);
+      setDragMoveState(null);
       setLabelDragState(null);
       setPowerPortDragState(null);
+      setWireDragState(null);
+      setGraphicDragState(null);
+      // Open Schematic Right-Click Menu ONLY when cursor is NOT carrying/dragging anything
+      if (!wasCarryingOrActive) {
+        setSchematicContextMenu({ x: e.clientX, y: e.clientY });
+      } else {
+        setSchematicContextMenu(null);
+      }
       // Keep sticky tools (wire, pin_wire, etc.) active until Normal/Select is clicked
       return;
     }
@@ -1895,25 +2435,41 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       return;
     }
 
-    if (activeTool === 'text' || activeTool === 'dimension') {
-      commitProject({
-        ...project,
-        graphics: [
-          ...project.graphics,
-          {
-            id: `gfx_${Date.now()}`,
-            scope: 'schematic',
-            schematicPageId: activeSchPageId,
-            kind: activeTool,
-            layer: 'silkTop',
-            x1: sx,
-            y1: sy,
-            x2: sx + 80,
-            y2: sy,
-            text: activeTool === 'text' ? `Note ${project.graphics.length + 1}` : `${project.setup.boardWidthMm}mm`,
-          },
-        ],
-      });
+    if (activeTool === 'text') {
+      setTextEditorState({ isOpen: true, scope: 'schematic', x: sx, y: sy });
+      return;
+    }
+    if (activeTool === 'dimension') {
+      if (!shapeDraft) {
+        shapePointerDownPosRef.current = { x: sx, y: sy };
+        setShapeDraft({ x1: sx, y1: sy, x2: sx, y2: sy });
+      } else {
+        const lenPx = Math.hypot(sx - shapeDraft.x1, sy - shapeDraft.y1);
+        if (lenPx > 4) {
+          const newId = `gfx_${Date.now()}`;
+          commitProject({
+            ...project,
+            graphics: [
+              ...project.graphics,
+              {
+                id: newId,
+                scope: 'schematic',
+                schematicPageId: activeSchPageId,
+                kind: 'dimension',
+                layer: 'silkTop',
+                x1: shapeDraft.x1,
+                y1: shapeDraft.y1,
+                x2: sx,
+                y2: sy,
+                text: `${(lenPx / 10).toFixed(1)}mm`,
+              },
+            ],
+          });
+          setSelectedGraphicId(newId);
+        }
+        setShapeDraft(null);
+        shapePointerDownPosRef.current = null;
+      }
       return;
     }
 
@@ -1931,13 +2487,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         const origin = pts.length > 0 ? pts[pts.length - 1] : undefined;
         const cPt = getConstructPoint(pt, 'schematic', origin, pts);
         const prev = lastPolyClickRef.current;
+        const isClosingToStart =
+          pts.length >= 3 && Math.hypot(cPt.x - pts[0].x, cPt.y - pts[0].y) < 12;
         const isDbl =
           e.detail >= 2 ||
           (prev !== null && now - prev.time < 420 && Math.hypot(cPt.x - prev.x, cPt.y - prev.y) < 12);
 
-        if (isDbl && pts.length >= 2) {
+        if ((isClosingToStart || isDbl) && pts.length >= 2) {
           const tail = pts[pts.length - 1];
-          const finalPts = Math.hypot(cPt.x - tail.x, cPt.y - tail.y) < 1 ? pts : [...pts, cPt];
+          const finalPts =
+            isClosingToStart || Math.hypot(cPt.x - tail.x, cPt.y - tail.y) < 1
+              ? pts
+              : [...pts, cPt];
           const newId = `gfx_${now}`;
           commitProject({
             ...project,
@@ -1954,12 +2515,15 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                 x2: finalPts[finalPts.length - 1].x,
                 y2: finalPts[finalPts.length - 1].y,
                 points: finalPts,
+                polyArcIndices: shapeDraft?.arcIndices,
+                isClosed: isClosingToStart,
               },
             ],
           });
           setSelectedGraphicId(newId);
           setShapeDraft(null);
           lastPolyClickRef.current = null;
+          if (isClosingToStart) flashBanner('Closed polyline shape created');
         } else {
           lastPolyClickRef.current = { time: now, x: cPt.x, y: cPt.y };
           setShapeDraft({
@@ -1968,6 +2532,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             x2: cPt.x,
             y2: cPt.y,
             pts: [...pts, cPt],
+            arcIndices: shapeDraft?.arcIndices,
           });
         }
         return;
@@ -2202,20 +2767,45 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     if (e.button === 2) {
       e.preventDefault();
       if (tracePoints.length >= 2) {
+        const draftTr = {
+          id: `tr_${Date.now()}`,
+          netName: activeTraceNet || 'NET',
+          layer: activeLayer,
+          widthMm: project.setup.traceWidthMm,
+          cornerStyle: project.setup.traceCornerStyle || 'miter45',
+          points: tracePoints,
+        };
+        const res = applySingleLayerJumpers(
+          project.setup,
+          [...project.traces, draftTr],
+          project.vias
+        );
+        commitProject({ ...project, traces: res.traces, vias: res.vias });
+      }
+      if (activeTool === 'poly' && shapeDraft?.pts && shapeDraft.pts.length >= 2) {
+        const finalPts = shapeDraft.pts;
+        const newId = `gfx_${Date.now()}`;
         commitProject({
           ...project,
-          traces: [
-            ...project.traces,
+          graphics: [
+            ...project.graphics,
             {
-              id: `tr_${Date.now()}`,
-              netName: activeTraceNet || 'NET',
-              layer: activeLayer,
-              widthMm: project.setup.traceWidthMm,
-              cornerStyle: project.setup.traceCornerStyle || 'miter45',
-              points: tracePoints,
+              id: newId,
+              scope: 'pcb',
+              kind: 'poly',
+              layer: pcbBorderMode ? 'outline' : activeLayer,
+              isBoardOutline: pcbBorderMode,
+              x1: finalPts[0].x,
+              y1: finalPts[0].y,
+              x2: finalPts[finalPts.length - 1].x,
+              y2: finalPts[finalPts.length - 1].y,
+              points: finalPts,
+              polyArcIndices: shapeDraft.arcIndices,
+              isClosed: false,
             },
           ],
         });
+        setSelectedGraphicId(newId);
       }
       routerStateMachineRef.current.resetToIdle();
       routerOverlayRef.current?.pushSnapshot(null);
@@ -2223,12 +2813,14 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       setActiveTraceNet(null);
       lastTraceClickRef.current = null;
       setShapeDraft(null);
+      lastPolyClickRef.current = null;
       setPendingPadPreset(null);
       setCarriedComponent(null);
       setLabelDragState(null);
       setMovingTraceId(null);
       setTraceDragState(null);
       setTraceActionMenu(null);
+      setCompContextMenu(null);
       // Sticky tool mode: keep activeTool (trace, via, pcbBorderMode, zoneDrawTarget) active until Normal/Select is clicked
       return;
     }
@@ -2236,6 +2828,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     if (e.button !== 0) return;
 
     if (traceActionMenu) setTraceActionMenu(null);
+    if (compContextMenu) setCompContextMenu(null);
 
     if (e.shiftKey && pcbScrollRef.current) {
       setPanState({
@@ -2288,6 +2881,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         layer: pendingPadPreset.mountType === 'tht' ? 'top' : activeLayer,
         label: pendingPadPreset.name,
         baseKind: pendingPadPreset.baseKind,
+        addStitches: pendingPadPreset.addStitches,
+        stitchCount: pendingPadPreset.stitchCount,
       };
       commitProject({
         ...project,
@@ -2298,6 +2893,10 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     }
 
     if (activeTool === 'via') {
+      if (project.setup.boardMode === 'flexible' && project.setup.layerCount === 1) {
+        flashBanner('Vias are not available in 1-layer Flexible PCB mode');
+        return;
+      }
       const newVia = {
         id: `via_${Date.now()}`,
         x: px,
@@ -2313,24 +2912,40 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       return;
     }
 
-    if (activeTool === 'text' || activeTool === 'dimension') {
-      commitProject({
-        ...project,
-        graphics: [
-          ...project.graphics,
-          {
-            id: `gfx_${Date.now()}`,
-            scope: 'pcb',
-            kind: activeTool,
-            layer: 'silkTop',
-            x1: px,
-            y1: py,
-            x2: px + 14,
-            y2: py,
-            text: activeTool === 'text' ? `${project.name}` : `${project.setup.boardWidthMm}mm`,
-          },
-        ],
-      });
+    if (activeTool === 'text') {
+      setTextEditorState({ isOpen: true, scope: 'pcb', x: px, y: py });
+      return;
+    }
+    if (activeTool === 'dimension') {
+      if (!shapeDraft) {
+        shapePointerDownPosRef.current = { x: px, y: py };
+        setShapeDraft({ x1: px, y1: py, x2: px, y2: py });
+      } else {
+        const lenMm = Math.hypot(px - shapeDraft.x1, py - shapeDraft.y1);
+        if (lenMm > 0.5) {
+          const newId = `gfx_${Date.now()}`;
+          commitProject({
+            ...project,
+            graphics: [
+              ...project.graphics,
+              {
+                id: newId,
+                scope: 'pcb',
+                kind: 'dimension',
+                layer: 'silkTop',
+                x1: shapeDraft.x1,
+                y1: shapeDraft.y1,
+                x2: px,
+                y2: py,
+                text: `${lenMm.toFixed(1)}mm`,
+              },
+            ],
+          });
+          setSelectedGraphicId(newId);
+        }
+        setShapeDraft(null);
+        shapePointerDownPosRef.current = null;
+      }
       return;
     }
 
@@ -2348,13 +2963,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         const origin = pts.length > 0 ? pts[pts.length - 1] : undefined;
         const cPt = getConstructPoint(pt, 'pcb', origin, pts);
         const prev = lastPolyClickRef.current;
+        const isClosingToStart =
+          pts.length >= 3 && Math.hypot(cPt.x - pts[0].x, cPt.y - pts[0].y) < Math.max(0.8, 1.4 / Math.max(0.4, pcbZoom));
         const isDbl =
           e.detail >= 2 ||
           (prev !== null && now - prev.time < 420 && Math.hypot(cPt.x - prev.x, cPt.y - prev.y) < 1.5);
 
-        if (isDbl && pts.length >= 2) {
+        if ((isClosingToStart || isDbl) && pts.length >= 2) {
           const tail = pts[pts.length - 1];
-          const finalPts = Math.hypot(cPt.x - tail.x, cPt.y - tail.y) < 0.08 ? pts : [...pts, cPt];
+          const finalPts =
+            isClosingToStart || Math.hypot(cPt.x - tail.x, cPt.y - tail.y) < 0.08
+              ? pts
+              : [...pts, cPt];
           if (zoneDrawTarget && finalPts.length >= 3) {
             const xs = finalPts.map(p => p.x);
             const ys = finalPts.map(p => p.y);
@@ -2383,10 +3003,13 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   x2: finalPts[finalPts.length - 1].x,
                   y2: finalPts[finalPts.length - 1].y,
                   points: finalPts,
+                  polyArcIndices: shapeDraft?.arcIndices,
+                  isClosed: isClosingToStart,
                 },
               ],
             });
             setSelectedGraphicId(newId);
+            if (isClosingToStart) flashBanner('Closed polyline shape created');
           }
           setShapeDraft(null);
           lastPolyClickRef.current = null;
@@ -2398,6 +3021,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             x2: cPt.x,
             y2: cPt.y,
             pts: [...pts, cPt],
+            arcIndices: shapeDraft?.arcIndices,
           });
         }
         return;
@@ -2576,7 +3200,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
           netName: viaNet,
         };
         const cornerStyle = project.setup.traceCornerStyle || 'miter45';
-        const traceClear = project.setup.clearanceMm || 0.2;
+        const traceClear = project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2;
 
         if (prevClick?.committedTraceId) {
           commitProject({
@@ -2685,7 +3309,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         spatialIndex: copperSpatialIndex,
         options: {
           traceWidthMm: project.setup.traceWidthMm,
-          clearanceMm: project.setup.clearanceMm || 0.2,
+          clearanceMm: project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2,
           cornerStyle: project.setup.traceCornerStyle || 'miter45',
         },
       });
@@ -2723,19 +3347,28 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             ? activeTraceNet
             : commitRes.finishedToSnap.netName;
         const trId = `tr_${now}`;
+        const traceClearMm = project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2;
+        const finalPoints =
+          delayLineTargetMm && delayLineTargetMm > 0
+            ? applyDelayLineMeander(commitRes.points, delayLineTargetMm, project.setup.traceWidthMm, traceClearMm)
+            : commitRes.points;
+        const newTraceObj = {
+          id: trId,
+          netName: netLabel || 'NET',
+          layer: activeLayer,
+          widthMm: project.setup.traceWidthMm,
+          cornerStyle: project.setup.traceCornerStyle || 'miter45',
+          points: finalPoints,
+        };
+        const baseExisting = pushModeActive
+          ? applyPushModeToTraces(newTraceObj, project.traces, traceClearMm, isPointAnchoredToPin)
+          : project.traces;
+        const rawTraces = [...baseExisting, newTraceObj];
+        const jRes = applySingleLayerJumpers(project.setup, rawTraces, project.vias);
         commitProject({
           ...project,
-          traces: [
-            ...project.traces,
-            {
-              id: trId,
-              netName: netLabel || 'NET',
-              layer: activeLayer,
-              widthMm: project.setup.traceWidthMm,
-              cornerStyle: project.setup.traceCornerStyle || 'miter45',
-              points: commitRes.points,
-            },
-          ],
+          traces: jRes.traces,
+          vias: jRes.vias,
         });
         rm.resetToIdle();
         routerOverlayRef.current?.pushSnapshot(null);
@@ -2748,7 +3381,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
           committedTraceId: trId,
           netName: netLabel || 'NET',
         };
-        flashBanner(`Routed ${netLabel || 'track'} to ${commitRes.finishedToSnap.label}`);
+        flashBanner(
+          project.setup.boardMode === 'single_layer' && activeLayer === 'top'
+            ? `Converted top trace to bare jump wire (${jRes.traces.find(t => t.id === trId)?.jumperRef || 'J1'})`
+            : `Routed ${netLabel || 'track'} to ${commitRes.finishedToSnap.label}`
+        );
       } else {
         setTracePoints(commitRes.points);
         const endPt = commitRes.points[commitRes.points.length - 1];
@@ -2822,7 +3459,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         spatialIndex: copperSpatialIndex,
         options: {
           traceWidthMm: project.setup.traceWidthMm,
-          clearanceMm: project.setup.clearanceMm || 0.2,
+          clearanceMm: project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2,
           cornerStyle: project.setup.traceCornerStyle || 'miter45',
         },
       });
@@ -2831,7 +3468,31 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     }
 
     const pt = svgPointFromEvent(svg, e.clientX, e.clientY);
-    setMouseSvgPos(pt);
+    const needsCursorPreview =
+      wirePoints.length > 0 ||
+      Boolean(shapeDraft) ||
+      Boolean(carriedComponent) ||
+      Boolean(pendingPadPreset) ||
+      activeTool === 'wire' ||
+      activeTool === 'pin_wire' ||
+      activeTool === 'vcc' ||
+      activeTool === 'gnd' ||
+      activeTool === 'net_tie' ||
+      activeTool === 'via' ||
+      activeTool === 'place_component' ||
+      activeTool === 'place_custom_pad' ||
+      (multiRouteActive && multiRouteOrigins.length > 0);
+    if (needsCursorPreview) {
+      pendingMouseSvgRef.current = pt;
+      if (mouseSvgRafRef.current === null) {
+        mouseSvgRafRef.current = requestAnimationFrame(() => {
+          mouseSvgRafRef.current = null;
+          if (pendingMouseSvgRef.current) {
+            setMouseSvgPos(pendingMouseSvgRef.current);
+          }
+        });
+      }
+    }
 
     if (labelDragState) {
       const localDelta = rotateOffset(
@@ -2893,47 +3554,40 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     }
 
     if (dragMoveState) {
-      const dx = pt.x - dragMoveState.startSvgX;
-      const dy = pt.y - dragMoveState.startSvgY;
-      onChangeProject({
-        ...project,
-        components: project.components.map(c => {
-          const orig = dragMoveState.origPositions.find(o => o.id === c.instanceId);
-          if (!orig) return c;
-          return scope === 'schematic'
-            ? { ...c, schX: snapSch(orig.x + dx), schY: snapSch(orig.y + dy) }
-            : { ...c, pcbX: snapPcb(orig.x + dx), pcbY: snapPcb(orig.y + dy) };
-        }),
-      });
+      // Handled by global window rAF listener for zero-lag 60fps dragging
       return;
     }
 
     if (padDragState && scope === 'pcb') {
       const dx = pt.x - padDragState.startSvgX;
       const dy = pt.y - padDragState.startSvgY;
-      onChangeProject({
-        ...project,
-        customPads: project.customPads.map(cp =>
-          cp.id === padDragState.padId
-            ? { ...cp, x: snapPcb(padDragState.origX + dx), y: snapPcb(padDragState.origY + dy) }
-            : cp
-        ),
-      });
+      if (padDragRef.current) {
+        padDragRef.current.dx = dx;
+        padDragRef.current.dy = dy;
+      }
+      const el = customPadRefs.current.get(padDragState.padId);
+      if (el) {
+        el.setAttribute(
+          'transform',
+          `translate(${snapPcb(padDragState.origX + dx)}, ${snapPcb(padDragState.origY + dy)})`
+        );
+      }
       return;
     }
 
     if (viaDragState && scope === 'pcb') {
       const dx = pt.x - viaDragState.startSvgX;
       const dy = pt.y - viaDragState.startSvgY;
-      onChangeProject({
-        ...project,
-        vias: project.vias.map(v => {
-          const orig = viaDragState.origVias.find(ov => ov.id === v.id);
-          return orig
-            ? { ...v, x: snapPcb(orig.x + dx), y: snapPcb(orig.y + dy) }
-            : v;
-        }),
-      });
+      if (viaDragRef.current) {
+        viaDragRef.current.dx = dx;
+        viaDragRef.current.dy = dy;
+      }
+      for (const ov of viaDragState.origVias) {
+        const el = viaGroupRefs.current.get(ov.id);
+        if (el) {
+          el.setAttribute('transform', `translate(${snapPcb(ov.x + dx)}, ${snapPcb(ov.y + dy)})`);
+        }
+      }
       return;
     }
 
@@ -2941,10 +3595,27 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       const dx = snapPcb(pt.x - traceDragState.startSvgX);
       const dy = snapPcb(pt.y - traceDragState.startSvgY);
       const orig = traceDragState.origPoints;
-      const { pinStartFixed, pinEndFixed } = traceDragState;
+      const { pinStartFixed, pinEndFixed, segmentIndex, cornerIndex, isHorizSeg } = traceDragState;
       let adjustedPts: Array<{ x: number; y: number }>;
 
-      if (orig.length === 2 && (pinStartFixed || pinEndFixed)) {
+      if (typeof cornerIndex === 'number' && cornerIndex > 0 && cornerIndex < orig.length - 1) {
+        adjustedPts = orig.map((op, idx) =>
+          idx === cornerIndex
+            ? { x: Number((op.x + dx).toFixed(3)), y: Number((op.y + dy).toFixed(3)) }
+            : op
+        );
+      } else if (typeof segmentIndex === 'number' && segmentIndex >= 0 && segmentIndex < orig.length - 1) {
+        adjustedPts = orig.map((op, idx) => {
+          const isStart = idx === segmentIndex;
+          const isEnd = idx === segmentIndex + 1;
+          if (!isStart && !isEnd) return op;
+          if (idx === 0 && pinStartFixed) return op;
+          if (idx === orig.length - 1 && pinEndFixed) return op;
+          return isHorizSeg
+            ? { x: op.x, y: Number((op.y + dy).toFixed(3)) }
+            : { x: Number((op.x + dx).toFixed(3)), y: op.y };
+        });
+      } else if (orig.length === 2 && (pinStartFixed || pinEndFixed)) {
         const p0 = orig[0];
         const p1 = orig[1];
         if (pinStartFixed && pinEndFixed) {
@@ -3040,6 +3711,45 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               ? { ...g, x1: pxOnArc, y1: pyOnArc, arcStartAngle: a }
               : { ...g, x2: pxOnArc, y2: pyOnArc, arcEndAngle: a };
           }
+          if (graphicDragState.mode === 'circle_r') {
+            const newR = Math.max(scope === 'pcb' ? 0.3 : 3, Math.hypot(pt.x - g.x1, pt.y - g.y1));
+            const ang = Math.atan2(pt.y - g.y1, pt.x - g.x1);
+            return {
+              ...g,
+              x2: Number((g.x1 + Math.cos(ang) * newR).toFixed(3)),
+              y2: Number((g.y1 + Math.sin(ang) * newR).toFixed(3)),
+            };
+          }
+          if (
+            graphicDragState.mode === 'edge_l' ||
+            graphicDragState.mode === 'edge_r' ||
+            graphicDragState.mode === 'edge_t' ||
+            graphicDragState.mode === 'edge_b' ||
+            graphicDragState.mode === 'corner_tl' ||
+            graphicDragState.mode === 'corner_tr' ||
+            graphicDragState.mode === 'corner_bl' ||
+            graphicDragState.mode === 'corner_br'
+          ) {
+            let minX = Math.min(graphicDragState.origX1, graphicDragState.origX2);
+            let maxX = Math.max(graphicDragState.origX1, graphicDragState.origX2);
+            let minY = Math.min(graphicDragState.origY1, graphicDragState.origY2);
+            let maxY = Math.max(graphicDragState.origY1, graphicDragState.origY2);
+            const minSize = scope === 'pcb' ? 0.5 : 6;
+            const m = graphicDragState.mode;
+            if (m === 'edge_l' || m === 'corner_tl' || m === 'corner_bl') {
+              minX = Math.min(maxX - minSize, snapFn(minX + dx));
+            }
+            if (m === 'edge_r' || m === 'corner_tr' || m === 'corner_br') {
+              maxX = Math.max(minX + minSize, snapFn(maxX + dx));
+            }
+            if (m === 'edge_t' || m === 'corner_tl' || m === 'corner_tr') {
+              minY = Math.min(maxY - minSize, snapFn(minY + dy));
+            }
+            if (m === 'edge_b' || m === 'corner_bl' || m === 'corner_br') {
+              maxY = Math.max(minY + minSize, snapFn(maxY + dy));
+            }
+            return { ...g, x1: minX, y1: minY, x2: maxX, y2: maxY };
+          }
           if (graphicDragState.mode === 'p1') {
             return {
               ...g,
@@ -3133,23 +3843,40 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     }
 
     if (dragMoveState) {
-      const movedIds = dragMoveState.origPositions.map(o => o.id);
-      setDragMoveState(null);
-      if (scope === 'pcb') {
-        finalizePcbMove(movedIds);
-      }
+      // Finalized cleanly by global window pointerup listener
       return;
     }
 
     if (padDragState) {
+      const dx = padDragRef.current?.dx ?? 0;
+      const dy = padDragRef.current?.dy ?? 0;
       setPadDragState(null);
-      commitProject(project);
+      if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+        commitProject({
+          ...project,
+          customPads: project.customPads.map(cp =>
+            cp.id === padDragState.padId
+              ? { ...cp, x: snapPcb(padDragState.origX + dx), y: snapPcb(padDragState.origY + dy) }
+              : cp
+          ),
+        });
+      }
       return;
     }
 
     if (viaDragState) {
+      const dx = viaDragRef.current?.dx ?? 0;
+      const dy = viaDragRef.current?.dy ?? 0;
       setViaDragState(null);
-      commitProject(project);
+      if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+        commitProject({
+          ...project,
+          vias: project.vias.map(v => {
+            const orig = viaDragState.origVias.find(ov => ov.id === v.id);
+            return orig ? { ...v, x: snapPcb(orig.x + dx), y: snapPcb(orig.y + dy) } : v;
+          }),
+        });
+      }
       return;
     }
 
@@ -3189,8 +3916,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       return;
     }
 
-    // Complete drag-created Line (drag-draw mode) on either Schematic or PCB
-    if (shapeDraft && activeTool === 'line' && shapePointerDownPosRef.current) {
+    // Complete drag-created Line or Yellow Meter Rule (dimension) on either Schematic or PCB
+    if (shapeDraft && (activeTool === 'line' || activeTool === 'dimension') && shapePointerDownPosRef.current) {
       const minDrag = scope === 'pcb' ? 0.65 : 6;
       const dist = Math.hypot(shapeDraft.x2 - shapeDraft.x1, shapeDraft.y2 - shapeDraft.y1);
       if (dist > minDrag) {
@@ -3203,13 +3930,14 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               id: newId,
               scope,
               schematicPageId: scope === 'schematic' ? activeSchPageId : undefined,
-              kind: 'line',
-              layer: scope === 'pcb' ? (pcbBorderMode ? 'outline' : activeLayer) : 'outline',
-              isBoardOutline: scope === 'pcb' ? pcbBorderMode : false,
+              kind: activeTool,
+              layer: activeTool === 'dimension' ? 'silkTop' : scope === 'pcb' ? (pcbBorderMode ? 'outline' : activeLayer) : 'outline',
+              isBoardOutline: activeTool === 'dimension' ? false : scope === 'pcb' ? pcbBorderMode : false,
               x1: shapeDraft.x1,
               y1: shapeDraft.y1,
               x2: shapeDraft.x2,
               y2: shapeDraft.y2,
+              text: activeTool === 'dimension' ? `${(scope === 'pcb' ? dist : dist / 10).toFixed(1)}mm` : undefined,
             },
           ],
         });
@@ -3426,10 +4154,6 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
     if (isDraggingAny && lastZonePathsRef.current.size > 0) {
       return lastZonePathsRef.current;
     }
-    const zonalClearanceMm = Math.max(
-      0.05,
-      project.setup.zonalClearanceMm ?? project.setup.clearanceMm ?? 0.2
-    );
     const outers =
       pcbOutlineAnalysis.outerContours.length > 0
         ? pcbOutlineAnalysis.outerContours
@@ -3443,11 +4167,15 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         project,
         pcbOutlineAnalysis.cutoutHoles
       );
+      const zoneClearMm = Math.max(
+        0.05,
+        z.clearanceMm ?? project.setup.zonalClearanceMm ?? project.setup.clearanceMm ?? 0.2
+      );
       const islands = rebuild_plane(
         {
           vertices: boundary,
           netName: z.netName,
-          clearance: zonalClearanceMm,
+          clearance: zoneClearMm,
           layer: z.layer,
           boardOuterContours: outers,
         },
@@ -3479,9 +4207,9 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
       className="h-screen w-full flex flex-col bg-white text-slate-900 select-none overflow-hidden"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
-        if (zoneContextMenu) setZoneContextMenu(null);
         if (padPresetContextMenu) setPadPresetContextMenu(null);
         if (traceActionMenu) setTraceActionMenu(null);
+        if (schematicContextMenu) setSchematicContextMenu(null);
       }}
       onContextMenu={e => e.preventDefault()}
     >
@@ -3563,7 +4291,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     type="button"
                     onClick={() => {
                       setOpenMenu(null);
-                      setIsCreatorModalOpen(true);
+                      onRequestNewComponentInCompShare();
                     }}
                     className="w-full text-left px-4 py-1.5 hover:bg-blue-50 cursor-pointer"
                   >
@@ -4139,9 +4867,13 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     </span>
                   )}
                   {padDef.baseKind === 'tht_chamfer' && (
-                    <span className="w-4 h-4 bg-red-600 rounded-tl-md flex items-center justify-center">
-                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                    </span>
+                    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+                      <polygon
+                        points="7.2,1.5 16.8,1.5 22.5,7.2 22.5,16.8 16.8,22.5 7.2,22.5 1.5,16.8 1.5,7.2"
+                        fill="#dc2626"
+                      />
+                      <circle cx="12" cy="12" r="4.5" fill="#0ea5e9" />
+                    </svg>
                   )}
                   {padDef.baseKind === 'tht_round' && (
                     <span className="w-4 h-4 bg-red-600 rounded-full flex items-center justify-center">
@@ -4157,7 +4889,12 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     <span className="w-4 h-3.5 bg-red-600 rounded-[2px]" />
                   )}
                   {padDef.baseKind === 'smd_chamfer' && (
-                    <span className="w-4 h-3.5 bg-red-600 rounded-tl-md" />
+                    <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
+                      <polygon
+                        points="7.2,1.5 16.8,1.5 22.5,7.2 22.5,16.8 16.8,22.5 7.2,22.5 1.5,16.8 1.5,7.2"
+                        fill="#dc2626"
+                      />
+                    </svg>
                   )}
                   {padDef.baseKind === 'smd_round' && (
                     <span className="w-4 h-4 bg-red-600 rounded-full" />
@@ -4172,9 +4909,17 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             <div className="absolute left-10 top-2 w-64 bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl p-2 z-50 text-xs space-y-1">
               {(() => {
                 const def = PAD_BASE_DEFINITIONS.find(d => d.baseKind === openPadBaseKind)!;
-                const savedVariants = (project.customPadPresets || []).filter(
-                  p => p.baseKind === openPadBaseKind
-                );
+                const variantMap = new Map<string, PcbCustomPadPreset>();
+                if (openPadBaseKind === 'tht_slot') {
+                  loadGlobalCustomPadPresets()
+                    .filter(p => p.baseKind === 'tht_slot')
+                    .forEach(p => variantMap.set(p.id, p));
+                  sharedCloudSlots.forEach(p => variantMap.set(p.id, p));
+                }
+                (project.customPadPresets || [])
+                  .filter(p => p.baseKind === openPadBaseKind)
+                  .forEach(p => variantMap.set(p.id, p));
+                const savedVariants = Array.from(variantMap.values());
                 return (
                   <>
                     <div className="font-extrabold text-slate-700 px-1.5 pb-1 border-b border-slate-200 flex items-center justify-between">
@@ -4260,9 +5005,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                               lengthMm: def.shape === 'slot' ? 2.8 : 1.8,
                               breadthMm: 1.5,
                               radiusPct: 10,
-                              chamferPct: 22,
+                              chamferPct: def.shape === 'chamfer_rect' ? 29.2893 : 22,
                               outerRadiusMm: 0.9,
                               drillRadiusMm: def.mountType === 'tht' ? 0.4 : undefined,
+                              addStitches: false,
+                              stitchCount: def.baseKind === 'tht_slot' ? 8 : 6,
                             },
                           });
                         }}
@@ -4372,69 +5119,30 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               />
             </button>
 
-            {/* Power Plane Copper Zone + Cutout Popover Trigger */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation();
-                  setPcbBorderMode(false);
-                  setOpenMenu(openMenu === 'zoneMenu' ? null : 'zoneMenu');
-                }}
-                title="Power Zonal Plane & Cutout"
-                className={`w-8 h-7 rounded flex items-center justify-center cursor-pointer ${
-                  zoneDrawTarget ? 'bg-amber-100 ring-1 ring-amber-500' : 'hover:bg-slate-100'
-                }`}
-              >
-                <img
-                  src="/assets/aistudio/zonal_plane_button_ef0252dc.png"
-                  alt="Power Zonal Plane"
-                  className="w-5 h-5 object-contain"
-                />
-              </button>
-
-              {openMenu === 'zoneMenu' && (
-                <div
-                  onClick={e => e.stopPropagation()}
-                  className="fixed left-[84px] top-64 w-44 bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl p-1.5 z-50 text-xs space-y-1"
-                >
-                  <div className="font-bold text-slate-700 px-2 pb-1 border-b border-slate-200">
-                    Power Plane Mode
-                  </div>
-                  {project.setup.layers
-                    .filter(l => isCopperLayerId(l.id))
-                    .map(l => (
-                      <button
-                        key={l.id}
-                        type="button"
-                        onClick={() => {
-                          setZoneDrawTarget({ layer: l.id, label: l.name });
-                          pickTool('rect');
-                          setOpenMenu(null);
-                          flashBanner(`Select dotted tool in Box 7 & drag to place ${l.name} zone`);
-                        }}
-                        className="w-full text-left px-2 py-1 rounded hover:bg-amber-50 flex items-center gap-2 cursor-pointer"
-                      >
-                        <span className="w-3 h-3 rounded-xs" style={{ backgroundColor: l.color }} />
-                        <span>{l.name.replace('Layer', 'Plane')}</span>
-                      </button>
-                    ))}
-                  <div className="border-t border-slate-200 my-1" />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setZoneDrawTarget({ layer: 'cutout', label: 'Cut out' });
-                      pickTool('rect');
-                      setOpenMenu(null);
-                      flashBanner('Drag inside a Power Plane to Cut out a copper void');
-                    }}
-                    className="w-full text-left px-2 py-1 rounded hover:bg-red-50 text-red-700 font-bold cursor-pointer"
-                  >
-                    Cut out
-                  </button>
-                </div>
-              )}
-            </div>
+            {/* Power Plane Copper Zone Direct Space-Selection Trigger */}
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                setPcbBorderMode(false);
+                setOpenMenu(null);
+                const defLayer = isCopperLayerId(activeLayer) ? activeLayer : 'top';
+                const layerObj = project.setup.layers.find(l => l.id === defLayer);
+                setZoneDrawTarget({ layer: defLayer, label: layerObj?.name || 'Top Layer' });
+                pickTool('rect');
+                flashBanner('Drag across the PCB space to configure Zonal Plane Management');
+              }}
+              title="Power Zonal Plane Management (Drag space on PCB)"
+              className={`w-8 h-7 rounded flex items-center justify-center cursor-pointer ${
+                zoneDrawTarget ? 'bg-amber-100 ring-1 ring-amber-500' : 'hover:bg-slate-100'
+              }`}
+            >
+              <img
+                src="/assets/aistudio/zonal_plane_button_ef0252dc.png"
+                alt="Power Zonal Plane"
+                className="w-5 h-5 object-contain"
+              />
+            </button>
 
             {/* Traces Button */}
             <button
@@ -4455,25 +5163,110 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               />
             </button>
 
-            {/* Via Styles Button */}
+            {/* Via Styles Button (click or right-click opens setup when 1+ vias selected) */}
             <div className="relative">
               <button
                 type="button"
                 onClick={e => {
                   e.stopPropagation();
+                  if (project.setup.boardMode === 'flexible' && project.setup.layerCount === 1) {
+                    flashBanner('Vias are disabled on 1-layer Flexible PCB');
+                    return;
+                  }
+                  // Auto-create connected via if routing a trace/wire, or a trace/pad is selected — keep routing active!
+                  const activeTraceObj = selectedTraceId
+                    ? project.traces.find(t => t.id === selectedTraceId)
+                    : null;
+                  const activePadObj = selectedPadId
+                    ? project.customPads.find(p => p.id === selectedPadId)
+                    : null;
+                  const copperLayersList = project.setup.layers.filter(l => isCopperLayerId(l.id));
+                  if (
+                    copperLayersList.length >= 2 &&
+                    ((activeTool === 'trace' && tracePoints.length > 0) || activeTraceObj || activePadObj)
+                  ) {
+                    const anchorPt =
+                      activeTool === 'trace' && tracePoints.length > 0
+                        ? tracePoints[tracePoints.length - 1]
+                        : activeTraceObj && activeTraceObj.points.length > 0
+                          ? activeTraceObj.points[activeTraceObj.points.length - 1]
+                          : activePadObj
+                            ? { x: activePadObj.x, y: activePadObj.y }
+                            : null;
+                    if (anchorPt) {
+                      const viaNet =
+                        (activeTool === 'trace' && activeTraceNet) ||
+                        activeTraceObj?.netName ||
+                        activePadObj?.label ||
+                        'NET';
+                      const curLayer = activeTraceObj?.layer || activeLayer;
+                      const curIdx = copperLayersList.findIndex(l => l.id === curLayer);
+                      const nextLayer =
+                        copperLayersList[(curIdx + 1) % copperLayersList.length]?.id ||
+                        (curLayer === 'top' ? 'bottom' : 'top');
+                      const newViaId = `via_auto_${Date.now()}`;
+                      const newVia = {
+                        id: newViaId,
+                        x: anchorPt.x,
+                        y: anchorPt.y,
+                        drillMm: project.setup.viaDrillMm,
+                        outerMm: Number((project.setup.viaDrillMm * 2.1).toFixed(3)),
+                        netName: viaNet,
+                        layers: copperLayersList.map(l => l.id),
+                        startLayer: curLayer,
+                        endLayer: nextLayer,
+                      };
+                      commitProject({
+                        ...project,
+                        vias: [...project.vias, newVia],
+                      });
+                      setActiveLayer(nextLayer);
+                      setActiveTraceNet(viaNet);
+                      setActiveTool('trace');
+                      setTracePoints([anchorPt]);
+                      routerStateMachineRef.current?.syncExternalDraft([anchorPt], nextLayer, viaNet);
+                      routerOverlayRef.current?.pushSnapshot(routerStateMachineRef.current?.getSnapshot() || null);
+                      setSelectedViaIds([newViaId]);
+                      const nextName =
+                        copperLayersList.find(l => l.id === nextLayer)?.name || nextLayer;
+                      flashBanner(`Via attached to ${viaNet} — continuing on ${nextName}`);
+                      return;
+                    }
+                  }
                   if (selectedViaIds.length === 0) {
                     pickTool('via');
-                    flashBanner('Click PCB to place Via, or select/Ctrl+Click vias then click Via Styles');
+                    flashBanner('Click PCB to place Via, or select a trace/pad then click Via to auto-connect');
                   } else {
                     setOpenMenu(null);
                     setIsViaStyleDialogOpen(true);
                   }
                 }}
-                title="Via Styles (Place Via or Change Style of Selected Vias)"
-                className={`w-8 h-7 rounded flex items-center justify-center cursor-pointer ${
-                  activeTool === 'via' || isViaStyleDialogOpen
-                    ? 'bg-sky-100 ring-1 ring-sky-600'
-                    : 'hover:bg-slate-100'
+                onContextMenu={e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (project.setup.boardMode === 'flexible' && project.setup.layerCount === 1) {
+                    flashBanner('Vias are disabled on 1-layer Flexible PCB');
+                    return;
+                  }
+                  if (selectedViaIds.length > 0) {
+                    setOpenMenu(null);
+                    setIsViaStyleDialogOpen(true);
+                  } else {
+                    flashBanner('Select one or more vias first to open Via style set up');
+                  }
+                }}
+                disabled={project.setup.boardMode === 'flexible' && project.setup.layerCount === 1}
+                title={
+                  project.setup.boardMode === 'flexible' && project.setup.layerCount === 1
+                    ? 'Vias disabled in 1-layer Flexible PCB mode'
+                    : 'Via Styles (Place Via, or Select 1+ Vias & Click/Right-click to Configure)'
+                }
+                className={`w-8 h-7 rounded flex items-center justify-center ${
+                  project.setup.boardMode === 'flexible' && project.setup.layerCount === 1
+                    ? 'opacity-35 cursor-not-allowed'
+                    : activeTool === 'via' || isViaStyleDialogOpen
+                    ? 'bg-sky-100 ring-1 ring-sky-600 cursor-pointer'
+                    : 'hover:bg-slate-100 cursor-pointer'
                 }`}
               >
                 <img
@@ -4487,10 +5280,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             {/* Text & Dimension */}
             <button
               type="button"
-              onClick={() => pickTool('text')}
-              title="Text Annotation"
+              onClick={() => {
+                pickTool('text');
+                setTextEditorState({
+                  isOpen: true,
+                  scope: activeSection === 'pcb' ? 'pcb' : 'schematic',
+                  x: activeSection === 'pcb' ? Math.round(project.setup.boardWidthMm / 2) : 220,
+                  y: activeSection === 'pcb' ? Math.round(project.setup.boardHeightMm / 2) : 140,
+                });
+              }}
+              title="Text Editor"
               className={`w-8 h-7 rounded flex items-center justify-center font-serif font-extrabold text-base cursor-pointer ${
-                activeTool === 'text' ? 'bg-sky-100 ring-1 ring-sky-600' : 'hover:bg-slate-100'
+                activeTool === 'text' || textEditorState?.isOpen ? 'bg-sky-100 ring-1 ring-sky-600' : 'hover:bg-slate-100'
               }`}
             >
               A
@@ -4513,28 +5314,28 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               type="button"
               onClick={() => pickTool('wire')}
               title="Wiring tool (Click Select cursor to release)"
-              className={`w-8 h-7 rounded flex items-center justify-center cursor-pointer ${
+              className={`w-9 h-9 rounded flex items-center justify-center cursor-pointer ${
                 activeTool === 'wire' ? 'bg-blue-100 ring-1 ring-blue-600 text-blue-900' : 'hover:bg-slate-100'
               }`}
             >
               <img
                 src="/assets/aistudio/schematic_wire_tool_button_dd3de85e.png"
                 alt="Wiring tool"
-                className="w-5 h-5 object-contain"
+                className="w-7 h-7 object-contain"
               />
             </button>
             <button
               type="button"
               onClick={() => pickTool('pin_wire')}
               title="Pin wire tool"
-              className={`w-8 h-7 rounded flex items-center justify-center cursor-pointer ${
+              className={`w-9 h-9 rounded flex items-center justify-center cursor-pointer ${
                 activeTool === 'pin_wire' ? 'bg-blue-100 ring-1 ring-blue-600 text-blue-900' : 'hover:bg-slate-100'
               }`}
             >
               <img
                 src="/assets/aistudio/pin_wire_tool_button_0adeb6d4.png"
                 alt="Pin wire tool"
-                className="w-5 h-5 object-contain"
+                className="w-7 h-7 object-contain"
               />
             </button>
           </div>
@@ -4869,8 +5670,12 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                 {/* Schematic Construction Graphics (Selectable + Movable + Resize Dot Handles + Right-Click Dimensions) */}
                 {activeSchGraphics.map(g => {
                     const isSelG = selectedGraphicId === g.id;
-                    const col = isSelG ? '#ea580c' : '#334155';
-                    const sw = isSelG ? 2.2 : 1.5;
+                    const col = isSelG ? '#ea580c' : '#262626';
+                    const sw = g.strokeWidthMm
+                      ? Math.max(0.8, g.strokeWidthMm)
+                      : isSelG
+                      ? 2.2
+                      : 1.5;
 
                     const startSchGraphicMove = (e: React.PointerEvent) => {
                       if (activeTool !== 'select' || e.button !== 0 || e.shiftKey) return;
@@ -4900,7 +5705,21 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     };
 
                     const startSchHandle = (
-                      mode: 'p1' | 'p2' | 'poly_pt' | 'arc_start' | 'arc_end',
+                      mode:
+                        | 'p1'
+                        | 'p2'
+                        | 'poly_pt'
+                        | 'arc_start'
+                        | 'arc_end'
+                        | 'edge_l'
+                        | 'edge_r'
+                        | 'edge_t'
+                        | 'edge_b'
+                        | 'corner_tl'
+                        | 'corner_tr'
+                        | 'corner_bl'
+                        | 'corner_br'
+                        | 'circle_r',
                       pointIndex?: number
                     ) => (e: React.PointerEvent) => {
                       if (e.button !== 0 || e.shiftKey) return;
@@ -4949,12 +5768,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         transform={g.rotation ? `rotate(${g.rotation} ${gcx} ${gcy})` : undefined}
                         onPointerDown={startSchGraphicMove}
                         onContextMenu={e => {
-                          if (
-                            (g.kind === 'rect' || g.kind === 'circle' || g.kind === 'arc') &&
-                            selectedGraphicId === g.id
-                          ) {
-                            e.preventDefault();
-                            e.stopPropagation();
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedGraphicId(g.id);
+                          if (g.kind === 'text') {
+                            setTextEditorState({
+                              isOpen: true,
+                              scope: 'schematic',
+                              targetGraphicId: g.id,
+                              x: g.x1,
+                              y: g.y1,
+                            });
+                          } else if (g.kind === 'rect' || g.kind === 'circle' || g.kind === 'arc') {
                             setDimModalGraphicId(g.id);
                           }
                         }}
@@ -5026,16 +5851,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         )}
                         {g.kind === 'poly' && g.points && (
                           <>
-                            <polyline
-                              points={g.points.map(p => `${p.x},${p.y}`).join(' ')}
+                            <path
+                              d={buildPolySvgPathD(g.points, g.polyArcIndices, g.isClosed)}
                               fill="none"
                               stroke="transparent"
                               strokeWidth={10}
                               strokeLinecap="round"
                               strokeLinejoin="round"
                             />
-                            <polyline
-                              points={g.points.map(p => `${p.x},${p.y}`).join(' ')}
+                            <path
+                              d={buildPolySvgPathD(g.points, g.polyArcIndices, g.isClosed)}
                               fill="none"
                               stroke={col}
                               strokeWidth={sw}
@@ -5044,11 +5869,139 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             />
                           </>
                         )}
-                        {(g.kind === 'text' || g.kind === 'dimension') && (
-                          <text x={g.x1} y={g.y1} fontSize="12" fontWeight="bold" fill={isSelG ? '#ea580c' : '#0f172a'}>
-                            {g.text}
-                          </text>
-                        )}
+                        {g.kind === 'dimension' && (() => {
+                          const dx = g.x2 - g.x1;
+                          const dy = g.y2 - g.y1;
+                          const lenPx = Math.hypot(dx, dy);
+                          const lenMm = lenPx / 10;
+                          const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                          const rulerH = 22;
+                          const ticks: React.ReactNode[] = [];
+                          const maxStep = Math.floor(lenMm / 0.5);
+                          for (let i = 0; i <= maxStep; i++) {
+                            const mmVal = i * 0.5;
+                            const tx = mmVal * 10;
+                            const isMajor = i % 5 === 0; // every 2.5mm
+                            const isWhole = i % 2 === 0;
+                            const th = isMajor ? 10 : isWhole ? 6.5 : 4;
+                            ticks.push(
+                              <line
+                                key={`st_${i}`}
+                                x1={tx}
+                                y1={-rulerH / 2}
+                                x2={tx}
+                                y2={-rulerH / 2 + th}
+                                stroke="#1e293b"
+                                strokeWidth={isMajor ? 1.2 : 0.7}
+                              />
+                            );
+                            if (isMajor) {
+                              ticks.push(
+                                <text
+                                  key={`sl_${i}`}
+                                  x={tx}
+                                  y={rulerH / 2 - 3.5}
+                                  textAnchor="middle"
+                                  fontSize={7.5}
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  fill="#0f172a"
+                                  pointerEvents="none"
+                                >
+                                  {mmVal % 1 === 0 ? mmVal.toFixed(0) : mmVal.toFixed(1)}
+                                </text>
+                              );
+                            }
+                          }
+                          return (
+                            <g>
+                              <g transform={`translate(${g.x1}, ${g.y1}) rotate(${angleDeg})`}>
+                                <rect
+                                  x={0}
+                                  y={-rulerH / 2}
+                                  width={Math.max(4, lenPx)}
+                                  height={rulerH}
+                                  rx={2}
+                                  fill="#facc15"
+                                  fillOpacity={0.92}
+                                  stroke={isSelG ? '#ea580c' : '#a16207'}
+                                  strokeWidth={isSelG ? 2 : 1.1}
+                                />
+                                {ticks}
+                                <rect
+                                  x={Math.max(0, lenPx / 2 - 22)}
+                                  y={-rulerH / 2 - 14}
+                                  width={44}
+                                  height={12}
+                                  rx={2}
+                                  fill="#fef08a"
+                                  stroke="#ca8a04"
+                                  strokeWidth={0.8}
+                                  pointerEvents="none"
+                                />
+                                <text
+                                  x={lenPx / 2}
+                                  y={-rulerH / 2 - 5.5}
+                                  textAnchor="middle"
+                                  fontSize={8.5}
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  fill="#0f172a"
+                                  pointerEvents="none"
+                                >
+                                  {lenMm.toFixed(1)}mm
+                                </text>
+                              </g>
+                              <circle
+                                cx={g.x1}
+                                cy={g.y1}
+                                r={isSelG ? 5 : 3.8}
+                                fill="#ffffff"
+                                stroke={isSelG ? '#ea580c' : '#a16207'}
+                                strokeWidth={1.6}
+                                onPointerDown={startSchHandle('p1')}
+                                className="cursor-crosshair"
+                              />
+                              <circle
+                                cx={g.x2}
+                                cy={g.y2}
+                                r={isSelG ? 5 : 3.8}
+                                fill="#ffffff"
+                                stroke={isSelG ? '#ea580c' : '#a16207'}
+                                strokeWidth={1.6}
+                                onPointerDown={startSchHandle('p2')}
+                                className="cursor-crosshair"
+                              />
+                            </g>
+                          );
+                        })()}
+                        {g.kind === 'text' && (() => {
+                          const lines = g.textLines && g.textLines.length > 0
+                            ? g.textLines
+                            : [{ text: g.text || '', align: 'left' as const, bold: true, italic: false, fontSizePx: 12, fontFamily: 'Mogan Gothic' }];
+                          const sx = g.mirrorX ? -1 : 1;
+                          const sy = g.mirrorY ? -1 : 1;
+                          return (
+                            <g transform={`translate(${g.x1}, ${g.y1}) scale(${sx}, ${sy})`}>
+                              {lines.map((ln, idx) => (
+                                <text
+                                  key={`st-${idx}`}
+                                  x={0}
+                                  y={idx * ((ln.fontSizePx || 12) * 1.25)}
+                                  fontSize={ln.fontSizePx || 12}
+                                  fontFamily={ln.fontFamily || 'Mogan Gothic'}
+                                  fontWeight={ln.bold ? 'bold' : 'normal'}
+                                  fontStyle={ln.italic ? 'italic' : 'normal'}
+                                  textDecoration={ln.underline ? 'underline' : 'none'}
+                                  textAnchor={ln.align === 'center' ? 'middle' : ln.align === 'right' ? 'end' : 'start'}
+                                  fill={isSelG ? '#ea580c' : '#0f172a'}
+                                >
+                                  {ln.text}
+                                </text>
+                              ))}
+                            </g>
+                          );
+                        })()}
                         {g.kind === 'line' && (
                           <>
                             <line
@@ -5071,6 +6024,36 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             />
                           </>
                         )}
+                        {isSelG && g.kind === 'rect' && (() => {
+                          const rx0 = Math.min(g.x1, g.x2);
+                          const rx1 = Math.max(g.x1, g.x2);
+                          const ry0 = Math.min(g.y1, g.y2);
+                          const ry1 = Math.max(g.y1, g.y2);
+                          return (
+                            <>
+                              <line x1={rx0} y1={ry0} x2={rx0} y2={ry1} stroke="transparent" strokeWidth={12} onPointerDown={startSchHandle('edge_l')} className="cursor-ew-resize" />
+                              <line x1={rx1} y1={ry0} x2={rx1} y2={ry1} stroke="transparent" strokeWidth={12} onPointerDown={startSchHandle('edge_r')} className="cursor-ew-resize" />
+                              <line x1={rx0} y1={ry0} x2={rx1} y2={ry0} stroke="transparent" strokeWidth={12} onPointerDown={startSchHandle('edge_t')} className="cursor-ns-resize" />
+                              <line x1={rx0} y1={ry1} x2={rx1} y2={ry1} stroke="transparent" strokeWidth={12} onPointerDown={startSchHandle('edge_b')} className="cursor-ns-resize" />
+                              <circle cx={rx0} cy={ry0} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('corner_tl')} className="cursor-nwse-resize" />
+                              <circle cx={rx1} cy={ry0} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('corner_tr')} className="cursor-nesw-resize" />
+                              <circle cx={rx0} cy={ry1} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('corner_bl')} className="cursor-nesw-resize" />
+                              <circle cx={rx1} cy={ry1} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('corner_br')} className="cursor-nwse-resize" />
+                            </>
+                          );
+                        })()}
+                        {isSelG && g.kind === 'circle' && (() => {
+                          const r = Math.max(2, Math.hypot(g.x2 - g.x1, g.y2 - g.y1));
+                          return (
+                            <>
+                              <circle cx={g.x1} cy={g.y1} r={r} fill="none" stroke="transparent" strokeWidth={12} onPointerDown={startSchHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1 + r} cy={g.y1} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1 - r} cy={g.y1} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1} cy={g.y1 + r} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('circle_r')} className="cursor-ns-resize" />
+                              <circle cx={g.x1} cy={g.y1 - r} r={4.2} fill="#ffffff" stroke="#ea580c" strokeWidth={1.5} onPointerDown={startSchHandle('circle_r')} className="cursor-ns-resize" />
+                            </>
+                          );
+                        })()}
                         {isSelG && g.kind === 'poly' && g.points && g.points.map((pt, idx) => (
                           <circle
                             key={`sch_pt_${idx}`}
@@ -5108,7 +6091,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             />
                           </>
                         )}
-                        {isSelG && g.kind !== 'poly' && g.kind !== 'arc' && g.kind !== 'text' && g.kind !== 'dimension' && (
+                        {isSelG && g.kind === 'line' && (
                           <>
                             <circle
                               cx={g.x1}
@@ -5152,9 +6135,23 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       );
                     })}
 
-                {/* Live Construction Shape Rubberband Preview in Schematic */}
-                {shapeDraft && (activeTool === 'rect' || activeTool === 'circle' || activeTool === 'arc' || activeTool === 'poly' || activeTool === 'line') && (() => {
-                  const previewCol = '#2563eb';
+                {/* Live Construction Shape & Yellow Meter Rule Preview in Schematic */}
+                {shapeDraft && (activeTool === 'rect' || activeTool === 'circle' || activeTool === 'arc' || activeTool === 'poly' || activeTool === 'line' || activeTool === 'dimension') && (() => {
+                  const previewCol = '#fef08a';
+                  if (activeTool === 'dimension') {
+                    const dx = shapeDraft.x2 - shapeDraft.x1;
+                    const dy = shapeDraft.y2 - shapeDraft.y1;
+                    const lenPx = Math.hypot(dx, dy);
+                    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    return (
+                      <g pointerEvents="none" transform={`translate(${shapeDraft.x1}, ${shapeDraft.y1}) rotate(${ang})`}>
+                        <rect x={0} y={-10} width={Math.max(4, lenPx)} height={20} rx={2} fill="#facc15" fillOpacity={0.7} stroke="#a16207" strokeWidth={1.1} />
+                        <text x={lenPx / 2} y={3} textAnchor="middle" fontSize={9} fontWeight="bold" fill="#0f172a">
+                          {(lenPx / 10).toFixed(1)}mm
+                        </text>
+                      </g>
+                    );
+                  }
                   if (activeTool === 'circle') {
                     return (
                       <circle
@@ -5216,16 +6213,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       : { x: shapeDraft.x2, y: shapeDraft.y2 };
                     return (
                       <g pointerEvents="none">
-                        <polyline
-                          points={[...shapeDraft.pts, cursorPt].map(p => `${p.x},${p.y}`).join(' ')}
+                        <path
+                          d={buildPolySvgPathD([...shapeDraft.pts, cursorPt], shapeDraft.arcIndices, false)}
                           fill="none"
                           stroke={previewCol}
-                          strokeWidth={1.6}
+                          strokeWidth={1.8}
                           strokeLinecap="round"
                           strokeLinejoin="round"
                         />
                         {shapeDraft.pts.map((pt, idx) => (
-                          <circle key={`sch_dp_${idx}`} cx={pt.x} cy={pt.y} r={3} fill={previewCol} />
+                          <circle key={`sch_dp_${idx}`} cx={pt.x} cy={pt.y} r={3} fill={previewCol} stroke="#ca8a04" strokeWidth={0.8} />
                         ))}
                       </g>
                     );
@@ -5265,10 +6262,28 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     getPinOffsetsForComponent(comp);
                   const isSel = selectedIds.includes(comp.instanceId);
 
+                  const customSymbolEl = renderCustomSchematicSymbolBody(
+                    comp.name,
+                    boxW,
+                    boxH,
+                    isSel ? '#ea580c' : '#0f172a',
+                    isSel
+                  );
+                  const hasCustomSymbol = Boolean(customSymbolEl);
+                  const schOrig = dragMoveState?.scope === 'schematic'
+                    ? dragMoveState.origPositions.find(o => o.id === comp.instanceId)
+                    : undefined;
+                  const renderSchX = schOrig ? snapSch(schOrig.x + dragMoveState!.dx) : comp.schX;
+                  const renderSchY = schOrig ? snapSch(schOrig.y + dragMoveState!.dy) : comp.schY;
                   return (
                     <g
                       key={comp.instanceId}
-                      transform={`translate(${comp.schX}, ${comp.schY}) rotate(${comp.schRotation})`}
+                      ref={node => {
+                        const k = `schematic:${comp.instanceId}`;
+                        if (node) compGroupRefs.current.set(k, node);
+                        else compGroupRefs.current.delete(k);
+                      }}
+                      transform={`translate(${renderSchX}, ${renderSchY}) rotate(${comp.schRotation})`}
                       onPointerDown={e => {
                         if (e.button !== 0 || e.shiftKey) return;
                         e.stopPropagation();
@@ -5286,8 +6301,15 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           const pt = svgPointFromEvent(schSvgRef.current, e.clientX, e.clientY);
                           const origPositions = project.components
                             .filter(c => multiIds.includes(c.instanceId))
-                            .map(c => ({ id: c.instanceId, x: c.schX, y: c.schY }));
-                          setDragMoveState({ startSvgX: pt.x, startSvgY: pt.y, origPositions });
+                            .map(c => ({ id: c.instanceId, x: c.schX, y: c.schY, rot: c.schRotation }));
+                          setDragMoveState({
+                            scope: 'schematic',
+                            startSvgX: pt.x,
+                            startSvgY: pt.y,
+                            dx: 0,
+                            dy: 0,
+                            origPositions,
+                          });
                         }
                       }}
                       className="cursor-move"
@@ -5301,13 +6323,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         stroke={isSel ? '#ea580c' : '#991b1b'}
                         strokeWidth={isSel ? 3 : 1.5}
                       />
-                      {renderCustomSchematicSymbolBody(
-                        comp.name,
-                        boxW,
-                        boxH,
-                        isSel ? '#ea580c' : '#0f172a',
-                        isSel
-                      )}
+                      {customSymbolEl}
                       {/* Reference Designator: top-left, independently draggable */}
                       <text
                         x={-boxW / 2 + (comp.schRefDx ?? 0)}
@@ -5447,7 +6463,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             >
                               {pin.number}
                             </text>
-                            {!renderCustomSchematicSymbolBody(comp.name, boxW, boxH, '#0f172a', false) && (
+                            {!hasCustomSymbol && (
                               <text
                                 x={nameX}
                                 y={nameY}
@@ -5624,7 +6640,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   width={pcbWorkspaceBounds.width * 6 * pcbZoom}
                   height={pcbWorkspaceBounds.height * 6 * pcbZoom}
                   viewBox={`${pcbWorkspaceBounds.minX} ${pcbWorkspaceBounds.minY} ${pcbWorkspaceBounds.width} ${pcbWorkspaceBounds.height}`}
-                  shapeRendering="geometricPrecision"
+                  shapeRendering="auto"
                   onPointerDown={handlePcbMouseDown}
                   onPointerMove={e => handleCanvasPointerMove(e, 'pcb')}
                   onPointerUp={() => handleCanvasPointerUp('pcb')}
@@ -5741,8 +6757,24 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     <path
                       d={pcbBoardSubstrateSvgPath}
                       fillRule="evenodd"
-                      fill={project.setup.pcbColor || '#0f3d1f'}
-                      fillOpacity={pcbOutlineGraphics.length > 0 ? 0.28 : 0.16}
+                      fill={
+                        project.setup.boardMode === 'flexible'
+                          ? '#e2e8f0'
+                          : project.setup.boardMode === 'single_layer'
+                          ? project.setup.boardColorMode === 'default_yellow'
+                            ? '#d6b65e'
+                            : '#d6b65e'
+                          : project.setup.boardColorMode === 'default_yellow'
+                          ? '#d6b65e'
+                          : project.setup.pcbColor || '#4ea84f'
+                      }
+                      fillOpacity={
+                        project.setup.boardMode === 'flexible'
+                          ? 0.14
+                          : pcbOutlineGraphics.length > 0
+                          ? 0.42
+                          : 0.34
+                      }
                       stroke={pcbOutlineGraphics.length === 0 ? getLayerColor('outline') || '#0ea5e9' : 'none'}
                       strokeOpacity={0.55}
                       strokeDasharray={pcbOutlineGraphics.length === 0 ? '1.8 1.2' : undefined}
@@ -5753,8 +6785,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       <polygon
                         key={`cutout_hole_${idx}`}
                         points={hole.map(p => `${p.x},${p.y}`).join(' ')}
-                        fill="#ffffff"
-                        fillOpacity={0.94}
+                        fill="#3b485c"
+                        fillOpacity={1}
                         stroke="#facc15"
                         strokeWidth={0.2}
                         pointerEvents="none"
@@ -5784,7 +6816,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           e.preventDefault();
                           e.stopPropagation();
                           setSelectedZoneId(z.id);
-                          setZoneContextMenu({ x: e.clientX, y: e.clientY, zoneId: z.id });
+                          setEditingZoneId(z.id);
                         }}
                       />
                     );
@@ -5807,7 +6839,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         e.preventDefault();
                         e.stopPropagation();
                         setSelectedZoneId(z.id);
-                        setZoneContextMenu({ x: e.clientX, y: e.clientY, zoneId: z.id });
+                        setEditingZoneId(z.id);
                       }}
                       className={zoneInteractive ? 'cursor-pointer' : ''}
                     >
@@ -5875,15 +6907,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
 
                   const renderPcbGraphicItem = (g: PcbGraphicItem) => {
                     const isSelG = selectedGraphicId === g.id;
-                    const isClosedOutline = g.isBoardOutline && pcbOutlineAnalysis.closedGraphicIds.has(g.id);
+                    const isSolid = g.application === 'solid';
+                    const isCopperGfx = g.graphicType === 'copper';
                     const col = isSelG
                       ? '#ffffff'
                       : g.isBoardOutline
-                      ? isClosedOutline
-                        ? '#facc15'
-                        : '#fef9c3'
+                      ? '#facc15'
+                      : isCopperGfx
+                      ? getLayerColor(g.layer === 'bottom' ? 'bottom' : 'top')
                       : project.setup.silkscreenColor || '#ffffff';
-                    const strokeW = isSelG
+                    const strokeW = g.strokeWidthMm
+                      ? Math.max(0.08, g.strokeWidthMm)
+                      : isSelG
                       ? g.isBoardOutline
                         ? 0.52
                         : 0.34
@@ -5919,7 +6954,21 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     };
 
                     const startHandle = (
-                      mode: 'p1' | 'p2' | 'poly_pt' | 'arc_start' | 'arc_end',
+                      mode:
+                        | 'p1'
+                        | 'p2'
+                        | 'poly_pt'
+                        | 'arc_start'
+                        | 'arc_end'
+                        | 'edge_l'
+                        | 'edge_r'
+                        | 'edge_t'
+                        | 'edge_b'
+                        | 'corner_tl'
+                        | 'corner_tr'
+                        | 'corner_bl'
+                        | 'corner_br'
+                        | 'circle_r',
                       pointIndex?: number
                     ) => (e: React.PointerEvent) => {
                       if (e.button !== 0 || e.shiftKey) return;
@@ -5969,12 +7018,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         pointerEvents={activeTool === 'select' ? 'visiblePainted' : 'none'}
                         onPointerDown={startMove}
                         onContextMenu={e => {
-                          if (
-                            (g.kind === 'rect' || g.kind === 'circle' || g.kind === 'arc') &&
-                            selectedGraphicId === g.id
-                          ) {
-                            e.preventDefault();
-                            e.stopPropagation();
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedGraphicId(g.id);
+                          if (g.kind === 'text') {
+                            setTextEditorState({
+                              isOpen: true,
+                              scope: 'pcb',
+                              targetGraphicId: g.id,
+                              x: g.x1,
+                              y: g.y1,
+                            });
+                          } else if (g.kind === 'rect' || g.kind === 'circle' || g.kind === 'arc') {
                             setDimModalGraphicId(g.id);
                           }
                         }}
@@ -5989,10 +7044,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                               height={Math.abs(g.y2 - g.y1)}
                               rx={g.cornerRadiusMm || 0}
                               ry={g.cornerRadiusMm || 0}
-                              fill="none"
+                              fill={isSolid ? col : 'none'}
+                              fillOpacity={isSolid ? (isCopperGfx ? 0.52 : 0.92) : 0}
                               stroke="transparent"
                               strokeWidth={Math.max(1.3, strokeW + 0.9)}
-                              pointerEvents={strokeHitEvents}
+                              pointerEvents={isSolid && activeTool === 'select' ? 'all' : strokeHitEvents}
                             />
                             <rect
                               x={Math.min(g.x1, g.x2)}
@@ -6001,10 +7057,11 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                               height={Math.abs(g.y2 - g.y1)}
                               rx={g.cornerRadiusMm || 0}
                               ry={g.cornerRadiusMm || 0}
-                              fill="none"
+                              fill={isSolid ? col : 'none'}
+                              fillOpacity={isSolid ? (isCopperGfx ? 0.45 : 0.88) : 0}
                               stroke={col}
                               strokeWidth={strokeW}
-                              pointerEvents={strokeHitEvents}
+                              pointerEvents={isSolid && activeTool === 'select' ? 'all' : strokeHitEvents}
                             />
                           </>
                         )}
@@ -6017,50 +7074,185 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                               fill="none"
                               stroke="transparent"
                               strokeWidth={Math.max(1.3, strokeW + 0.9)}
-                              pointerEvents={strokeHitEvents}
+                              pointerEvents={isSolid && activeTool === 'select' ? 'all' : strokeHitEvents}
                             />
                             <circle
                               cx={g.x1}
                               cy={g.y1}
                               r={Math.max(0.2, Math.hypot(g.x2 - g.x1, g.y2 - g.y1))}
-                              fill="none"
+                              fill={isSolid ? col : 'none'}
+                              fillOpacity={isSolid ? (isCopperGfx ? 0.45 : 0.88) : 0}
                               stroke={col}
                               strokeWidth={strokeW}
-                              pointerEvents={strokeHitEvents}
+                              pointerEvents={isSolid && activeTool === 'select' ? 'all' : strokeHitEvents}
                             />
                           </>
                         )}
                         {g.kind === 'arc' && (
                           <path
                             d={buildArcSvgPathD(g)}
-                            fill="none"
+                            fill={isSolid ? col : 'none'}
+                            fillOpacity={isSolid ? 0.45 : 0}
                             stroke={col}
                             strokeWidth={strokeW}
                             strokeLinecap="round"
                           />
                         )}
                         {g.kind === 'poly' && g.points && (
-                          <polyline
-                            points={g.points.map(p => `${p.x},${p.y}`).join(' ')}
-                            fill="none"
+                          <path
+                            d={buildPolySvgPathD(g.points, g.polyArcIndices, g.isClosed)}
+                            fill={isSolid ? col : 'none'}
+                            fillOpacity={isSolid ? 0.45 : 0}
                             stroke={col}
                             strokeWidth={strokeW}
                             strokeLinecap="round"
                             strokeLinejoin="round"
                           />
                         )}
-                        {(g.kind === 'text' || g.kind === 'dimension') && (
-                          <text
-                            x={g.x1}
-                            y={g.y1}
-                            fontSize={Number((resolveSilkTextSizeMm(project.setup.silkTextSize) * 1.45).toFixed(3))}
-                            fontFamily={resolveSilkFontCss(project.setup.silkTextFont)}
-                            fontWeight="600"
-                            fill={isSelG ? '#ffffff' : project.setup.silkscreenColor || '#ffffff'}
-                          >
-                            {g.text}
-                          </text>
-                        )}
+                        {g.kind === 'dimension' && (() => {
+                          const dx = g.x2 - g.x1;
+                          const dy = g.y2 - g.y1;
+                          const lenMm = Math.hypot(dx, dy);
+                          const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                          const rulerH = 2.6;
+                          const ticks: React.ReactNode[] = [];
+                          const maxStep = Math.floor(lenMm / 0.5);
+                          for (let i = 0; i <= maxStep; i++) {
+                            const mmVal = i * 0.5;
+                            const isMajor = i % 5 === 0; // every 2.5mm
+                            const isWhole = i % 2 === 0;
+                            const th = isMajor ? 1.15 : isWhole ? 0.72 : 0.42;
+                            ticks.push(
+                              <line
+                                key={`ptk_${i}`}
+                                x1={mmVal}
+                                y1={-rulerH / 2}
+                                x2={mmVal}
+                                y2={-rulerH / 2 + th}
+                                stroke="#1e293b"
+                                strokeWidth={isMajor ? 0.14 : 0.08}
+                              />
+                            );
+                            if (isMajor) {
+                              ticks.push(
+                                <text
+                                  key={`plb_${i}`}
+                                  x={mmVal}
+                                  y={rulerH / 2 - 0.36}
+                                  textAnchor="middle"
+                                  fontSize={0.9}
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  fill="#0f172a"
+                                  pointerEvents="none"
+                                >
+                                  {mmVal % 1 === 0 ? mmVal.toFixed(0) : mmVal.toFixed(1)}
+                                </text>
+                              );
+                            }
+                          }
+                          return (
+                            <g>
+                              <g transform={`translate(${g.x1}, ${g.y1}) rotate(${angleDeg})`}>
+                                <rect
+                                  x={0}
+                                  y={-rulerH / 2}
+                                  width={Math.max(0.5, lenMm)}
+                                  height={rulerH}
+                                  rx={0.22}
+                                  fill="#facc15"
+                                  fillOpacity={0.92}
+                                  stroke={isSelG ? '#ffffff' : '#a16207'}
+                                  strokeWidth={isSelG ? 0.24 : 0.12}
+                                  pointerEvents="all"
+                                />
+                                {ticks}
+                                <rect
+                                  x={Math.max(0, lenMm / 2 - 2.6)}
+                                  y={-rulerH / 2 - 1.6}
+                                  width={5.2}
+                                  height={1.4}
+                                  rx={0.22}
+                                  fill="#fef08a"
+                                  stroke="#ca8a04"
+                                  strokeWidth={0.1}
+                                  pointerEvents="none"
+                                />
+                                <text
+                                  x={lenMm / 2}
+                                  y={-rulerH / 2 - 0.62}
+                                  textAnchor="middle"
+                                  fontSize={0.98}
+                                  fontWeight="bold"
+                                  fontFamily="monospace"
+                                  fill="#0f172a"
+                                  pointerEvents="none"
+                                >
+                                  {lenMm.toFixed(1)}mm
+                                </text>
+                              </g>
+                              <circle
+                                cx={g.x1}
+                                cy={g.y1}
+                                r={isSelG ? 0.68 : 0.48}
+                                fill="#ffffff"
+                                stroke="#a16207"
+                                strokeWidth={0.18}
+                                pointerEvents="all"
+                                onPointerDown={startHandle('p1')}
+                                className="cursor-crosshair"
+                              />
+                              <circle
+                                cx={g.x2}
+                                cy={g.y2}
+                                r={isSelG ? 0.68 : 0.48}
+                                fill="#ffffff"
+                                stroke="#a16207"
+                                strokeWidth={0.18}
+                                pointerEvents="all"
+                                onPointerDown={startHandle('p2')}
+                                className="cursor-crosshair"
+                              />
+                            </g>
+                          );
+                        })()}
+                        {g.kind === 'text' && (() => {
+                          const lines = g.textLines && g.textLines.length > 0
+                            ? g.textLines
+                            : [{ text: g.text || '', align: 'left' as const, bold: true, italic: false, fontSizePx: 12, fontFamily: project.setup.silkTextFont || 'Mogan Gothic' }];
+                          const sx = g.mirrorX ? -1 : 1;
+                          const sy = g.mirrorY ? -1 : 1;
+                          const textFill = g.textFallBack
+                            ? (project.setup.pcbColor || '#1e5226')
+                            : isSelG
+                            ? '#ffffff'
+                            : isCopperGfx
+                            ? getLayerColor(g.layer === 'bottom' ? 'bottom' : 'top')
+                            : project.setup.silkscreenColor || '#ffffff';
+                          return (
+                            <g transform={`translate(${g.x1}, ${g.y1}) scale(${sx}, ${sy})`}>
+                              {lines.map((ln, idx) => {
+                                const szMm = Number((((ln.fontSizePx || 12) / 12) * resolveSilkTextSizeMm(project.setup.silkTextSize) * 1.45).toFixed(3));
+                                return (
+                                  <text
+                                    key={`pt-${idx}`}
+                                    x={0}
+                                    y={idx * szMm * 1.25}
+                                    fontSize={szMm}
+                                    fontFamily={resolveSilkFontCss(ln.fontFamily || project.setup.silkTextFont)}
+                                    fontWeight={ln.bold ? 'bold' : '600'}
+                                    fontStyle={ln.italic ? 'italic' : 'normal'}
+                                    textDecoration={ln.underline ? 'underline' : 'none'}
+                                    textAnchor={ln.align === 'center' ? 'middle' : ln.align === 'right' ? 'end' : 'start'}
+                                    fill={textFill}
+                                  >
+                                    {ln.text}
+                                  </text>
+                                );
+                              })}
+                            </g>
+                          );
+                        })()}
                         {g.kind === 'line' && (
                           <line
                             x1={g.x1}
@@ -6072,6 +7264,36 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             strokeLinecap="round"
                           />
                         )}
+                        {isSelG && g.kind === 'rect' && (() => {
+                          const rx0 = Math.min(g.x1, g.x2);
+                          const rx1 = Math.max(g.x1, g.x2);
+                          const ry0 = Math.min(g.y1, g.y2);
+                          const ry1 = Math.max(g.y1, g.y2);
+                          return (
+                            <>
+                              <line x1={rx0} y1={ry0} x2={rx0} y2={ry1} stroke="transparent" strokeWidth={1.6} pointerEvents="stroke" onPointerDown={startHandle('edge_l')} className="cursor-ew-resize" />
+                              <line x1={rx1} y1={ry0} x2={rx1} y2={ry1} stroke="transparent" strokeWidth={1.6} pointerEvents="stroke" onPointerDown={startHandle('edge_r')} className="cursor-ew-resize" />
+                              <line x1={rx0} y1={ry0} x2={rx1} y2={ry0} stroke="transparent" strokeWidth={1.6} pointerEvents="stroke" onPointerDown={startHandle('edge_t')} className="cursor-ns-resize" />
+                              <line x1={rx0} y1={ry1} x2={rx1} y2={ry1} stroke="transparent" strokeWidth={1.6} pointerEvents="stroke" onPointerDown={startHandle('edge_b')} className="cursor-ns-resize" />
+                              <circle cx={rx0} cy={ry0} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('corner_tl')} className="cursor-nwse-resize" />
+                              <circle cx={rx1} cy={ry0} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('corner_tr')} className="cursor-nesw-resize" />
+                              <circle cx={rx0} cy={ry1} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('corner_bl')} className="cursor-nesw-resize" />
+                              <circle cx={rx1} cy={ry1} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('corner_br')} className="cursor-nwse-resize" />
+                            </>
+                          );
+                        })()}
+                        {isSelG && g.kind === 'circle' && (() => {
+                          const r = Math.max(0.2, Math.hypot(g.x2 - g.x1, g.y2 - g.y1));
+                          return (
+                            <>
+                              <circle cx={g.x1} cy={g.y1} r={r} fill="none" stroke="transparent" strokeWidth={1.6} pointerEvents="stroke" onPointerDown={startHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1 + r} cy={g.y1} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1 - r} cy={g.y1} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('circle_r')} className="cursor-ew-resize" />
+                              <circle cx={g.x1} cy={g.y1 + r} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('circle_r')} className="cursor-ns-resize" />
+                              <circle cx={g.x1} cy={g.y1 - r} r={0.58} fill="#ffffff" stroke="#0f172a" strokeWidth={0.18} pointerEvents="all" onPointerDown={startHandle('circle_r')} className="cursor-ns-resize" />
+                            </>
+                          );
+                        })()}
                         {isSelG && g.kind === 'poly' && g.points && g.points.map((pt, idx) => (
                           <circle
                             key={`pcb_pt_${idx}`}
@@ -6109,7 +7331,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             />
                           </>
                         )}
-                        {isSelG && g.kind !== 'poly' && g.kind !== 'arc' && g.kind !== 'text' && g.kind !== 'dimension' && (
+                        {isSelG && g.kind === 'line' && (
                           <>
                             <circle
                               cx={g.x1}
@@ -6147,23 +7369,90 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   );
                 })()}
 
-                {/* Copper Traces (Click in Select mode opens TraceActionDialog; Exposed = Gold Copper) */}
+                {/* Copper Traces (Click in Select mode opens TraceActionDialog; Exposed = Gold Copper; Single-layer top = bare jump wires) */}
                 {project.traces.map(tr => {
                   if (!isLayerVisible(tr.layer)) return null;
                   const ptsStr = tr.points.map(p => `${p.x},${p.y}`).join(' ');
                   const isSelTr = selectedTraceId === tr.id;
                   const isMovingThis = movingTraceId === tr.id;
+                  const isJumper = Boolean(
+                    tr.isJumperWire || (project.setup.boardMode === 'single_layer' && tr.layer === 'top')
+                  );
                   const w = Math.max(0.2, tr.widthMm);
                   const baseCol = isMovingThis
                     ? '#38bdf8'
                     : isSelTr
                     ? '#ffffff'
+                    : isJumper
+                    ? '#cbd5e1'
                     : tr.exposed
                     ? '#fbbf24'
                     : getLayerColor(tr.layer);
+                  const pStart = tr.points[0];
+                  const pEnd = tr.points[tr.points.length - 1];
+                  const midX = pStart && pEnd ? (pStart.x + pEnd.x) / 2 : 0;
+                  const midY = pStart && pEnd ? (pStart.y + pEnd.y) / 2 : 0;
+                  const renderTeardrop = (ptA: { x: number; y: number }, ptB: { x: number; y: number }, key: string) => {
+                    if (!project.setup.applyTeardrops || isJumper) return null;
+                    const dx = ptB.x - ptA.x;
+                    const dy = ptB.y - ptA.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d < 0.25) return null;
+                    const ux = dx / d;
+                    const uy = dy / d;
+                    const nx = -uy;
+                    const ny = ux;
+                    const tLen = Math.min(d * 0.45, Math.max(0.65, w * 2.1));
+                    const halfBase = Math.max(w * 0.95, 0.42);
+                    const apexX = ptA.x + ux * tLen;
+                    const apexY = ptA.y + uy * tLen;
+                    return (
+                      <polygon
+                        key={key}
+                        points={`${ptA.x + nx * halfBase},${ptA.y + ny * halfBase} ${ptA.x - nx * halfBase},${ptA.y - ny * halfBase} ${apexX},${apexY}`}
+                        fill={baseCol}
+                        pointerEvents="none"
+                      />
+                    );
+                  };
                   return (
                     <g
                       key={tr.id}
+                      onDoubleClick={e => {
+                        if (activeTool !== 'select') return;
+                        e.stopPropagation();
+                        setSelectedTraceId(tr.id);
+                        setSelectedTraceIds([tr.id]);
+                        setMovingTraceId(tr.id);
+                        flashBanner('Drag and move active — hover a line/corner to slide perpendicularly, click outside to finish');
+                      }}
+                      onPointerMove={e => {
+                        if (!isMovingThis || !pcbSvgRef.current) return;
+                        const pt = svgPointFromEvent(pcbSvgRef.current, e.clientX, e.clientY);
+                        for (let ci = 1; ci < tr.points.length - 1; ci++) {
+                          if (Math.hypot(pt.x - tr.points[ci].x, pt.y - tr.points[ci].y) < 0.7) {
+                            setTraceHoverCursor('move');
+                            return;
+                          }
+                        }
+                        for (let si = 0; si < tr.points.length - 1; si++) {
+                          const a = tr.points[si];
+                          const b = tr.points[si + 1];
+                          const vx = b.x - a.x;
+                          const vy = b.y - a.y;
+                          const l2 = vx * vx + vy * vy;
+                          if (l2 < 1e-4) continue;
+                          const t = Math.max(0, Math.min(1, ((pt.x - a.x) * vx + (pt.y - a.y) * vy) / l2));
+                          if (Math.hypot(pt.x - (a.x + t * vx), pt.y - (a.y + t * vy)) < 0.85) {
+                            setTraceHoverCursor(Math.abs(vx) >= Math.abs(vy) ? 'ns-resize' : 'ew-resize');
+                            return;
+                          }
+                        }
+                        setTraceHoverCursor('move');
+                      }}
+                      onPointerLeave={() => {
+                        if (isMovingThis) setTraceHoverCursor(null);
+                      }}
                       onPointerDown={e => {
                         if (e.shiftKey || activeTool !== 'select') return;
                         if (e.button === 2) {
@@ -6172,7 +7461,20 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         }
                         if (e.button !== 0) return;
                         e.stopPropagation();
+                        if (e.ctrlKey || e.metaKey) {
+                          setSelectedTraceIds(prev => {
+                            if (prev.includes(tr.id)) return prev.filter(id => id !== tr.id);
+                            if (prev.length >= 8) {
+                              flashBanner('Maximum 8 traces can be selected for multiple trace routing');
+                              return prev;
+                            }
+                            return [...prev, tr.id];
+                          });
+                          setSelectedTraceId(tr.id);
+                          return;
+                        }
                         setSelectedTraceId(tr.id);
+                        setSelectedTraceIds([tr.id]);
                         setSelectedIds([]);
                         setSelectedPadId(null);
                         setSelectedViaIds([]);
@@ -6180,6 +7482,31 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         setTraceActionMenu(null);
                         if (movingTraceId === tr.id && tr.points.length >= 2) {
                           const pt = svgPointFromEvent(pcbSvgRef.current, e.clientX, e.clientY);
+                          let hitCorner: number | undefined;
+                          let hitSeg: number | undefined;
+                          let isHoriz: boolean | undefined;
+                          for (let ci = 1; ci < tr.points.length - 1; ci++) {
+                            if (Math.hypot(pt.x - tr.points[ci].x, pt.y - tr.points[ci].y) < 0.75) {
+                              hitCorner = ci;
+                              break;
+                            }
+                          }
+                          if (hitCorner === undefined) {
+                            for (let si = 0; si < tr.points.length - 1; si++) {
+                              const a = tr.points[si];
+                              const b = tr.points[si + 1];
+                              const vx = b.x - a.x;
+                              const vy = b.y - a.y;
+                              const l2 = vx * vx + vy * vy;
+                              if (l2 < 1e-4) continue;
+                              const t = Math.max(0, Math.min(1, ((pt.x - a.x) * vx + (pt.y - a.y) * vy) / l2));
+                              if (Math.hypot(pt.x - (a.x + t * vx), pt.y - (a.y + t * vy)) < 1.0) {
+                                hitSeg = si;
+                                isHoriz = Math.abs(vx) >= Math.abs(vy);
+                                break;
+                              }
+                            }
+                          }
                           setTraceDragState({
                             traceId: tr.id,
                             startSvgX: pt.x,
@@ -6187,20 +7514,25 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             origPoints: tr.points.map(p => ({ ...p })),
                             pinStartFixed: isPointAnchoredToPin(tr.points[0]),
                             pinEndFixed: isPointAnchoredToPin(tr.points[tr.points.length - 1]),
+                            segmentIndex: hitSeg,
+                            cornerIndex: hitCorner,
+                            isHorizSeg: isHoriz,
                           });
                         }
                       }}
                       onContextMenu={e => {
-                        if (activeTool !== 'select') return;
+                        if (activeTool !== 'select' && activeTool !== 'trace') return;
                         e.preventDefault();
                         e.stopPropagation();
                         setSelectedTraceId(tr.id);
+                        setSelectedTraceIds(prev => (prev.includes(tr.id) ? prev : [tr.id]));
                         setSelectedIds([]);
                         setSelectedPadId(null);
                         setSelectedViaIds([]);
                         setSelectedGraphicId(null);
                         setTraceActionMenu({ traceId: tr.id, x: e.clientX, y: e.clientY });
                       }}
+                      style={isMovingThis && traceHoverCursor ? { cursor: traceHoverCursor } : undefined}
                       className={
                         isMovingThis
                           ? 'cursor-move'
@@ -6209,24 +7541,96 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           : ''
                       }
                     >
+                      {tr.points.length >= 2 && isPointAnchoredToPin(pStart) && renderTeardrop(pStart, tr.points[1], `td_s_${tr.id}`)}
+                      {tr.points.length >= 2 && isPointAnchoredToPin(pEnd) && renderTeardrop(pEnd, tr.points[tr.points.length - 2], `td_e_${tr.id}`)}
+                      {isJumper && pStart && pEnd && (
+                        <line
+                          x1={pStart.x}
+                          y1={pStart.y}
+                          x2={pEnd.x}
+                          y2={pEnd.y}
+                          stroke={project.setup.silkscreenColor || '#ffffff'}
+                          strokeWidth={0.18}
+                          strokeDasharray="0.9 0.5"
+                          pointerEvents="none"
+                        />
+                      )}
                       <polyline
                         points={ptsStr}
                         fill="none"
                         stroke={baseCol}
-                        strokeWidth={w}
+                        strokeWidth={isJumper ? Math.max(0.28, w * 0.9) : w}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
                       <polyline
                         points={ptsStr}
                         fill="none"
-                        stroke={tr.exposed ? '#fef08a' : '#ffffff'}
-                        strokeOpacity={isSelTr || isMovingThis ? 0.72 : tr.exposed ? 0.55 : 0.18}
-                        strokeWidth={Math.max(0.05, w * 0.26)}
+                        stroke={isJumper ? '#ffffff' : tr.exposed ? '#fef08a' : '#ffffff'}
+                        strokeOpacity={isSelTr || isMovingThis ? 0.85 : isJumper ? 0.72 : tr.exposed ? 0.55 : 0.18}
+                        strokeWidth={Math.max(0.05, w * 0.28)}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         pointerEvents="none"
                       />
+                      {/* Naturally exposed (resist-free) trace edge shoulder where trace enters a pad */}
+                      {!isJumper && !isSelTr && !isMovingThis && tr.points.length >= 2 && (
+                        <>
+                          {isPointAnchoredToPin(pStart) && (() => {
+                            const dx = tr.points[1].x - pStart.x;
+                            const dy = tr.points[1].y - pStart.y;
+                            const d = Math.hypot(dx, dy);
+                            if (d < 0.05) return null;
+                            const eLen = Math.min(d, 0.7);
+                            return (
+                              <line
+                                x1={pStart.x}
+                                y1={pStart.y}
+                                x2={pStart.x + (dx / d) * eLen}
+                                y2={pStart.y + (dy / d) * eLen}
+                                stroke="#eab308"
+                                strokeWidth={w * 1.04}
+                                strokeLinecap="round"
+                                pointerEvents="none"
+                              />
+                            );
+                          })()}
+                          {isPointAnchoredToPin(pEnd) && (() => {
+                            const prev = tr.points[tr.points.length - 2];
+                            const dx = prev.x - pEnd.x;
+                            const dy = prev.y - pEnd.y;
+                            const d = Math.hypot(dx, dy);
+                            if (d < 0.05) return null;
+                            const eLen = Math.min(d, 0.7);
+                            return (
+                              <line
+                                x1={pEnd.x}
+                                y1={pEnd.y}
+                                x2={pEnd.x + (dx / d) * eLen}
+                                y2={pEnd.y + (dy / d) * eLen}
+                                stroke="#eab308"
+                                strokeWidth={w * 1.04}
+                                strokeLinecap="round"
+                                pointerEvents="none"
+                              />
+                            );
+                          })()}
+                        </>
+                      )}
+                      {isJumper && (
+                        <text
+                          x={midX}
+                          y={midY - 0.85}
+                          textAnchor="middle"
+                          fontSize={1.35}
+                          fontWeight="bold"
+                          fontFamily="monospace"
+                          fill={project.setup.silkscreenColor || '#ffffff'}
+                          pointerEvents="none"
+                        >
+                          {tr.jumperRef || 'J1'}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
@@ -6286,11 +7690,30 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     comp.packageType
                   );
 
+                  const pcbOrig = dragMoveState?.scope === 'pcb'
+                    ? dragMoveState.origPositions.find(o => o.id === comp.instanceId)
+                    : undefined;
+                  const renderPcbX = pcbOrig ? snapPcb(pcbOrig.x + dragMoveState!.dx) : comp.pcbX;
+                  const renderPcbY = pcbOrig ? snapPcb(pcbOrig.y + dragMoveState!.dy) : comp.pcbY;
+                  const hitX = Math.min(minX, outlineX) - 0.5;
+                  const hitY = Math.min(minY, outlineY) - 0.5;
+                  const hitW = Math.max(maxX, outlineX + outlineW) + 0.5 - hitX;
+                  const hitH = Math.max(maxY, outlineY + outlineH) + 0.5 - hitY;
+
                   return (
                     <g
                       key={comp.instanceId}
-                      transform={`translate(${comp.pcbX}, ${comp.pcbY}) rotate(${comp.pcbRotation})`}
+                      ref={node => {
+                        const k = `pcb:${comp.instanceId}`;
+                        if (node) compGroupRefs.current.set(k, node);
+                        else compGroupRefs.current.delete(k);
+                      }}
+                      transform={`translate(${renderPcbX}, ${renderPcbY}) rotate(${comp.pcbRotation})`}
                       onPointerDown={e => {
+                        if (e.button === 2) {
+                          e.stopPropagation();
+                          return;
+                        }
                         if (e.button !== 0 || e.shiftKey) return;
                         if (activeTool !== 'select' && !moveModeActive) return;
                         e.stopPropagation();
@@ -6303,17 +7726,53 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         setSelectedTraceId(null);
                         setSelectedViaIds([]);
                         setTraceActionMenu(null);
+                        setCompContextMenu(null);
 
                         if (activeTool === 'select' || moveModeActive || e.detail === 2) {
                           const pt = svgPointFromEvent(pcbSvgRef.current, e.clientX, e.clientY);
                           const origPositions = project.components
                             .filter(c => multiIds.includes(c.instanceId))
-                            .map(c => ({ id: c.instanceId, x: c.pcbX, y: c.pcbY }));
-                          setDragMoveState({ startSvgX: pt.x, startSvgY: pt.y, origPositions });
+                            .map(c => ({ id: c.instanceId, x: c.pcbX, y: c.pcbY, rot: c.pcbRotation }));
+                          setDragMoveState({
+                            scope: 'pcb',
+                            startSvgX: pt.x,
+                            startSvgY: pt.y,
+                            dx: 0,
+                            dy: 0,
+                            origPositions,
+                          });
                         }
+                      }}
+                      onContextMenu={e => {
+                        if (activeTool === 'trace' || activeTool === 'place_component' || activeTool === 'place_custom_pad' || Boolean(zoneDrawTarget) || pcbBorderMode) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setSelectedIds([comp.instanceId]);
+                        setSelectedTraceId(null);
+                        setSelectedPadId(null);
+                        setSelectedViaIds([]);
+                        setSelectedGraphicId(null);
+                        setTraceActionMenu(null);
+                        setCompContextMenu({
+                          instanceId: comp.instanceId,
+                          x: Math.min(e.clientX, Math.max(12, window.innerWidth - 210)),
+                          y: Math.min(e.clientY, Math.max(12, window.innerHeight - 180)),
+                        });
                       }}
                       className={activeTool === 'trace' ? '' : 'cursor-move'}
                     >
+                      {/* Full interior hitbox so clicking/dragging/right-clicking anywhere on component works reliably */}
+                      <rect
+                        x={hitX}
+                        y={hitY}
+                        width={hitW}
+                        height={hitH}
+                        fill="rgba(0,0,0,0.001)"
+                        stroke={isSel ? '#38bdf8' : 'none'}
+                        strokeWidth={isSel ? 0.14 : 0}
+                        strokeDasharray={isSel ? '0.6 0.4' : undefined}
+                        pointerEvents={isRouting ? 'none' : 'all'}
+                      />
                       {isLayerVisible('silkTop') && (
                         <>
                           {(() => {
@@ -6418,6 +7877,164 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                                   <line x1={-plateX} y1={-plateH} x2={-plateX} y2={plateH} strokeWidth={sw * 1.25} />
                                   <line x1={plateX} y1={-plateH} x2={plateX} y2={plateH} strokeWidth={sw * 1.25} />
                                   <line x1={plateX} y1={0} x2={rEdge - 0.25} y2={0} strokeWidth={sw} />
+                                </g>
+                              );
+                            }
+                            if (fpStyle === 'PKO') {
+                              // Footprint A: Circle silkscreen enclosing 2 round THT pads horizontally
+                              const r = Math.max(outlineW / 2, outlineH / 2, Math.abs(minX) + 0.65, Math.abs(maxX) + 0.65, Math.abs(minY) + 0.65, Math.abs(maxY) + 0.65);
+                              return (
+                                <circle cx={0} cy={0} r={r} fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.2} />
+                              );
+                            }
+                            if (fpStyle === 'TOROID') {
+                              // Standing Mix-26 vertical toroid inductor silkscreen outline
+                              const rx = Math.max(outlineW / 2, Math.abs(maxX) + 0.9);
+                              const ry = Math.max(outlineH / 2, Math.abs(maxY) + 0.9);
+                              return (
+                                <g fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.15}>
+                                  <rect x={-rx} y={-ry} width={rx * 2} height={ry * 2} rx={Math.min(1.4, ry * 0.35)} />
+                                  <line x1={-rx + 0.5} y1={-ry * 0.35} x2={rx - 0.5} y2={-ry * 0.35} strokeDasharray="0.9 0.7" opacity={0.55} strokeWidth={sw * 0.85} />
+                                  <line x1={-rx + 0.5} y1={ry * 0.35} x2={rx - 0.5} y2={ry * 0.35} strokeDasharray="0.9 0.7" opacity={0.55} strokeWidth={sw * 0.85} />
+                                </g>
+                              );
+                            }
+                            if (fpStyle === 'TBLOCK') {
+                              // Footprint B: Rectangle with small cut-off front strip enclosing N round pads
+                              const xL = Math.min(outlineX, minX - 1.1);
+                              const xR = Math.max(outlineX + outlineW, maxX + 1.1);
+                              const yT = Math.min(outlineY, minY - 1.2);
+                              const yB = Math.max(outlineY + outlineH, maxY + 1.4);
+                              const h = yB - yT;
+                              const divY = yB - Math.max(1.2, h * 0.22);
+                              return (
+                                <g fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.15} strokeLinejoin="round">
+                                  <rect x={xL} y={yT} width={xR - xL} height={h} />
+                                  <line x1={xL} y1={divY} x2={xR} y2={divY} />
+                                </g>
+                              );
+                            }
+                            if (fpStyle === 'TANT') {
+                              // Footprint C: Cathode/positive pad fully surrounded by rounded-rect silkscreen border
+                              const p0 = pads[0];
+                              if (p0) {
+                                const m = 0.28;
+                                const rw = p0.width + m * 2;
+                                const rh = p0.height + m * 2;
+                                return (
+                                  <rect
+                                    x={p0.x - rw / 2}
+                                    y={p0.y - rh / 2}
+                                    width={rw}
+                                    height={rh}
+                                    rx={Math.min(0.45, Math.min(rw, rh) * 0.26)}
+                                    fill="none"
+                                    stroke={silkStrokeColor}
+                                    strokeWidth={sw * 1.25}
+                                  />
+                                );
+                              }
+                            }
+                            if (fpStyle === 'DIODE_SMD_U') {
+                              // Footprint D: Cathode pad half-way surrounded by a U-shaped rounded-corner silkscreen mark
+                              const p0 = pads[0];
+                              const p1 = pads[1];
+                              if (p0 && p1) {
+                                const m = 0.28;
+                                const hw = p0.width / 2 + m;
+                                const hh = p0.height / 2 + m;
+                                const r = Math.min(0.35, Math.min(hw, hh) * 0.45);
+                                const isHoriz = Math.abs(p1.x - p0.x) >= Math.abs(p1.y - p0.y);
+                                if (isHoriz) {
+                                  const dir = p0.x <= p1.x ? -1 : 1; // outer direction
+                                  const ox = p0.x + dir * hw;
+                                  const d = `M ${p0.x} ${p0.y - hh} L ${ox - dir * r} ${p0.y - hh} Q ${ox} ${p0.y - hh} ${ox} ${p0.y - hh + r} L ${ox} ${p0.y + hh - r} Q ${ox} ${p0.y + hh} ${ox - dir * r} ${p0.y + hh} L ${p0.x} ${p0.y + hh}`;
+                                  return <path d={d} fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.25} strokeLinecap="round" strokeLinejoin="round" />;
+                                }
+                                const dir = p0.y <= p1.y ? -1 : 1;
+                                const oy = p0.y + dir * hh;
+                                const d = `M ${p0.x - hw} ${p0.y} L ${p0.x - hw} ${oy - dir * r} Q ${p0.x - hw} ${oy} ${p0.x - hw + r} ${oy} L ${p0.x + hw - r} ${oy} Q ${p0.x + hw} ${oy} ${p0.x + hw} ${oy - dir * r} L ${p0.x + hw} ${p0.y}`;
+                                return <path d={d} fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.25} strokeLinecap="round" strokeLinejoin="round" />;
+                              }
+                            }
+                            if (fpStyle === 'SIL_BOX' || fpStyle === 'DIL_BOX') {
+                              // Footprints E (SIL) & F (DIL): tight rectangle framing all rows of round THT pads
+                              const padOff = 0.52;
+                              const xL = Math.min(outlineX, minX - padOff);
+                              const xR = Math.max(outlineX + outlineW, maxX + padOff);
+                              const yT = Math.min(outlineY, minY - padOff);
+                              const yB = Math.max(outlineY + outlineH, maxY + padOff);
+                              return (
+                                <rect x={xL} y={yT} width={xR - xL} height={yB - yT} fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.15} strokeLinejoin="round" />
+                              );
+                            }
+                            if (fpStyle === 'LED_THT_D') {
+                              // Footprint G: D-shaped circle (flat vertical cut on left -X cathode side)
+                              const r = Math.max(outlineW / 2, outlineH / 2, Math.abs(minX) + 0.55, Math.abs(maxX) + 0.55);
+                              const flatX = -r * 0.78;
+                              const dy = Math.sqrt(Math.max(0, r * r - flatX * flatX));
+                              return (
+                                <path
+                                  d={`M ${flatX} ${-dy} A ${r} ${r} 0 1 1 ${flatX} ${dy} Z`}
+                                  fill="none"
+                                  stroke={silkStrokeColor}
+                                  strokeWidth={sw * 1.2}
+                                  strokeLinejoin="round"
+                                />
+                              );
+                            }
+                            if (fpStyle === 'RES_AXIAL_H' || fpStyle === 'DIODE_AXIAL_I') {
+                              // Footprints H (resistor) & I (diode with filled left cathode band)
+                              const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+                              const lIn = sortedPads[0] ? sortedPads[0].x + sortedPads[0].width / 2 : minX;
+                              const rIn = sortedPads[1] ? sortedPads[1].x - sortedPads[1].width / 2 : maxX;
+                              const gap = Math.max(1.2, rIn - lIn);
+                              const bw = Math.max(1.0, gap * 0.62);
+                              const bh = Math.max(1.0, Math.min(outlineH > 0.3 ? outlineH : bw * 0.42, bw * 0.56));
+                              const bandW = bw * 0.24;
+                              return (
+                                <g fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.15} strokeLinecap="round" strokeLinejoin="round">
+                                  <line x1={lIn + 0.15} y1={0} x2={-bw / 2} y2={0} />
+                                  <line x1={bw / 2} y1={0} x2={rIn - 0.15} y2={0} />
+                                  <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} />
+                                  {fpStyle === 'DIODE_AXIAL_I' && (
+                                    <rect x={-bw / 2} y={-bh / 2} width={bandW} height={bh} fill={silkStrokeColor} />
+                                  )}
+                                </g>
+                              );
+                            }
+                            if (fpStyle === 'CBB_J') {
+                              // Footprint J: rounded-rect body containing non-polarized capacitor symbol (-| |-)
+                              const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+                              const lIn = sortedPads[0] ? sortedPads[0].x + sortedPads[0].width / 2 : minX;
+                              const rIn = sortedPads[1] ? sortedPads[1].x - sortedPads[1].width / 2 : maxX;
+                              const bw = Math.max(2.6, (rIn - lIn) * 0.78);
+                              const bh = Math.max(2.2, Math.min(outlineH * 0.9, bw * 0.65));
+                              const pOff = Math.max(0.26, Math.min(0.55, bw * 0.08));
+                              const pH = Math.max(0.6, bh * 0.34);
+                              return (
+                                <g fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.15} strokeLinecap="round" strokeLinejoin="round">
+                                  <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={Math.min(0.65, bh * 0.22)} />
+                                  <line x1={-bw * 0.34} y1={0} x2={-pOff} y2={0} />
+                                  <line x1={-pOff} y1={-pH} x2={-pOff} y2={pH} strokeWidth={sw * 1.35} />
+                                  <line x1={pOff} y1={-pH} x2={pOff} y2={pH} strokeWidth={sw * 1.35} />
+                                  <line x1={pOff} y1={0} x2={bw * 0.34} y2={0} />
+                                </g>
+                              );
+                            }
+                            if (fpStyle === 'CAP_ALU_K') {
+                              // Footprint K: top & bottom angled/chamfered silkscreen lines (beveled left corners, straight right corners)
+                              const xL = Math.min(outlineX, minX - 0.15);
+                              const xR = Math.max(outlineX + outlineW, maxX + 0.2);
+                              const yT = Math.min(outlineY, minY - 0.35);
+                              const yB = Math.max(outlineY + outlineH, maxY + 0.35);
+                              const ch = Math.max(0.65, Math.min(1.8, (xR - xL) * 0.26));
+                              const yMidPadT = Math.min(-0.6, minY * 0.6);
+                              const yMidPadB = Math.max(0.6, maxY * 0.6);
+                              return (
+                                <g fill="none" stroke={silkStrokeColor} strokeWidth={sw * 1.2} strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points={`${xL},${yMidPadT} ${xL + ch},${yT} ${xR},${yT} ${xR},${yMidPadT}`} />
+                                  <polyline points={`${xL},${yMidPadB} ${xL + ch},${yB} ${xR},${yB} ${xR},${yMidPadB}`} />
                                 </g>
                               );
                             }
@@ -6569,9 +8186,10 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           const isTht = pad.type === 'tht';
                           const isActiveNetPad =
                             isRouting && activeTraceNetPadKeys.has(`${comp.instanceId}:${pad.number}`);
+                          const isRoutedPad = routedPadKeySet.has(`${comp.instanceId}:${pad.number}`);
                           const padHighlighted = isSel || isActiveNetPad;
-                          const fillTone = padHighlighted ? '#ffffff' : isTht ? '#eab308' : padColor;
-                          const labelFont = Math.max(0.28, Math.min(pad.width, pad.height) * 0.46);
+                          const fillTone = padHighlighted ? '#ffffff' : isTht || isRoutedPad ? '#eab308' : padColor;
+                          const labelFont = Math.max(0.22, Math.min(pad.width, pad.height) * (pad.shape === 'round' ? 0.36 : 0.46));
                           if (pad.shape === 'round') {
                             return (
                               <g key={String(pad.number)}>
@@ -6584,7 +8202,12 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                                   strokeWidth={isActiveNetPad ? 0.16 : isTht ? 0.12 : 0}
                                 />
                                 {isTht && (
-                                  <circle cx={pad.x} cy={pad.y} r={pad.width * 0.27} fill="#0f172a" />
+                                  <circle
+                                    cx={pad.x}
+                                    cy={pad.y}
+                                    r={pad.width * ((matchedLib?.packageSpec?.family === 'MOV' || (comp.packageType || '').toUpperCase().startsWith('MOV-')) ? 0.36 : 0.27)}
+                                    fill="#3b485c"
+                                  />
                                 )}
                                 {pcbZoom >= 1.15 && !isTht && (
                                   <text
@@ -6603,14 +8226,22 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             );
                           }
                           if (pad.isThermalPad || pad.shape === 'chamfer_rect') {
-                            const hw = pad.width / 2;
-                            const hh = pad.height / 2;
-                            const ch = Math.min(pad.width, pad.height) * 0.22;
-                            const d = `M ${pad.x - hw + ch} ${pad.y - hh} L ${pad.x + hw} ${
-                              pad.y - hh
-                            } L ${pad.x + hw} ${pad.y + hh} L ${pad.x - hw} ${pad.y + hh} L ${
-                              pad.x - hw
-                            } ${pad.y - hh + ch} Z`;
+                            const isOctPad = pad.shape === 'chamfer_rect' && !pad.isThermalPad;
+                            const sScale = isOctPad ? 1.12 : 1;
+                            const hw = (pad.width / 2) * sScale;
+                            const hh = (pad.height / 2) * sScale;
+                            const ch = Math.min(pad.width * sScale, pad.height * sScale) * (isOctPad ? 0.292893 : 0.22);
+                            const d = isOctPad
+                              ? `M ${pad.x - hw + ch} ${pad.y - hh} L ${pad.x + hw - ch} ${pad.y - hh} L ${pad.x + hw} ${
+                                  pad.y - hh + ch
+                                } L ${pad.x + hw} ${pad.y + hh - ch} L ${pad.x + hw - ch} ${pad.y + hh} L ${
+                                  pad.x - hw + ch
+                                } ${pad.y + hh} L ${pad.x - hw} ${pad.y + hh - ch} L ${pad.x - hw} ${
+                                  pad.y - hh + ch
+                                } Z`
+                              : `M ${pad.x - hw + ch} ${pad.y - hh} L ${pad.x + hw} ${pad.y - hh} L ${
+                                  pad.x + hw
+                                } ${pad.y + hh} L ${pad.x - hw} ${pad.y + hh} L ${pad.x - hw} ${pad.y - hh + ch} Z`;
                             return (
                               <g key={String(pad.number)}>
                                 <path
@@ -6619,7 +8250,15 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                                   stroke={isActiveNetPad ? '#bae6fd' : 'none'}
                                   strokeWidth={isActiveNetPad ? 0.16 : 0}
                                 />
-                                {pcbZoom >= 1.0 && (
+                                {isOctPad && isTht && (
+                                  <circle
+                                    cx={pad.x}
+                                    cy={pad.y}
+                                    r={Math.min(pad.width, pad.height) * 0.27}
+                                    fill="#3b485c"
+                                  />
+                                )}
+                                {pcbZoom >= 1.0 && !isTht && (
                                   <text
                                     x={pad.x}
                                     y={pad.y + labelFont * 0.25}
@@ -6653,7 +8292,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                                   cx={pad.x}
                                   cy={pad.y}
                                   r={Math.min(pad.width, pad.height) * 0.25}
-                                  fill="#0f172a"
+                                  fill="#3b485c"
                                 />
                               )}
                               {pcbZoom >= 1.15 && !isTht && (
@@ -6683,11 +8322,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     isSpecificNetName(activeTraceNet) &&
                     isSameNetName(activeTraceNet, cp.label || '');
                   const isSel = (activeTool !== 'trace' && selectedPadId === cp.id) || isActiveNetPad;
-                  const fillCol = isSel ? '#ffffff' : getLayerColor(cp.layer);
+                  const isRoutedCp = routedPadKeySet.has(`cp:${cp.id}`);
+                  const fillCol = isSel ? '#ffffff' : isRoutedCp ? '#eab308' : getLayerColor(cp.layer);
                   const drillR = cp.drillRadiusMm ?? Math.min(cp.width, cp.height) * 0.25;
                   return (
                     <g
                       key={cp.id}
+                      ref={node => {
+                        if (node) customPadRefs.current.set(cp.id, node);
+                        else customPadRefs.current.delete(cp.id);
+                      }}
                       transform={`translate(${cp.x}, ${cp.y})`}
                       onPointerDown={e => {
                         if (activeTool === 'trace' || e.button !== 0 || e.shiftKey) return;
@@ -6702,6 +8346,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           startSvgY: pt.y,
                           origX: cp.x,
                           origY: cp.y,
+                          dx: 0,
+                          dy: 0,
                         });
                       }}
                       onContextMenu={e => {
@@ -6711,18 +8357,28 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       className={activeTool === 'trace' ? '' : 'cursor-move'}
                     >
                       {cp.shape === 'round' ? (
-                        <circle cx={0} cy={0} r={cp.width / 2} fill={fillCol} />
+                        <circle cx={0} cy={0} r={Math.min(cp.width, cp.height) / 2} fill={fillCol} />
                       ) : cp.shape === 'chamfer_rect' ? (
-                        <path
-                          d={`M ${-cp.width / 2 + Math.min(cp.width, cp.height) * ((cp.chamferPct || 20) / 100)} ${
-                            -cp.height / 2
-                          } L ${cp.width / 2} ${-cp.height / 2} L ${cp.width / 2} ${cp.height / 2} L ${
-                            -cp.width / 2
-                          } ${cp.height / 2} L ${-cp.width / 2} ${
-                            -cp.height / 2 + Math.min(cp.width, cp.height) * ((cp.chamferPct || 20) / 100)
-                          } Z`}
-                          fill={fillCol}
-                        />
+                        (() => {
+                          const cw = cp.width;
+                          const chH = cp.height;
+                          const ch = Math.min(cw, chH) * 0.292893;
+                          return (
+                            <path
+                              d={`M ${-cw / 2 + ch} ${-chH / 2} L ${cw / 2 - ch} ${
+                                -chH / 2
+                              } L ${cw / 2} ${-chH / 2 + ch} L ${cw / 2} ${
+                                chH / 2 - ch
+                              } L ${cw / 2 - ch} ${chH / 2} L ${-cw / 2 + ch} ${
+                                chH / 2
+                              } L ${-cw / 2} ${chH / 2 - ch} L ${-cw / 2} ${
+                                -chH / 2 + ch
+                              } Z`}
+                              fill={isSel ? '#ffffff' : fillCol}
+                              stroke="none"
+                            />
+                          );
+                        })()
                       ) : cp.shape === 'slot' ? (
                         <rect
                           x={-cp.width / 2}
@@ -6730,6 +8386,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           width={cp.width}
                           height={cp.height}
                           rx={cp.height / 2}
+                          ry={cp.height / 2}
                           fill={fillCol}
                         />
                       ) : (
@@ -6754,25 +8411,68 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       {(cp.mountType === 'tht' || (cp.drillRadiusMm ?? 0) > 0) &&
                         (cp.shape === 'slot' ? (
                           (() => {
-                            const holeH = drillR * 2;
+                            const holeH = Math.min(drillR * 2, cp.height * 0.85);
+                            const holeR = holeH / 2;
                             const holeLen = Math.max(
-                              holeH + 0.25,
-                              cp.width - Math.max(0.2, cp.height - holeH)
+                              holeH + 0.14,
+                              Math.min(cp.width - 0.24, cp.width - Math.max(0.24, cp.height - holeH))
                             );
+                            const innerPad = Math.min(0.12, holeH * 0.16);
                             return (
-                              <rect
-                                x={-holeLen / 2}
-                                y={-drillR}
-                                width={holeLen}
-                                height={holeH}
-                                rx={drillR}
-                                fill="#0f172a"
-                              />
+                              <g>
+                                <rect
+                                  x={-holeLen / 2}
+                                  y={-holeR}
+                                  width={holeLen}
+                                  height={holeH}
+                                  rx={holeR}
+                                  ry={holeR}
+                                  fill="#090e1a"
+                                  stroke="#1e293b"
+                                  strokeWidth={Math.max(0.06, holeH * 0.09)}
+                                />
+                                <rect
+                                  x={-holeLen / 2 + innerPad}
+                                  y={-holeR + innerPad}
+                                  width={Math.max(0.12, holeLen - innerPad * 2)}
+                                  height={Math.max(0.12, holeH - innerPad * 2)}
+                                  rx={Math.max(0.06, holeR - innerPad)}
+                                  ry={Math.max(0.06, holeR - innerPad)}
+                                  fill="#02050a"
+                                />
+                              </g>
                             );
                           })()
                         ) : (
-                          <circle cx={0} cy={0} r={drillR} fill="#0f172a" />
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={Math.min(drillR, Math.min(cp.width, cp.height) * 0.44)}
+                            fill="#090e1a"
+                            stroke="#1e293b"
+                            strokeWidth={0.05}
+                          />
                         ))}
+                      {/* 2D Midpoint Stitching Vias on THT Round & Slot pads */}
+                      {cp.mountType === 'tht' &&
+                        cp.addStitches &&
+                        (cp.shape === 'round' || cp.shape === 'slot') &&
+                        computePadStitchOffsets({
+                          shape: cp.shape,
+                          widthMm: cp.width,
+                          heightMm: cp.height,
+                          drillRadiusMm: drillR,
+                          stitchCount: cp.stitchCount || (cp.shape === 'slot' ? 8 : 6),
+                        }).map((st, sIdx) => {
+                          const ringW = Math.max(0.18, Math.min(cp.width, cp.height) / 2 - drillR);
+                          const stOuter = Math.max(0.11, Math.min(0.24, ringW * 0.26));
+                          return (
+                            <g key={`st-${sIdx}`} transform={`translate(${st.x}, ${st.y})`} pointerEvents="none">
+                              <circle r={stOuter} fill="#facc15" stroke="#0f172a" strokeWidth={0.04} />
+                              <circle r={stOuter * 0.52} fill="#3b485c" />
+                            </g>
+                          );
+                        })}
                     </g>
                   );
                 })}
@@ -6787,6 +8487,10 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   return (
                     <g
                       key={v.id}
+                      ref={node => {
+                        if (node) viaGroupRefs.current.set(v.id, node);
+                        else viaGroupRefs.current.delete(v.id);
+                      }}
                       transform={`translate(${v.x}, ${v.y})`}
                       onPointerDown={e => {
                         if (e.shiftKey || activeTool === 'trace' || e.button !== 0) return;
@@ -6815,6 +8519,18 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           });
                         }
                       }}
+                      onContextMenu={e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (project.setup.boardMode === 'flexible' && project.setup.layerCount === 1) {
+                          flashBanner('Vias are disabled on 1-layer Flexible PCB');
+                          return;
+                        }
+                        const activeIds = selectedViaIds.includes(v.id) ? selectedViaIds : [v.id];
+                        setSelectedViaIds(activeIds);
+                        setOpenMenu(null);
+                        setIsViaStyleDialogOpen(true);
+                      }}
                       className={
                         activeTool === 'trace' ? '' : isSelV ? 'cursor-move' : 'cursor-pointer'
                       }
@@ -6827,7 +8543,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                         stroke={isSelV ? '#38bdf8' : 'none'}
                         strokeWidth={0.2}
                       />
-                      <circle cx={0} cy={0} r={v.drillMm / 2} fill="#1e293b" />
+                      <circle cx={0} cy={0} r={v.drillMm / 2} fill="#3b485c" />
                     </g>
                   );
                 })}
@@ -6853,9 +8569,23 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       );
                     })}
 
-                {/* Shape / Board Border / Copper Zone Live Drag Preview */}
+                {/* Shape / Board Border / Copper Zone / Yellow Meter Rule Live Drag Preview */}
                 {shapeDraft && (() => {
-                  const strokeCol = pcbBorderMode ? '#facc15' : zoneDrawTarget ? '#f59e0b' : '#ffffff';
+                  if (activeTool === 'dimension') {
+                    const dx = shapeDraft.x2 - shapeDraft.x1;
+                    const dy = shapeDraft.y2 - shapeDraft.y1;
+                    const lenMm = Math.hypot(dx, dy);
+                    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+                    return (
+                      <g pointerEvents="none" transform={`translate(${shapeDraft.x1}, ${shapeDraft.y1}) rotate(${ang})`}>
+                        <rect x={0} y={-1.2} width={Math.max(0.5, lenMm)} height={2.4} rx={0.22} fill="#facc15" fillOpacity={0.78} stroke="#a16207" strokeWidth={0.14} />
+                        <text x={lenMm / 2} y={0.42} textAnchor="middle" fontSize={1.0} fontWeight="bold" fill="#0f172a">
+                          {lenMm.toFixed(1)}mm
+                        </text>
+                      </g>
+                    );
+                  }
+                  const strokeCol = zoneDrawTarget ? '#f59e0b' : '#fef08a';
                   const dash = zoneDrawTarget ? '0.9 0.6' : undefined;
                   if (activeTool === 'circle') {
                     return (
@@ -6932,8 +8662,8 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       : { x: shapeDraft.x2, y: shapeDraft.y2 };
                     return (
                       <g pointerEvents="none">
-                        <polyline
-                          points={[...shapeDraft.pts, cursorPt].map(p => `${p.x},${p.y}`).join(' ')}
+                        <path
+                          d={buildPolySvgPathD([...shapeDraft.pts, cursorPt], shapeDraft.arcIndices, false)}
                           fill="none"
                           stroke={strokeCol}
                           strokeWidth={0.32}
@@ -6941,7 +8671,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                           strokeLinejoin="round"
                         />
                         {shapeDraft.pts.map((pt, idx) => (
-                          <circle key={`pcb_dp_${idx}`} cx={pt.x} cy={pt.y} r={0.4} fill={strokeCol} />
+                          <circle key={`pcb_dp_${idx}`} cx={pt.x} cy={pt.y} r={0.4} fill={strokeCol} stroke="#ca8a04" strokeWidth={0.08} />
                         ))}
                       </g>
                     );
@@ -7046,7 +8776,24 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   return (
                     <g transform={`translate(${gx}, ${gy})`} opacity={0.45} pointerEvents="none">
                       {pendingPadPreset.shape === 'round' ? (
-                        <circle cx={0} cy={0} r={pendingPadPreset.lengthMm / 2} fill={col} />
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={Math.min(pendingPadPreset.lengthMm, pendingPadPreset.breadthMm) / 2}
+                          fill={col}
+                        />
+                      ) : pendingPadPreset.shape === 'chamfer_rect' ? (
+                        (() => {
+                          const cw = pendingPadPreset.lengthMm;
+                          const chH = pendingPadPreset.breadthMm;
+                          const ch = Math.min(cw, chH) * 0.292893;
+                          return (
+                            <path
+                              d={`M ${-cw / 2 + ch} ${-chH / 2} L ${cw / 2 - ch} ${-chH / 2} L ${cw / 2} ${-chH / 2 + ch} L ${cw / 2} ${chH / 2 - ch} L ${cw / 2 - ch} ${chH / 2} L ${-cw / 2 + ch} ${chH / 2} L ${-cw / 2} ${chH / 2 - ch} L ${-cw / 2} ${-chH / 2 + ch} Z`}
+                              fill={col}
+                            />
+                          );
+                        })()
                       ) : (
                         <rect
                           x={-pendingPadPreset.lengthMm / 2}
@@ -7066,10 +8813,13 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                             width={slotHoleLen}
                             height={drillR * 2}
                             rx={drillR}
-                            fill="#0f172a"
+                            ry={drillR}
+                            fill="#070b14"
+                            stroke="#1e293b"
+                            strokeWidth={0.07}
                           />
                         ) : (
-                          <circle cx={0} cy={0} r={drillR} fill="#0f172a" />
+                          <circle cx={0} cy={0} r={drillR} fill="#070b14" stroke="#1e293b" strokeWidth={0.05} />
                         ))}
                     </g>
                   );
@@ -7108,6 +8858,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                 viewBox={`${pcbWorkspaceBounds.minX} ${pcbWorkspaceBounds.minY} ${pcbWorkspaceBounds.width} ${pcbWorkspaceBounds.height}`}
                 traceWidthMm={project.setup.traceWidthMm}
                 layerColor={getLayerColor(activeLayer)}
+                multiGhostPaths={
+                  multiRouteActive && mouseSvgPos && multiRouteOrigins.length > 0
+                    ? computeMultiRoutePaths(
+                        multiRouteOrigins,
+                        mouseSvgPos,
+                        project.setup.traceWidthMm,
+                        project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2
+                      ).map(pts => ({ points: pts }))
+                    : undefined
+                }
               />
                 </div>
               </div>
@@ -7450,6 +9210,80 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         </aside>
       </div>
 
+      {/* PCB Component Right-Click Context Menu (Change layer: Top/Bottom only) */}
+      {compContextMenu && (() => {
+        const targetComp = project.components.find(c => c.instanceId === compContextMenu.instanceId);
+        if (!targetComp) return null;
+        return (
+          <div
+            style={{ left: `${compContextMenu.x}px`, top: `${compContextMenu.y}px` }}
+            onClick={e => e.stopPropagation()}
+            className="fixed z-50 w-48 bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl p-2 text-xs font-semibold text-slate-800 space-y-2"
+          >
+            <div className="px-1 text-[11px] font-bold text-[#1e3a8a] truncate">
+              {targetComp.designator} · {targetComp.name}
+            </div>
+            <div className="space-y-1">
+              <label className="block px-1 text-[10px] font-semibold text-slate-500">
+                Change layer
+              </label>
+              <select
+                value={targetComp.pcbLayer === 'bottom' ? 'bottom' : 'top'}
+                onChange={e => {
+                  const nextLayer = e.target.value === 'bottom' ? 'bottom' : 'top';
+                  commitProject({
+                    ...project,
+                    components: project.components.map(c =>
+                      c.instanceId === targetComp.instanceId ? { ...c, pcbLayer: nextLayer } : c
+                    ),
+                  });
+                  setCompContextMenu(null);
+                  flashBanner(`Moved ${targetComp.designator} to ${nextLayer === 'bottom' ? 'Bottom layer' : 'Top layer'}`);
+                }}
+                className="w-full h-7 px-2 border border-slate-300 rounded-md bg-white text-xs text-slate-800 cursor-pointer"
+              >
+                <option value="top">Top layer</option>
+                <option value="bottom">Bottom layer</option>
+              </select>
+            </div>
+            <div className="border-t border-slate-200 pt-1 space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  commitProject({
+                    ...project,
+                    components: project.components.map(c =>
+                      c.instanceId === targetComp.instanceId
+                        ? { ...c, pcbRotation: (c.pcbRotation + 90) % 360 }
+                        : c
+                    ),
+                  });
+                  setCompContextMenu(null);
+                }}
+                className="w-full text-left px-2 py-1 rounded hover:bg-blue-50 text-slate-800 cursor-pointer"
+              >
+                Rotate 90°
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  commitProject({
+                    ...project,
+                    components: project.components.filter(c => c.instanceId !== targetComp.instanceId),
+                  });
+                  setSelectedIds([]);
+                  setCompContextMenu(null);
+                  flashBanner(`Deleted ${targetComp.designator}`);
+                }}
+                className="w-full text-left px-2 py-1 rounded hover:bg-red-50 text-red-700 cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Sidebar Custom Pad Preset Right-Click Context Menu (Edit & Delete) */}
       {padPresetContextMenu && (
         <div
@@ -7478,8 +9312,13 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             onClick={() => {
               const targetId = padPresetContextMenu.preset.id;
               const targetName = padPresetContextMenu.preset.name;
+              const isSlot = padPresetContextMenu.preset.baseKind === 'tht_slot';
               const nextPresets = (project.customPadPresets || []).filter(p => p.id !== targetId);
               saveGlobalCustomPadPresets(nextPresets);
+              if (isSlot) {
+                setSharedCloudSlots(prev => prev.filter(p => p.id !== targetId));
+                deleteSharedSlotFromCloud(targetId).catch(() => {});
+              }
               commitProject({
                 ...project,
                 customPadPresets: nextPresets,
@@ -7490,29 +9329,6 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
             className="w-full text-left px-3 py-1.5 hover:bg-red-50 text-red-700 cursor-pointer"
           >
             Delete Pad
-          </button>
-        </div>
-      )}
-
-      {/* Zone Right-Click Context Menu */}
-      {zoneContextMenu && (
-        <div
-          style={{ left: `${zoneContextMenu.x}px`, top: `${zoneContextMenu.y}px` }}
-          className="fixed z-50 w-44 bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl py-1 text-xs font-semibold text-slate-800"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              commitProject({
-                ...project,
-                zones: project.zones.filter(z => z.id !== zoneContextMenu.zoneId),
-              });
-              setZoneContextMenu(null);
-              flashBanner('Deleted copper zone');
-            }}
-            className="w-full text-left px-3 py-1.5 text-red-700 hover:bg-red-50 cursor-pointer"
-          >
-            Delete Power Plane
           </button>
         </div>
       )}
@@ -7538,18 +9354,93 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         onClose={() => setIsLibModalOpen(false)}
       />
 
-      <PcbComponentCreatorModal
-        isOpen={isCreatorModalOpen}
-        onClose={() => setIsCreatorModalOpen(false)}
-        onComponentCreated={newComp => {
-          if (onCreateCustomComponent) {
-            onCreateCustomComponent(newComp);
-          } else {
-            onRequestNewComponentInCompShare();
-          }
-          flashBanner(`Created custom component "${newComp.name}" under Custom category`);
-        }}
-      />
+      {textEditorState && (() => {
+        const editingGfx = textEditorState.targetGraphicId
+          ? project.graphics.find(g => g.id === textEditorState.targetGraphicId)
+          : undefined;
+        return (
+          <TextEditorDialog
+            isOpen={textEditorState.isOpen}
+            scope={textEditorState.scope}
+            initialText={editingGfx?.text || ''}
+            initialLines={editingGfx?.textLines?.map(l => ({
+              text: l.text,
+              align: l.align,
+              bold: Boolean(l.bold),
+              italic: Boolean(l.italic),
+              underline: Boolean(l.underline),
+              fontSizePx: l.fontSizePx || 12,
+              fontFamily: l.fontFamily || 'Mogan Gothic',
+            }))}
+            initialGraphicType={editingGfx?.graphicType || 'silkscreen'}
+            initialLayer={editingGfx?.layer === 'bottom' ? 'bottom' : 'top'}
+            initialMirrorX={Boolean(editingGfx?.mirrorX)}
+            initialMirrorY={Boolean(editingGfx?.mirrorY)}
+            initialTextFallBack={Boolean(editingGfx?.textFallBack)}
+            onCancel={() => setTextEditorState(null)}
+            onDelete={
+              editingGfx
+                ? () => {
+                    commitProject({
+                      ...project,
+                      graphics: project.graphics.filter(g => g.id !== editingGfx.id),
+                    });
+                    setTextEditorState(null);
+                  }
+                : undefined
+            }
+            onConfirm={vals => {
+              if (editingGfx) {
+                commitProject({
+                  ...project,
+                  graphics: project.graphics.map(g =>
+                    g.id === editingGfx.id
+                      ? {
+                          ...g,
+                          text: vals.text,
+                          textLines: vals.textLines,
+                          fontSizePx: vals.fontSizePx,
+                          fontFamily: vals.fontFamily,
+                          graphicType: vals.graphicType,
+                          layer: vals.layer,
+                          mirrorX: vals.mirrorX,
+                          mirrorY: vals.mirrorY,
+                          textFallBack: vals.textFallBack,
+                        }
+                      : g
+                  ),
+                });
+              } else {
+                const newGfx: PcbGraphicItem = {
+                  id: `gfx_${Date.now()}`,
+                  scope: textEditorState.scope,
+                  schematicPageId: textEditorState.scope === 'schematic' ? activeSchPageId : undefined,
+                  kind: 'text',
+                  layer: textEditorState.scope === 'pcb' ? vals.layer : 'silkTop',
+                  x1: textEditorState.x,
+                  y1: textEditorState.y,
+                  x2: textEditorState.x + (textEditorState.scope === 'pcb' ? 14 : 80),
+                  y2: textEditorState.y,
+                  text: vals.text,
+                  textLines: vals.textLines,
+                  fontSizePx: vals.fontSizePx,
+                  fontFamily: vals.fontFamily,
+                  graphicType: vals.graphicType,
+                  mirrorX: vals.mirrorX,
+                  mirrorY: vals.mirrorY,
+                  textFallBack: vals.textFallBack,
+                };
+                commitProject({
+                  ...project,
+                  graphics: [...project.graphics, newGfx],
+                });
+              }
+              setTextEditorState(null);
+              flashBanner('Text updated');
+            }}
+          />
+        );
+      })()}
 
       <RuleCheckModal
         isOpen={isRuleCheckOpen}
@@ -7570,6 +9461,36 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
           initialChamferPct={padEditorState.preset.chamferPct}
           initialOuterRadius={padEditorState.preset.outerRadiusMm}
           initialDrillRadius={padEditorState.preset.drillRadiusMm}
+          initialAddStitches={padEditorState.preset.addStitches}
+          initialStitchCount={padEditorState.preset.stitchCount}
+          onDelete={
+            padEditorState.targetPresetId || padEditorState.targetPadId
+              ? () => {
+                  const delPresetId = padEditorState.targetPresetId;
+                  const delPadId = padEditorState.targetPadId;
+                  const isSlot = padEditorState.preset.baseKind === 'tht_slot';
+                  const nextPresets = delPresetId
+                    ? (project.customPadPresets || []).filter(p => p.id !== delPresetId)
+                    : project.customPadPresets || [];
+                  if (delPresetId) {
+                    saveGlobalCustomPadPresets(nextPresets);
+                    if (isSlot) {
+                      setSharedCloudSlots(prev => prev.filter(p => p.id !== delPresetId));
+                      deleteSharedSlotFromCloud(delPresetId).catch(() => {});
+                    }
+                  }
+                  commitProject({
+                    ...project,
+                    customPadPresets: nextPresets,
+                    customPads: delPadId
+                      ? project.customPads.filter(p => p.id !== delPadId)
+                      : project.customPads,
+                  });
+                  setPadEditorState(null);
+                  flashBanner(`Deleted pad "${padEditorState.preset.name || 'Pad'}"`);
+                }
+              : undefined
+          }
           onCancel={() => setPadEditorState(null)}
           onConfirm={newPreset => {
             const presetId = padEditorState.targetPresetId || `preset_${Date.now()}`;
@@ -7582,6 +9503,13 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               ? existingPresets.map(p => (p.id === padEditorState.targetPresetId ? presetEntry : p))
               : [...existingPresets, presetEntry];
             saveGlobalCustomPadPresets(nextPresets);
+            if (presetEntry.baseKind === 'tht_slot') {
+              setSharedCloudSlots(prev => {
+                const exists = prev.some(s => s.id === presetEntry.id);
+                return exists ? prev.map(s => (s.id === presetEntry.id ? presetEntry : s)) : [...prev, presetEntry];
+              });
+              syncSharedSlotToCloud(presetEntry).catch(() => {});
+            }
             commitProject({
               ...project,
               customPadPresets: nextPresets,
@@ -7598,13 +9526,17 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                       cornerRadiusPct: presetEntry.radiusPct,
                       chamferPct: presetEntry.chamferPct,
                       drillRadiusMm: presetEntry.drillRadiusMm,
+                      addStitches: presetEntry.addStitches,
+                      stitchCount: presetEntry.stitchCount,
                     }
                   : p
               ),
             });
             setPadEditorState(null);
             flashBanner(
-              padEditorState.targetPresetId
+              presetEntry.baseKind === 'tht_slot'
+                ? `${padEditorState.targetPresetId ? 'Updated' : 'Created'} slot "${presetEntry.name}" & synced to shared library`
+                : padEditorState.targetPresetId
                 ? `Updated custom pad "${presetEntry.name}"`
                 : `Created custom pad "${presetEntry.name}"`
             );
@@ -7612,34 +9544,254 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         />
       )}
 
+      {/* Schematic Blank-Page Right-Click Context Menu */}
+      {schematicContextMenu && (
+        <div
+          style={{
+            left: `${Math.min(typeof window !== 'undefined' ? window.innerWidth - 230 : 800, Math.max(12, schematicContextMenu.x))}px`,
+            top: `${Math.min(typeof window !== 'undefined' ? window.innerHeight - 210 : 500, Math.max(48, schematicContextMenu.y))}px`,
+          }}
+          onClick={e => e.stopPropagation()}
+          className="fixed z-50 w-56 bg-white border-2 border-slate-500 rounded-2xl shadow-2xl p-2 text-sm text-slate-900 space-y-0.5 select-none"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setSchematicContextMenu(null);
+              setIsSchematicEditOpen(true);
+            }}
+            className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 font-medium cursor-pointer"
+          >
+            Change schematic page
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSchematicContextMenu(null);
+              setSchematicArchiveItems(loadSchematicArchive());
+              setIsSchematicArchiveOpen(true);
+            }}
+            className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 font-medium cursor-pointer"
+          >
+            Import schematic
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSchematicContextMenu(null);
+              onSaveProject(project);
+              flashBanner('Schematic saved');
+            }}
+            className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 font-medium cursor-pointer"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSchematicContextMenu(null);
+              setActiveSection('pcb');
+            }}
+            className="w-full text-left px-3 py-2 rounded-lg hover:bg-sky-50 font-medium cursor-pointer"
+          >
+            Open PCB layout editor
+          </button>
+        </div>
+      )}
+
+      {/* User Schematic Circuit Archive Modal (opened by 'Import schematic') */}
+      {isSchematicArchiveOpen && (
+        <div
+          onClick={() => setIsSchematicArchiveOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-2xl bg-white border-2 border-[#1e3a8a] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+          >
+            <div className="px-4 py-3 bg-[#1e3a8a] text-white flex items-center justify-between">
+              <div className="font-bold text-sm">Schematic Circuit Archive</div>
+              <button
+                type="button"
+                onClick={() => setIsSchematicArchiveOpen(false)}
+                className="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-3 text-xs text-slate-800">
+              {schematicArchiveItems.length === 0 ? (
+                <div className="p-6 text-center rounded-xl bg-slate-50 border border-dashed border-slate-300 text-slate-600">
+                  No saved schematic circuits yet. Open any component details, choose{' '}
+                  <strong>Create schematic circuit</strong> in the CompShare Bot, and click{' '}
+                  <strong>Save to Archive</strong> or <strong>Recreate</strong>.
+                </div>
+              ) : (
+                schematicArchiveItems.map(item => (
+                  <div
+                    key={item.id}
+                    className="p-3 rounded-xl border border-slate-300 bg-slate-50 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">
+                        {item.componentName} — {item.topologyTitle}
+                      </div>
+                      <div className="text-[11px] text-slate-600">
+                        {item.packageType} · {item.targetCad} · Updated{' '}
+                        {new Date(item.updatedAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newComp: PcbPlacedComponent = {
+                            instanceId: `comp_${Date.now()}`,
+                            componentId: item.componentSnapshot.id,
+                            designator: getNextDesignator(item.componentSnapshot as ElectronicComponent, project.components),
+                            name: item.componentSnapshot.name,
+                            packageType: item.componentSnapshot.packageType,
+                            schX: 180 + (project.components.length % 5) * 42,
+                            schY: 140 + Math.floor(project.components.length / 5) * 42,
+                            schRotation: 0,
+                            schematicPageId: activeSchPageId,
+                            pcbX: project.setup.boardWidthMm / 2,
+                            pcbY: project.setup.boardHeightMm / 2,
+                            pcbRotation: 0,
+                            pcbLayer: 'top',
+                            pins: item.componentSnapshot.pins || [],
+                            pads: item.componentSnapshot.pads || [],
+                          };
+                          commitProject({
+                            ...project,
+                            components: [...project.components, newComp],
+                          });
+                          setIsSchematicArchiveOpen(false);
+                          flashBanner(`Imported ${item.componentName} (${item.topologyTitle}) onto schematic`);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1e3a8a] hover:bg-blue-900 text-white font-bold cursor-pointer"
+                      >
+                        Import
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSchematicArchiveItems(deleteSchematicArchiveEntry(item.id));
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 font-bold cursor-pointer"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {traceActionMenu && (() => {
         const selectedTr = project.traces.find(t => t.id === traceActionMenu.traceId) || null;
+        const effectiveSelIds =
+          selectedTraceIds.length > 0 && selectedTraceIds.includes(traceActionMenu.traceId)
+            ? selectedTraceIds
+            : [traceActionMenu.traceId];
         return (
           <TraceActionDialog
             trace={selectedTr}
             position={{ x: traceActionMenu.x, y: traceActionMenu.y }}
             availableSizes={traceWidths}
             copperLayers={project.setup.layers.filter(l => isCopperLayerId(l.id))}
+            selectedCount={effectiveSelIds.length}
+            delayLineActive={delayLineTargetMm !== null}
+            delayTargetLengthMm={delayLineTargetMm}
+            pushModeActive={pushModeActive}
+            multiRouteActive={multiRouteActive}
+            multiRouteCount={multiRouteOrigins.length || effectiveSelIds.length}
             onClose={() => setTraceActionMenu(null)}
             onStartDrag={traceId => {
               setTraceActionMenu(null);
               setSelectedTraceId(traceId);
+              setSelectedTraceIds([traceId]);
               setMovingTraceId(traceId);
-              flashBanner('Drag trace active — click and drag the highlighted trace (Right-click or Esc to cancel)');
+              flashBanner('Drag and move active — drag any straight segment perpendicularly or corner vertex (click empty space to release)');
             }}
             onChangeSize={(traceId, widthMm) => {
+              const idSet = new Set(effectiveSelIds.includes(traceId) ? effectiveSelIds : [traceId]);
               commitProject({
                 ...project,
-                traces: project.traces.map(t => (t.id === traceId ? { ...t, widthMm } : t)),
+                traces: project.traces.map(t => (idSet.has(t.id) ? { ...t, widthMm } : t)),
               });
               flashBanner(`Trace width set to ${widthMm}mm`);
             }}
             onChangeLayer={(traceId, layer) => {
+              const idSet = new Set(effectiveSelIds.includes(traceId) ? effectiveSelIds : [traceId]);
               commitProject({
                 ...project,
-                traces: project.traces.map(t => (t.id === traceId ? { ...t, layer } : t)),
+                traces: project.traces.map(t => (idSet.has(t.id) ? { ...t, layer } : t)),
               });
-              flashBanner(`Moved trace to ${layer}`);
+              const layerName = project.setup.layers.find(l => l.id === layer)?.name || layer;
+              flashBanner(`Moved ${idSet.size} trace(s) to ${layerName}`);
+            }}
+            onToggleDelayLine={traceId => {
+              if (delayLineTargetMm !== null && delayLineRefTraceId === traceId) {
+                setDelayLineTargetMm(null);
+                setDelayLineRefTraceId(null);
+                flashBanner('Same length / delay line deactivated');
+              } else {
+                const refTr = project.traces.find(t => t.id === traceId);
+                if (!refTr) return;
+                const refLen = computeTraceLengthMm(refTr.points);
+                setDelayLineTargetMm(refLen);
+                setDelayLineRefTraceId(traceId);
+                // Immediately match any other selected traces shorter than the reference length
+                const clearMm = project.setup.traceToTraceClearanceMm ?? project.setup.clearanceMm ?? 0.2;
+                const matched = project.traces.map(t => {
+                  if (effectiveSelIds.includes(t.id) && t.id !== traceId) {
+                    const mPts = applyDelayLineMeander(t.points, refLen, t.widthMm, clearMm);
+                    return { ...t, points: mPts };
+                  }
+                  return t;
+                });
+                commitProject({ ...project, traces: matched });
+                flashBanner(`Delay line active — target length ${refLen.toFixed(1)}mm (route shorter traces to auto-meander)`);
+              }
+              setTraceActionMenu(null);
+            }}
+            onTogglePushMode={() => {
+              setPushModeActive(prev => {
+                const next = !prev;
+                flashBanner(
+                  next
+                    ? 'Push mode ON — routing will push neighboring traces apart using Trace-to-Trace clearance'
+                    : 'Push mode OFF'
+                );
+                return next;
+              });
+              setTraceActionMenu(null);
+            }}
+            onToggleMultiRoute={() => {
+              if (multiRouteActive) {
+                setMultiRouteActive(false);
+                setMultiRouteOrigins([]);
+                flashBanner('Multiple trace route deactivated');
+              } else {
+                const origins = effectiveSelIds
+                  .slice(0, 8)
+                  .map(id => project.traces.find(t => t.id === id))
+                  .filter((t): t is NonNullable<typeof t> => Boolean(t && t.points.length > 0))
+                  .map(t => ({
+                    x: t.points[t.points.length - 1].x,
+                    y: t.points[t.points.length - 1].y,
+                    netName: t.netName || 'NET',
+                  }));
+                setMultiRouteOrigins(origins);
+                setMultiRouteActive(true);
+                setActiveTool('trace');
+                flashBanner(`Multiple trace route active (${origins.length}/8 traces) — move cursor to preview parallel paths`);
+              }
+              setTraceActionMenu(null);
             }}
             onToggleExposed={traceId => {
               const target = project.traces.find(t => t.id === traceId);
@@ -7652,14 +9804,16 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
               flashBanner(target?.exposed ? 'Soldermask resist restored over trace' : 'Trace exposed (resist removed)');
             }}
             onDelete={traceId => {
+              const idSet = new Set(effectiveSelIds.includes(traceId) ? effectiveSelIds : [traceId]);
               commitProject({
                 ...project,
-                traces: project.traces.filter(t => t.id !== traceId),
+                traces: project.traces.filter(t => !idSet.has(t.id)),
               });
               setSelectedTraceId(null);
+              setSelectedTraceIds([]);
               setMovingTraceId(null);
               setTraceActionMenu(null);
-              flashBanner('Deleted trace');
+              flashBanner(`Deleted ${idSet.size} trace(s)`);
             }}
           />
         );
@@ -7683,19 +9837,63 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
           <BoardOutlineDimensionModal
             isOpen={true}
             kind={targetGraphic.kind === 'circle' ? 'circle' : targetGraphic.kind === 'arc' ? 'arc' : 'rect'}
+            scope={targetGraphic.scope}
             unitLabel={targetGraphic.scope === 'pcb' ? 'mm' : 'units'}
             initialLengthMm={initW}
             initialBreadthMm={initH}
             initialRadiusMm={initR}
+            initialBorderSizePx={
+              targetGraphic.strokeWidthMm
+                ? targetGraphic.scope === 'pcb'
+                  ? Math.round(targetGraphic.strokeWidthMm / 0.04)
+                  : Math.round(targetGraphic.strokeWidthMm * 5)
+                : 8
+            }
+            initialApplication={targetGraphic.application || 'non_solid'}
+            initialGraphicType={targetGraphic.graphicType || 'silkscreen'}
+            initialLayer={targetGraphic.layer === 'bottom' ? 'bottom' : 'top'}
+            initialMirrorX={Boolean(targetGraphic.mirrorX)}
+            initialMirrorY={Boolean(targetGraphic.mirrorY)}
             onCancel={() => setDimModalGraphicId(null)}
-            onConfirm={({ lengthMm, breadthMm, radiusMm }) => {
+            onDelete={() => {
+              commitProject({
+                ...project,
+                graphics: project.graphics.filter(g => g.id !== targetGraphic.id),
+              });
+              setDimModalGraphicId(null);
+              setSelectedGraphicId(null);
+            }}
+            onConfirm={({
+              lengthMm,
+              breadthMm,
+              radiusMm,
+              borderSizePx,
+              application,
+              graphicType,
+              layer,
+              mirrorX,
+              mirrorY,
+            }) => {
+              const strokeMm =
+                targetGraphic.scope === 'pcb'
+                  ? Number((borderSizePx * 0.04).toFixed(3))
+                  : Number((borderSizePx / 5).toFixed(2));
               commitProject({
                 ...project,
                 graphics: project.graphics.map(g => {
                   if (g.id !== targetGraphic.id) return g;
+                  const common = {
+                    strokeWidthMm: strokeMm,
+                    application,
+                    graphicType,
+                    layer: targetGraphic.scope === 'pcb' ? layer : g.layer,
+                    mirrorX,
+                    mirrorY,
+                  };
                   if (g.kind === 'circle') {
                     return {
                       ...g,
+                      ...common,
                       x2: Number((g.x1 + radiusMm).toFixed(3)),
                       y2: g.y1,
                     };
@@ -7707,6 +9905,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                     const a1 = g.arcEndAngle ?? Math.atan2(g.y2 - cy, g.x2 - cx);
                     return {
                       ...g,
+                      ...common,
                       arcCx: cx,
                       arcCy: cy,
                       arcRadius: radiusMm,
@@ -7722,6 +9921,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                   const cy = (g.y1 + g.y2) / 2;
                   return {
                     ...g,
+                    ...common,
                     x1: Number((cx - lengthMm / 2).toFixed(3)),
                     x2: Number((cx + lengthMm / 2).toFixed(3)),
                     y1: Number((cy - breadthMm / 2).toFixed(3)),
@@ -7731,14 +9931,7 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
                 }),
               });
               setDimModalGraphicId(null);
-              const u = targetGraphic.scope === 'pcb' ? 'mm' : ' units';
-              flashBanner(
-                targetGraphic.kind === 'circle'
-                  ? `Updated circle radius to ${radiusMm}${u}`
-                  : targetGraphic.kind === 'arc'
-                  ? `Updated arch radius to ${radiusMm}${u}`
-                  : `Updated rectangle to ${lengthMm}×${breadthMm}${u} (R${radiusMm}${u})`
-              );
+              flashBanner('Updated shape properties');
             }}
           />
         );
@@ -7768,34 +9961,127 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
         );
       })()}
 
-      <ZoneNetDialog
-        isOpen={Boolean(pendingZoneRect)}
-        nets={availableNetNames}
-        onCancel={() => {
-          setPendingZoneRect(null);
-          setZoneDrawTarget(null);
-        }}
-        onConfirm={netName => {
-          if (!pendingZoneRect || !zoneDrawTarget || zoneDrawTarget.layer === 'cutout') return;
-          const newZone: PcbZone = {
-            id: `zone_${Date.now()}`,
-            layer: zoneDrawTarget.layer,
-            netName,
-            x: pendingZoneRect.x,
-            y: pendingZoneRect.y,
-            width: pendingZoneRect.width,
-            height: pendingZoneRect.height,
-            shapeKind: pendingZoneRect.shapeKind,
-            points: pendingZoneRect.points,
-          };
-          commitProject({
-            ...project,
-            zones: [...project.zones, newZone],
-          });
-          setPendingZoneRect(null);
-          flashBanner(`Placed ${zoneDrawTarget.label} plane on net "${netName}" (tool stays active until Select)`);
-        }}
-      />
+      {(() => {
+        const editingZone = editingZoneId
+          ? project.zones.find(z => z.id === editingZoneId)
+          : undefined;
+        const copperLayers = project.setup.layers
+          .filter(l => isCopperLayerId(l.id))
+          .map(l => ({ id: l.id, name: l.name, color: l.color }));
+        const existingZoneLayers = Array.from(
+          new Set(project.zones.filter(z => !z.isCutout).map(z => z.layer))
+        );
+        const isZoneDialogOpen = Boolean(pendingZoneRect || editingZone);
+        if (!isZoneDialogOpen) return null;
+
+        return (
+          <ZoneNetDialog
+            isOpen={true}
+            nets={availableNetNames}
+            copperLayers={copperLayers}
+            existingZoneLayers={existingZoneLayers}
+            isEditingExisting={Boolean(editingZone)}
+            initialLayer={editingZone?.layer || (zoneDrawTarget && zoneDrawTarget.layer !== 'cutout' ? zoneDrawTarget.layer : 'top')}
+            initialNetName={editingZone?.netName || 'GND'}
+            initialApplication={editingZone?.isCutout ? 'remover' : 'zone'}
+            initialClearanceMm={editingZone?.clearanceMm ?? 0.2}
+            initialApplyStitches={Boolean(editingZone?.applyStitches)}
+            initialStitchPitchMm={editingZone?.stitchPitchMm ?? 3}
+            initialStitchStyle={editingZone?.stitchStyle || 'square'}
+            onCancel={() => {
+              setPendingZoneRect(null);
+              setEditingZoneId(null);
+            }}
+            onDelete={
+              editingZone
+                ? () => {
+                    commitProject({
+                      ...project,
+                      zones: project.zones.filter(z => z.id !== editingZone.id),
+                    });
+                    setEditingZoneId(null);
+                    setSelectedZoneId(null);
+                  }
+                : undefined
+            }
+            onConfirm={res => {
+              const targetRect = editingZone
+                ? {
+                    x: editingZone.x,
+                    y: editingZone.y,
+                    width: editingZone.width,
+                    height: editingZone.height,
+                    shapeKind: editingZone.shapeKind || 'rect',
+                    points: editingZone.points,
+                  }
+                : pendingZoneRect;
+              if (!targetRect) return;
+
+              const updatedZone: PcbZone = {
+                id: editingZone?.id || `zone_${Date.now()}`,
+                layer: res.layer,
+                netName: res.netName,
+                x: targetRect.x,
+                y: targetRect.y,
+                width: targetRect.width,
+                height: targetRect.height,
+                shapeKind: targetRect.shapeKind,
+                points: targetRect.points,
+                isCutout: res.application === 'remover',
+                clearanceMm: res.clearanceMm,
+                applyStitches: res.applyStitches,
+                stitchPitchMm: res.stitchPitchMm,
+                stitchStyle: res.stitchStyle,
+              };
+
+              // Optional stitching vias: never mandatory, never blocks zone pour; strict 3mm clearance from pads/traces/holes/vias
+              const outers =
+                pcbOutlineAnalysis.outerContours.length > 0
+                  ? pcbOutlineAnalysis.outerContours
+                  : [makeRectPoly(0, 0, project.setup.boardWidthMm, project.setup.boardHeightMm)];
+              const cutouts = pcbOutlineAnalysis.cutoutHoles;
+              const nonZoneStitchVias = project.vias.filter(
+                v =>
+                  !(
+                    (v.styleName === 'Stitch Via' || v.id.startsWith('via_stitch_')) &&
+                    (v.zoneId === updatedZone.id ||
+                      (!v.zoneId && pointInPolygon(v.x, v.y, getZoneBoundaryPoints(updatedZone))))
+                  )
+              );
+              const nextZones = editingZone
+                ? project.zones.map(z => (z.id === editingZone.id ? updatedZone : z))
+                : [...project.zones, updatedZone];
+              let nextVias = nonZoneStitchVias;
+              if (res.applyStitches && res.application === 'zone') {
+                const nonStitchOnly = nonZoneStitchVias.filter(
+                  v => v.styleName !== 'Stitch Via' && !v.id.startsWith('via_stitch_')
+                );
+                const fresh = generateZoneStitchVias(
+                  project,
+                  updatedZone,
+                  outers,
+                  cutouts,
+                  nonStitchOnly
+                );
+                nextVias = [...nonZoneStitchVias, ...fresh];
+              }
+
+              commitProject({
+                ...project,
+                zones: nextZones,
+                vias: nextVias,
+              });
+              setPendingZoneRect(null);
+              setEditingZoneId(null);
+              flashBanner(
+                res.application === 'remover'
+                  ? `Applied copper remover on ${res.layer}`
+                  : `Applied ${res.layer} plane (${res.netName})${res.applyStitches ? ' with optional stitching vias (3mm clear)' : ''}`
+              );
+            }}
+          />
+        );
+      })()}
 
       <CustomTraceWidthModal
         isOpen={isCustomTraceModalOpen}
@@ -7818,26 +10104,51 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
 
       {(() => {
         const firstSelVia = project.vias.find(v => selectedViaIds.includes(v.id));
+        const copperLayers = project.setup.layers
+          .filter(l => isCopperLayerId(l.id))
+          .map(l => ({ id: l.id, name: l.name, color: l.color }));
         return (
           <ViaStyleDialog
             isOpen={isViaStyleDialogOpen && selectedViaIds.length > 0}
             selectedCount={selectedViaIds.length}
-            initialOuterMm={firstSelVia?.outerMm ?? project.setup.viaDrillMm * 2.1}
+            initialOuterMm={firstSelVia?.outerMm ?? project.setup.viaDrillMm * 2.0}
             initialDrillMm={firstSelVia?.drillMm ?? project.setup.viaDrillMm}
+            copperLayers={copperLayers}
+            initialLayers={firstSelVia?.layers}
             presets={VIA_STYLE_PRESETS}
             onCancel={() => setIsViaStyleDialogOpen(false)}
+            onDelete={() => {
+              const vSet = new Set(selectedViaIds);
+              commitProject({
+                ...project,
+                vias: project.vias.filter(v => !vSet.has(v.id)),
+              });
+              setSelectedViaIds([]);
+              setIsViaStyleDialogOpen(false);
+              flashBanner(`Deleted ${vSet.size} via(s)`);
+            }}
             onApply={style => {
               const vSet = new Set(selectedViaIds);
               commitProject({
                 ...project,
                 vias: project.vias.map(v =>
                   vSet.has(v.id)
-                    ? { ...v, outerMm: style.outerMm, drillMm: style.drillMm, styleName: style.name }
+                    ? {
+                        ...v,
+                        outerMm: style.outerMm,
+                        drillMm: style.drillMm,
+                        styleName: style.name,
+                        layers: style.layers,
+                        startLayer: style.startLayer,
+                        endLayer: style.endLayer,
+                      }
                     : v
                 ),
               });
               setIsViaStyleDialogOpen(false);
-              flashBanner(`Applied ${style.name} (${style.outerMm} / ${style.drillMm}mm) to ${selectedViaIds.length} via(s)`);
+              flashBanner(
+                `Applied ${style.drillMm}mm via (${style.layers.length} layers) to ${selectedViaIds.length} via(s)`
+              );
             }}
           />
         );
@@ -7899,8 +10210,24 @@ export const PcbDesignerWorkspace: React.FC<PcbDesignerWorkspaceProps> = ({
           const updatedBoards = pcbBoards.map(b =>
             b.id === activePcbBoardId ? { ...b, setup: nextSetup } : b
           );
-          commitProject({ ...project, setup: nextSetup, pcbBoards: updatedBoards });
-          flashBanner('Updated PCB Setup & Layer Stack');
+          const jRes = applySingleLayerJumpers(nextSetup, project.traces, project.vias);
+          if (nextSetup.layerCount === 1 && activeLayer !== 'top') {
+            setActiveLayer('top');
+          }
+          commitProject({
+            ...project,
+            setup: nextSetup,
+            traces: jRes.traces,
+            vias: jRes.vias,
+            pcbBoards: updatedBoards,
+          });
+          flashBanner(
+            nextSetup.boardMode === 'single_layer'
+              ? 'Single Layer PCB enabled — top traces converted to bare jump wires'
+              : nextSetup.boardMode === 'flexible'
+              ? `Flexible PCB (${nextSetup.boardThickness}, ${nextSetup.layerCount} layer${nextSetup.layerCount === 1 ? '' : 's'}) saved`
+              : 'Updated PCB Setup & Layer Stack'
+          );
         }}
         onCreateNewPcb={(boardName: string, currentSetup: PcbSetupConfig) => {
           const withSetup: PcbProject = {

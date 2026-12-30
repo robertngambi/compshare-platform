@@ -8,26 +8,35 @@ import {
   Cpu,
   Layers,
   Box,
+  Cloud,
 } from 'lucide-react';
 import { PcbProject } from '../../types';
 
 interface PcbLauncherViewProps {
   recentProjects: PcbProject[];
+  cloudProjectIds?: Set<string>;
+  isCloudSignedIn?: boolean;
+  isLoadingCloud?: boolean;
   libraryCount: number;
   onNewProject: () => void;
   onOpenProjectDialog: () => void;
   onOpenTutorials: () => void;
   onSelectRecentProject: (project: PcbProject) => void;
+  onSignInToCloud?: () => void;
   onExitToCompShare: () => void;
 }
 
 export const PcbLauncherView: React.FC<PcbLauncherViewProps> = ({
   recentProjects,
+  cloudProjectIds,
+  isCloudSignedIn = false,
+  isLoadingCloud = false,
   libraryCount,
   onNewProject,
   onOpenProjectDialog,
   onOpenTutorials,
   onSelectRecentProject,
+  onSignInToCloud,
   onExitToCompShare,
 }) => {
   const topFiveRecents = recentProjects.slice(0, 5);
@@ -154,45 +163,86 @@ export const PcbLauncherView: React.FC<PcbLauncherViewProps> = ({
 
         {/* Bottom Recent Projects (List of up to 5) */}
         <section className="rounded-2xl bg-slate-950/35 border border-white/20 p-4 sm:p-5 backdrop-blur-xs">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-emerald-300" />
               <h2 className="text-sm font-bold tracking-wide text-white uppercase">
                 Recent Projects (Last 5)
               </h2>
             </div>
-            <span className="text-xs text-emerald-200/80">
-              {topFiveRecents.length} / 5 stored locally (.csfo)
-            </span>
+            <div className="flex items-center gap-2.5 text-xs">
+              {isCloudSignedIn ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-200/90">
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>
+                    {isLoadingCloud
+                      ? 'Loading from Firebase...'
+                      : `${topFiveRecents.length} / 5 synced to Firebase`}
+                  </span>
+                </span>
+              ) : (
+                <>
+                  <span className="text-amber-100/90">
+                    {topFiveRecents.length} / 5 stored locally
+                  </span>
+                  {onSignInToCloud && (
+                    <button
+                      type="button"
+                      onClick={onSignInToCloud}
+                      className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white cursor-pointer transition"
+                    >
+                      Sign in for cloud save
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           {topFiveRecents.length === 0 ? (
             <div className="py-6 text-center text-xs sm:text-sm text-blue-100/80 border border-dashed border-white/20 rounded-xl">
-              No recent PCB projects yet. Click <strong>New project</strong> above to create your first <code className="px-1.5 py-0.5 bg-black/25 rounded">.csfo</code> board design.
+              {isLoadingCloud
+                ? 'Loading your saved PCB projects from Firebase...'
+                : (
+                  <>
+                    No recent PCB projects yet. Click <strong>New project</strong> above to create your first <code className="px-1.5 py-0.5 bg-black/25 rounded">.csfo</code> board design.
+                  </>
+                )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {topFiveRecents.map(proj => (
-                <button
-                  key={proj.id}
-                  type="button"
-                  onClick={() => onSelectRecentProject(proj)}
-                  className="text-left p-3.5 rounded-xl bg-white/10 hover:bg-emerald-500/25 border border-white/20 hover:border-emerald-300 transition flex flex-col justify-between gap-2 cursor-pointer group"
-                >
-                  <div>
-                    <div className="text-xs font-extrabold text-white group-hover:text-emerald-200 truncate">
-                      {proj.name}.csfo
+              {topFiveRecents.map(proj => {
+                const isCloudSaved = Boolean(cloudProjectIds?.has(proj.id));
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => onSelectRecentProject(proj)}
+                    className="text-left p-3.5 rounded-xl bg-white/10 hover:bg-emerald-500/25 border border-white/20 hover:border-emerald-300 transition flex flex-col justify-between gap-2 cursor-pointer group"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="text-xs font-extrabold text-white group-hover:text-emerald-200 truncate">
+                          {proj.name}.csfo
+                        </div>
+                        {isCloudSaved && (
+                          <Cloud
+                            className="w-3.5 h-3.5 text-emerald-300 shrink-0"
+                            aria-label="Saved in Firebase"
+                          />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-blue-100/80 line-clamp-2 mt-1">
+                        {proj.description || 'PCB layout project'}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-blue-100/80 line-clamp-2 mt-1">
-                      {proj.description || 'PCB layout project'}
-                    </p>
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-emerald-200/90 pt-2 border-t border-white/10">
-                    <span>{proj.components.length} parts</span>
-                    <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
-                  </div>
-                </button>
-              ))}
+                    <div className="flex items-center justify-between text-[10px] text-emerald-200/90 pt-2 border-t border-white/10">
+                      <span>{proj.components.length} parts</span>
+                      <span>{new Date(proj.updatedAt).toLocaleDateString()}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

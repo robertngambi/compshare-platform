@@ -495,7 +495,7 @@ export function computeWeavingGhostPath(
         : runAStarSegment(grid, startPt, target, hugWeight, expandCap);
 
     if (rawPath && rawPath.length >= 2) {
-      const simplified = douglasPeucker(rawPath, 0.1);
+      const simplified = douglasPeucker(rawPath, 0.16);
       const styled = dedupeClosePoints(applyCornerStyle(simplified, cornerStyle), 0.02);
       // Ensure exact endpoints stay pinned after smoothing
       styled[0] = startPt;

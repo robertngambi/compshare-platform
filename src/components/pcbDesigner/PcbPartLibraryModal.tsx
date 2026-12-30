@@ -42,11 +42,9 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
   onClose,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
-  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('ALL');
-  const [highlightedId, setHighlightedId] = useState<string | null>(
-    components[0]?.id || null
-  );
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('');
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [isViewModalOpen, setIsViewModalOpen] = useState(false);
   const [viewSelectedPkgId, setViewSelectedPkgId] = useState<string>('');
@@ -75,18 +73,23 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
   const subCategoriesList = useMemo(() => {
     const set = new Set<string>();
     enrichedComponents.forEach(item => {
-      if (selectedCategory === 'ALL' || item.category === selectedCategory) {
+      if (!selectedCategory || selectedCategory === 'ALL' || item.category === selectedCategory) {
         if (item.subCategory) set.add(item.subCategory);
       }
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [enrichedComponents, selectedCategory]);
 
+  const hasActiveFilter = Boolean(
+    searchQuery.trim() || selectedCategory || selectedSubCategory
+  );
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    if (!q && !selectedCategory && !selectedSubCategory) return [];
     return enrichedComponents.filter(({ comp, category, subCategory }) => {
-      if (selectedCategory !== 'ALL' && category !== selectedCategory) return false;
-      if (selectedSubCategory !== 'ALL' && subCategory !== selectedSubCategory) return false;
+      if (selectedCategory && selectedCategory !== 'ALL' && category !== selectedCategory) return false;
+      if (selectedSubCategory && selectedSubCategory !== 'ALL' && subCategory !== selectedSubCategory) return false;
       if (!q) return true;
       return (
         comp.name.toLowerCase().includes(q) ||
@@ -101,10 +104,9 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
   const activeEntry = useMemo(
     () =>
       filteredRows.find(r => r.comp.id === highlightedId) ||
-      enrichedComponents.find(r => r.comp.id === highlightedId) ||
       filteredRows[0] ||
       null,
-    [filteredRows, enrichedComponents, highlightedId]
+    [filteredRows, highlightedId]
   );
 
   const packageChoices = useMemo(() => {
@@ -420,7 +422,9 @@ export const PcbPartLibraryModal: React.FC<PcbPartLibraryModalProps> = ({
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="py-8 text-center text-slate-500 text-[11px]">
-                        No components match the current filter.
+                        {hasActiveFilter
+                          ? 'No components match the current filter.'
+                          : 'Search above or select a category / sub category to display components.'}
                       </td>
                     </tr>
                   ) : (

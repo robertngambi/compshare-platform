@@ -322,6 +322,143 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
                 <line x1={plateOffset} y1="0" x2={rightPadEdge - 3} y2="0" strokeWidth="2.0" />
               </g>
             );
+          })() : styleCode === 'PKO' ? (() => {
+            const r = Math.max(
+              bodyHalfW,
+              bodyHalfH,
+              ...pads.map(p => (Math.abs(p.x) + p.width / 2) * mmToPx + 8),
+              ...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx + 8)
+            );
+            return <circle cx="0" cy="0" r={r} fill="none" stroke="#ffffff" strokeWidth="2.3" />;
+          })() : styleCode === 'TOROID' ? (() => {
+            const rx = Math.max(bodyHalfW, ...pads.map(p => (Math.abs(p.x) + p.width / 2) * mmToPx + 9));
+            const ry = Math.max(bodyHalfH, ...pads.map(p => (Math.abs(p.y) + p.height / 2) * mmToPx + 9));
+            return (
+              <g fill="none" stroke="#ffffff" strokeWidth="2.2">
+                <rect x={-rx} y={-ry} width={rx * 2} height={ry * 2} rx={Math.min(10, ry * 0.35)} />
+                <line x1={-rx + 5} y1={-ry * 0.35} x2={rx - 5} y2={-ry * 0.35} strokeDasharray="5 4" opacity="0.55" strokeWidth="1.5" />
+                <line x1={-rx + 5} y1={ry * 0.35} x2={rx - 5} y2={ry * 0.35} strokeDasharray="5 4" opacity="0.55" strokeWidth="1.5" />
+              </g>
+            );
+          })() : styleCode === 'TBLOCK' ? (() => {
+            const pMinX = Math.min(...pads.map(p => (p.x - p.width / 2) * mmToPx));
+            const pMaxX = Math.max(...pads.map(p => (p.x + p.width / 2) * mmToPx));
+            const pMinY = Math.min(...pads.map(p => (p.y - p.height / 2) * mmToPx));
+            const pMaxY = Math.max(...pads.map(p => (p.y + p.height / 2) * mmToPx));
+            const xL = Math.min(-bodyHalfW, pMinX - 10);
+            const xR = Math.max(bodyHalfW, pMaxX + 10);
+            const yT = Math.min(-bodyHalfH, pMinY - 12);
+            const yB = Math.max(bodyHalfH, pMaxY + 16);
+            const h = yB - yT;
+            const divY = yB - Math.max(11, h * 0.22);
+            return (
+              <g fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinejoin="round">
+                <rect x={xL} y={yT} width={xR - xL} height={h} />
+                <line x1={xL} y1={divY} x2={xR} y2={divY} />
+              </g>
+            );
+          })() : styleCode === 'TANT' ? (() => {
+            const p0 = pads[0];
+            if (!p0) return null;
+            const m = 5;
+            const rw = p0.width * mmToPx + m * 2;
+            const rh = p0.height * mmToPx + m * 2;
+            return (
+              <rect
+                x={p0.x * mmToPx - rw / 2}
+                y={p0.y * mmToPx - rh / 2}
+                width={rw}
+                height={rh}
+                rx={Math.min(8, Math.min(rw, rh) * 0.24)}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+              />
+            );
+          })() : styleCode === 'DIODE_SMD_U' ? (() => {
+            const p0 = pads[0];
+            const p1 = pads[1];
+            if (!p0 || !p1) return null;
+            const m = 5;
+            const cx0 = p0.x * mmToPx;
+            const cy0 = p0.y * mmToPx;
+            const hw = (p0.width * mmToPx) / 2 + m;
+            const hh = (p0.height * mmToPx) / 2 + m;
+            const r = Math.min(7, Math.min(hw, hh) * 0.42);
+            const isHoriz = Math.abs(p1.x - p0.x) >= Math.abs(p1.y - p0.y);
+            const d = isHoriz
+              ? (() => {
+                  const dir = p0.x <= p1.x ? -1 : 1;
+                  const ox = cx0 + dir * hw;
+                  return `M ${cx0} ${cy0 - hh} L ${ox - dir * r} ${cy0 - hh} Q ${ox} ${cy0 - hh} ${ox} ${cy0 - hh + r} L ${ox} ${cy0 + hh - r} Q ${ox} ${cy0 + hh} ${ox - dir * r} ${cy0 + hh} L ${cx0} ${cy0 + hh}`;
+                })()
+              : (() => {
+                  const dir = p0.y <= p1.y ? -1 : 1;
+                  const oy = cy0 + dir * hh;
+                  return `M ${cx0 - hw} ${cy0} L ${cx0 - hw} ${oy - dir * r} Q ${cx0 - hw} ${oy} ${cx0 - hw + r} ${oy} L ${cx0 + hw - r} ${oy} Q ${cx0 + hw} ${oy} ${cx0 + hw} ${oy - dir * r} L ${cx0 + hw} ${cy0}`;
+                })();
+            return <path d={d} fill="none" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />;
+          })() : styleCode === 'SIL_BOX' || styleCode === 'DIL_BOX' ? (() => {
+            const padOff = 7;
+            const xL = Math.min(-bodyHalfW, ...pads.map(p => (p.x - p.width / 2) * mmToPx - padOff));
+            const xR = Math.max(bodyHalfW, ...pads.map(p => (p.x + p.width / 2) * mmToPx + padOff));
+            const yT = Math.min(-bodyHalfH, ...pads.map(p => (p.y - p.height / 2) * mmToPx - padOff));
+            const yB = Math.max(bodyHalfH, ...pads.map(p => (p.y + p.height / 2) * mmToPx + padOff));
+            return <rect x={xL} y={yT} width={xR - xL} height={yB - yT} fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinejoin="round" />;
+          })() : styleCode === 'LED_THT_D' ? (() => {
+            const r = Math.max(bodyHalfW, bodyHalfH, ...pads.map(p => (Math.abs(p.x) + p.width / 2) * mmToPx + 6));
+            const flatX = -r * 0.78;
+            const dy = Math.sqrt(Math.max(0, r * r - flatX * flatX));
+            return <path d={`M ${flatX} ${-dy} A ${r} ${r} 0 1 1 ${flatX} ${dy} Z`} fill="none" stroke="#ffffff" strokeWidth="2.4" strokeLinejoin="round" />;
+          })() : styleCode === 'RES_AXIAL_H' || styleCode === 'DIODE_AXIAL_I' ? (() => {
+            const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+            const lIn = sortedPads[0] ? (sortedPads[0].x + sortedPads[0].width / 2) * mmToPx : -25;
+            const rIn = sortedPads[1] ? (sortedPads[1].x - sortedPads[1].width / 2) * mmToPx : 25;
+            const gap = Math.max(16, rIn - lIn);
+            const bw = Math.max(18, gap * 0.62);
+            const bh = Math.max(14, Math.min(bodyHalfH * 1.9, bw * 0.56));
+            const bandW = bw * 0.24;
+            return (
+              <g fill="none" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1={lIn + 2} y1="0" x2={-bw / 2} y2="0" />
+                <line x1={bw / 2} y1="0" x2={rIn - 2} y2="0" />
+                <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} />
+                {styleCode === 'DIODE_AXIAL_I' && (
+                  <rect x={-bw / 2} y={-bh / 2} width={bandW} height={bh} fill="#ffffff" />
+                )}
+              </g>
+            );
+          })() : styleCode === 'CBB_J' ? (() => {
+            const sortedPads = [...pads].sort((a, b) => a.x - b.x);
+            const lIn = sortedPads[0] ? (sortedPads[0].x + sortedPads[0].width / 2) * mmToPx : -28;
+            const rIn = sortedPads[1] ? (sortedPads[1].x - sortedPads[1].width / 2) * mmToPx : 28;
+            const bw = Math.max(36, (rIn - lIn) * 0.78);
+            const bh = Math.max(24, Math.min(bodyHalfH * 1.75, bw * 0.65));
+            const pOff = Math.max(3.5, bw * 0.08);
+            const pH = Math.max(7, bh * 0.34);
+            return (
+              <g fill="none" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <rect x={-bw / 2} y={-bh / 2} width={bw} height={bh} rx={Math.min(8, bh * 0.22)} />
+                <line x1={-bw * 0.34} y1="0" x2={-pOff} y2="0" />
+                <line x1={-pOff} y1={-pH} x2={-pOff} y2={pH} strokeWidth="2.6" />
+                <line x1={pOff} y1={-pH} x2={pOff} y2={pH} strokeWidth="2.6" />
+                <line x1={pOff} y1="0" x2={bw * 0.34} y2="0" />
+              </g>
+            );
+          })() : styleCode === 'CAP_ALU_K' ? (() => {
+            const xL = Math.min(-bodyHalfW, ...pads.map(p => (p.x - p.width / 2) * mmToPx - 3));
+            const xR = Math.max(bodyHalfW, ...pads.map(p => (p.x + p.width / 2) * mmToPx + 3));
+            const yT = Math.min(-bodyHalfH, ...pads.map(p => (p.y - p.height / 2) * mmToPx - 6));
+            const yB = Math.max(bodyHalfH, ...pads.map(p => (p.y + p.height / 2) * mmToPx + 6));
+            const ch = Math.max(8, Math.min(20, (xR - xL) * 0.26));
+            const yMidT = Math.min(-6, -bodyHalfH * 0.55);
+            const yMidB = Math.max(6, bodyHalfH * 0.55);
+            return (
+              <g fill="none" stroke="#ffffff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points={`${xL},${yMidT} ${xL + ch},${yT} ${xR},${yT} ${xR},${yMidT}`} />
+                <polyline points={`${xL},${yMidB} ${xL + ch},${yB} ${xR},${yB} ${xR},${yMidB}`} />
+              </g>
+            );
           })() : isDip && !isPga ? (() => {
             /* DIP Silkscreen with Top U-Notch & Inner Top-Left Pin 1 Dot cleanly inside enlarged pads (Image 3 Pic A) */
             const minInnerPadPx =
@@ -461,43 +598,65 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
 
             // Center Exposed Thermal / GND Pad with Top-Left Chamfer pointing to Index (Image 2 C & Image 5)
             if (pad.isThermalPad || pad.shape === 'chamfer_rect') {
-              const tw = pad.width * mmToPx;
-              const th = pad.height * mmToPx;
-              const chamfer = Math.min(tw, th) * 0.2;
+              const isOctPad = pad.shape === 'chamfer_rect' && !pad.isThermalPad;
+              const sizeScale = isOctPad ? 1.12 : 1;
+              const tw = pad.width * mmToPx * sizeScale;
+              const th = pad.height * mmToPx * sizeScale;
+              const chamfer = Math.min(tw, th) * (isOctPad ? 0.292893 : 0.2);
               const r = (pad.cornerRadius ? pad.cornerRadius * mmToPx : Math.min(tw, th) * 0.08);
               const left = px - tw / 2;
               const right = px + tw / 2;
               const top = py - th / 2;
               const bottom = py + th / 2;
 
-              // Path with top-left chamfer and subtle rounded other corners
-              const d = `
-                M ${left + chamfer} ${top}
-                L ${right - r} ${top}
-                Q ${right} ${top} ${right} ${top + r}
-                L ${right} ${bottom - r}
-                Q ${right} ${bottom} ${right - r} ${bottom}
-                L ${left + r} ${bottom}
-                Q ${left} ${bottom} ${left} ${bottom - r}
-                L ${left} ${top + chamfer}
-                Z
-              `;
+              // Path: chamfer all 4 corners to regular octagon for chamfer_rect pads; keep top-left index chamfer for thermal pad
+              const d = isOctPad
+                ? `
+                  M ${left + chamfer} ${top}
+                  L ${right - chamfer} ${top}
+                  L ${right} ${top + chamfer}
+                  L ${right} ${bottom - chamfer}
+                  L ${right - chamfer} ${bottom}
+                  L ${left + chamfer} ${bottom}
+                  L ${left} ${bottom - chamfer}
+                  L ${left} ${top + chamfer}
+                  Z
+                `
+                : `
+                  M ${left + chamfer} ${top}
+                  L ${right - r} ${top}
+                  Q ${right} ${top} ${right} ${top + r}
+                  L ${right} ${bottom - r}
+                  Q ${right} ${bottom} ${right - r} ${bottom}
+                  L ${left + r} ${bottom}
+                  Q ${left} ${bottom} ${left} ${bottom - r}
+                  L ${left} ${top + chamfer}
+                  Z
+                `;
 
               return (
                 <g key={`thermal-${idx}`}>
-                  <path d={d} fill="#ff0000" stroke="#ef4444" strokeWidth="1" />
-                  <text
-                    x={px}
-                    y={py + 3}
-                    fontSize="8.5"
-                    fontFamily="monospace"
-                    fill="#ffffff"
-                    textAnchor="middle"
-                    fontWeight="bold"
-                    opacity="0.85"
-                  >
-                    GND
-                  </text>
+                  <path
+                    d={d}
+                    fill="#ef4444"
+                    stroke="none"
+                  />
+                  {isOctPad && pad.type === 'tht' ? (
+                    <circle cx={px} cy={py} r={Math.min(tw, th) * 0.24} fill="#020617" />
+                  ) : (
+                    <text
+                      x={px}
+                      y={py + 3}
+                      fontSize="8.5"
+                      fontFamily="monospace"
+                      fill="#ffffff"
+                      textAnchor="middle"
+                      fontWeight="bold"
+                      opacity="0.85"
+                    >
+                      GND
+                    </text>
+                  )}
                 </g>
               );
             }
@@ -507,7 +666,7 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
               const padW = Math.max(4.0, pad.width * mmToPx);
               const padH = Math.max(4.0, pad.height * mmToPx);
               const minDim = Math.min(padW, padH);
-              const drillRadius = Math.max(1.4, minDim * 0.28);
+              const drillRadius = Math.max(1.4, minDim * (fam === 'MOV' || pkgUpper.startsWith('MOV-') ? 0.36 : 0.28));
               const labelStr = String(pad.number);
               const thtFont = isPga
                 ? Math.max(1.9, Math.min(5.8, (minDim / 2) * (labelStr.length >= 3 ? 0.62 : 0.85)))
@@ -590,7 +749,7 @@ export const FootprintViewer: React.FC<FootprintViewerProps> = ({ component }) =
             if (pad.shape === 'round') {
               const radius = Math.max(2.0, (pad.width * mmToPx) / 2);
               const labelStr = String(pad.number);
-              const ballFont = Math.max(1.75, Math.min(6.0, radius * (labelStr.length >= 3 ? 0.62 : 0.88)));
+              const ballFont = Math.max(1.4, Math.min(4.8, radius * (labelStr.length >= 3 ? 0.5 : 0.7)));
               return (
                 <g key={`bga-${pad.number}-${idx}`}>
                   <circle

@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { X, Upload, BookOpen, FolderOpen, Sliders } from 'lucide-react';
+import { X, Upload, BookOpen, FolderOpen, Sliders, Cloud, Trash2 } from 'lucide-react';
 import { PcbProject, PcbSetupConfig } from '../../types';
 import { createDefaultLayers } from '../../utils/pcbProjectStorage';
 
@@ -94,19 +94,35 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({
 interface OpenProjectDialogProps {
   isOpen: boolean;
   savedProjects: PcbProject[];
+  cloudProjectIds?: Set<string>;
+  isCloudSignedIn?: boolean;
+  isLoadingCloud?: boolean;
   onClose: () => void;
   onSelectProject: (project: PcbProject) => void;
+  onDeleteProject?: (projectId: string) => void;
+  onSignInToCloud?: () => void;
   onImportCsfoFile: (file: File) => void;
 }
 
 export const OpenProjectDialog: React.FC<OpenProjectDialogProps> = ({
   isOpen,
   savedProjects,
+  cloudProjectIds,
+  isCloudSignedIn = false,
+  isLoadingCloud = false,
   onClose,
   onSelectProject,
+  onDeleteProject,
+  onSignInToCloud,
   onImportCsfoFile,
 }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isOpen) setConfirmDeleteId(null);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
@@ -123,14 +139,14 @@ export const OpenProjectDialog: React.FC<OpenProjectDialogProps> = ({
         </div>
 
         <div className="p-4 space-y-4">
-          <div className="flex items-center justify-between p-3 bg-sky-50 border border-sky-200 rounded-lg">
+          <div className="flex items-center justify-between gap-2 p-3 bg-sky-50 border border-sky-200 rounded-lg">
             <div className="text-xs text-slate-700">
               Load an exported <code className="font-bold">.csfo</code> project file from your computer
             </div>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-md text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Browse File</span>
@@ -148,33 +164,107 @@ export const OpenProjectDialog: React.FC<OpenProjectDialogProps> = ({
             />
           </div>
 
-          <div className="space-y-2 max-h-64 overflow-y-auto">
-            <div className="text-xs font-bold text-slate-600 uppercase">Saved Workspace Projects</div>
+          {!isCloudSignedIn && onSignInToCloud && (
+            <div className="flex items-center justify-between gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900">
+              <span>Sign in to save and load all your projects from Firebase.</span>
+              <button
+                type="button"
+                onClick={onSignInToCloud}
+                className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-[11px] font-bold cursor-pointer shrink-0"
+              >
+                Sign in
+              </button>
+            </div>
+          )}
+
+          <div className="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-600 uppercase">
+              <span>
+                {isCloudSignedIn ? 'Saved Firebase & Workspace Projects' : 'Saved Workspace Projects'}{' '}
+                ({savedProjects.length})
+              </span>
+              {isLoadingCloud && <span className="text-[11px] normal-case text-sky-700">Loading...</span>}
+            </div>
             {savedProjects.length === 0 ? (
               <div className="py-6 text-center text-xs text-slate-500 bg-slate-50 rounded-lg">
-                No saved local projects found.
+                {isLoadingCloud
+                  ? 'Loading projects from Firebase...'
+                  : 'No saved PCB projects found yet.'}
               </div>
             ) : (
-              savedProjects.map(p => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectProject(p);
-                    onClose();
-                  }}
-                  className="w-full text-left p-2.5 rounded-lg bg-slate-50 hover:bg-emerald-50/70 transition flex items-center justify-between cursor-pointer"
-                >
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">{p.name}.csfo</div>
-                    <div className="text-[11px] text-slate-500 truncate max-w-xs">{p.description}</div>
+              savedProjects.map(p => {
+                const isCloudSaved = Boolean(cloudProjectIds?.has(p.id));
+                const isConfirming = confirmDeleteId === p.id;
+                return (
+                  <div
+                    key={p.id}
+                    className="w-full p-2.5 rounded-lg bg-slate-50 hover:bg-emerald-50/70 transition flex items-center justify-between gap-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectProject(p);
+                        onClose();
+                      }}
+                      className="flex-1 min-w-0 text-left flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-slate-900 truncate">
+                            {p.name}.csfo
+                          </span>
+                          {isCloudSaved && (
+                            <Cloud
+                              className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                              aria-label="Saved in Firebase"
+                            />
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate max-w-xs">
+                          {p.description || 'PCB layout project'}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-500 text-right shrink-0">
+                        <div>{p.components.length} parts</div>
+                        <div>{new Date(p.updatedAt).toLocaleDateString()}</div>
+                      </div>
+                    </button>
+
+                    {onDeleteProject && (
+                      isConfirming ? (
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteProject(p.id);
+                              setConfirmDeleteId(null);
+                            }}
+                            className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[10px] font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(p.id)}
+                          title="Delete project"
+                          className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-500 text-right">
-                    <div>{p.components.length} parts</div>
-                    <div>{new Date(p.updatedAt).toLocaleDateString()}</div>
-                  </div>
-                </button>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -530,7 +620,8 @@ interface EditSetupDialogProps {
 }
 
 const PCB_COLORS = [
-  { label: 'Classic Green (Default)', value: '#1e5226' },
+  { label: 'Green (Default)', value: '#4ea84f' },
+  { label: 'Classic Green', value: '#1e5226' },
   { label: 'Dark Green', value: '#0f3d1f' },
   { label: 'Blue', value: '#1d4ed8' },
   { label: 'Yellow', value: '#eab308' },
@@ -564,11 +655,15 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
     if (isOpen) {
       setDraft({
         ...setup,
+        boardMode: setup.boardMode || 'standard',
+        pcbColor: setup.pcbColor || '#4ea84f',
+        boardColorMode: setup.boardColorMode || 'resist_color',
+        applyTeardrops: Boolean(setup.applyTeardrops),
         includeReferences: setup.includeReferences !== false,
         includePartValues: setup.includePartValues !== false,
         clearanceMm: setup.clearanceMm ?? 0.2,
         padToTraceClearanceMm: setup.padToTraceClearanceMm ?? 0.25,
-        zonalClearanceMm: setup.zonalClearanceMm ?? 0.2,
+        traceToTraceClearanceMm: setup.traceToTraceClearanceMm ?? 0.2,
         maskClearanceMm: setup.maskClearanceMm ?? 0.1,
       });
       setIsNewPcbPromptOpen(false);
@@ -576,6 +671,16 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
   }, [isOpen, setup]);
 
   if (!isOpen) return null;
+
+  const isFlexible = draft.boardMode === 'flexible';
+  const isSingleLayer = draft.boardMode === 'single_layer';
+  const flexThickVal = parseFloat(draft.boardThickness) || 0.11;
+  const availableFlexLayers: Array<1 | 2 | 3 | 4> =
+    flexThickVal <= 0.08
+      ? [1]
+      : flexThickVal <= 0.25
+      ? [1, 2]
+      : [1, 2, 3, 4];
 
   const updateLayerProp = (
     layerId: string,
@@ -588,12 +693,29 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
     }));
   };
 
-  const handleLayerCountChange = (count: 2 | 4 | 6 | 8 | 10) => {
+  const handleLayerCountChange = (count: 1 | 2 | 3 | 4 | 6 | 8 | 10) => {
     const baseLayers = createDefaultLayers(count);
     setDraft(prev => ({
       ...prev,
       layerCount: count,
-      boardMode: prev.boardMode === 'single_layer' ? 'standard' : prev.boardMode,
+      layers: baseLayers.map(b => {
+        const existing = prev.layers.find(l => l.id === b.id);
+        return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
+      }),
+    }));
+  };
+
+  const handleFlexThicknessChange = (thickness: string) => {
+    const tv = parseFloat(thickness) || 0.11;
+    const allowed: Array<1 | 2 | 3 | 4> = tv <= 0.08 ? [1] : tv <= 0.25 ? [1, 2] : [1, 2, 3, 4];
+    const nextCount = allowed.includes(draft.layerCount as 1 | 2 | 3 | 4)
+      ? draft.layerCount
+      : allowed[allowed.length - 1];
+    const baseLayers = createDefaultLayers(nextCount);
+    setDraft(prev => ({
+      ...prev,
+      boardThickness: thickness,
+      layerCount: nextCount,
       layers: baseLayers.map(b => {
         const existing = prev.layers.find(l => l.id === b.id);
         return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
@@ -624,39 +746,80 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
 
               <div className="grid grid-cols-2 items-center gap-1.5">
                 <label className="text-[11px] font-semibold text-slate-700">Layers:</label>
-                <select
-                  value={draft.layerCount}
-                  onChange={e => handleLayerCountChange(Number(e.target.value) as 2 | 4 | 6 | 8 | 10)}
-                  className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white"
-                >
-                  <option value={2}>2</option>
-                  <option value={4}>4</option>
-                  <option value={6}>6</option>
-                  <option value={8}>8</option>
-                  <option value={10}>10</option>
-                </select>
+                {isFlexible ? (
+                  <select
+                    value={availableFlexLayers.includes(draft.layerCount as 1 | 2 | 3 | 4) ? draft.layerCount : availableFlexLayers[availableFlexLayers.length - 1]}
+                    onChange={e => handleLayerCountChange(Number(e.target.value) as 1 | 2 | 3 | 4)}
+                    className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white"
+                  >
+                    {availableFlexLayers.map(cnt => (
+                      <option key={cnt} value={cnt}>
+                        {cnt}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={draft.layerCount}
+                    onChange={e => handleLayerCountChange(Number(e.target.value) as 1 | 2 | 4 | 6 | 8 | 10)}
+                    disabled={isSingleLayer}
+                    className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white disabled:opacity-60"
+                  >
+                    {isSingleLayer && <option value={1}>1 (Bottom Cu + Top Comp.)</option>}
+                    <option value={2}>2</option>
+                    <option value={4}>4</option>
+                    <option value={6}>6</option>
+                    <option value={8}>8</option>
+                    <option value={10}>10</option>
+                  </select>
+                )}
               </div>
 
               <div className="grid grid-cols-2 items-center gap-1.5">
                 <label className="text-[11px] font-semibold text-slate-700">PCB Thickness:</label>
                 <div>
-                  <input
-                    type="text"
-                    list="pcb-board-thickness-presets"
-                    value={draft.boardThickness}
-                    onChange={e => setDraft(prev => ({ ...prev, boardThickness: e.target.value }))}
-                    placeholder="e.g. 1.6mm"
-                    className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white focus:outline-none focus:border-blue-600"
-                  />
-                  <datalist id="pcb-board-thickness-presets">
-                    <option value="0.6mm" />
-                    <option value="0.8mm" />
-                    <option value="1.0mm" />
-                    <option value="1.2mm" />
-                    <option value="1.6mm" />
-                    <option value="2.0mm" />
-                    <option value="2.4mm" />
-                  </datalist>
+                  {isFlexible ? (
+                    <select
+                      value={
+                        ['0.07mm', '0.11mm', '0.20mm', '0.40mm'].includes(draft.boardThickness)
+                          ? draft.boardThickness
+                          : flexThickVal <= 0.08
+                          ? '0.07mm'
+                          : flexThickVal <= 0.15
+                          ? '0.11mm'
+                          : flexThickVal <= 0.3
+                          ? '0.20mm'
+                          : '0.40mm'
+                      }
+                      onChange={e => handleFlexThicknessChange(e.target.value)}
+                      className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white focus:outline-none focus:border-blue-600"
+                    >
+                      <option value="0.07mm">0.07mm</option>
+                      <option value="0.11mm">0.11mm</option>
+                      <option value="0.20mm">0.20mm</option>
+                      <option value="0.40mm">0.40mm (~0.45mm)</option>
+                    </select>
+                  ) : (
+                    <>
+                      <input
+                        type="text"
+                        list="pcb-board-thickness-presets"
+                        value={draft.boardThickness}
+                        onChange={e => setDraft(prev => ({ ...prev, boardThickness: e.target.value }))}
+                        placeholder="e.g. 1.6mm"
+                        className="w-full px-2 py-1 border border-slate-400 rounded text-xs bg-white focus:outline-none focus:border-blue-600"
+                      />
+                      <datalist id="pcb-board-thickness-presets">
+                        <option value="0.6mm" />
+                        <option value="0.8mm" />
+                        <option value="1.0mm" />
+                        <option value="1.2mm" />
+                        <option value="1.6mm" />
+                        <option value="2.0mm" />
+                        <option value="2.4mm" />
+                      </datalist>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -681,7 +844,7 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
               </div>
 
               <div className="grid grid-cols-2 items-center gap-1.5">
-                <label className="text-[11px] font-semibold text-slate-700">PCB color:</label>
+                <label className="text-[11px] font-semibold text-slate-700">Resist color:</label>
                 <div className="flex items-center gap-1.5">
                   <span
                     className="w-4 h-4 rounded border border-slate-400 shrink-0"
@@ -689,7 +852,13 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                   />
                   <select
                     value={draft.pcbColor}
-                    onChange={e => setDraft(prev => ({ ...prev, pcbColor: e.target.value }))}
+                    onChange={e =>
+                      setDraft(prev => ({
+                        ...prev,
+                        pcbColor: e.target.value,
+                        boardColorMode: 'resist_color',
+                      }))
+                    }
                     className="w-full px-1.5 py-1 border border-slate-400 rounded text-xs bg-white"
                   >
                     {PCB_COLORS.map(c => (
@@ -697,6 +866,34 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                         {c.label}
                       </option>
                     ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 items-center gap-1.5">
+                <label className="text-[11px] font-semibold text-slate-700">Board color:</label>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="w-4 h-4 rounded border border-slate-400 shrink-0"
+                    style={{
+                      backgroundColor:
+                        (draft.boardColorMode || 'resist_color') === 'resist_color'
+                          ? draft.pcbColor || '#4ea84f'
+                          : '#d6b65e',
+                    }}
+                  />
+                  <select
+                    value={draft.boardColorMode || 'resist_color'}
+                    onChange={e =>
+                      setDraft(prev => ({
+                        ...prev,
+                        boardColorMode: e.target.value as 'default_yellow' | 'resist_color',
+                      }))
+                    }
+                    className="w-full px-1.5 py-1 border border-slate-400 rounded text-xs bg-white"
+                  >
+                    <option value="resist_color">Resist color (Green — Top &amp; Bottom)</option>
+                    <option value="default_yellow">Yellow (FR-4 Board Core)</option>
                   </select>
                 </div>
               </div>
@@ -768,6 +965,17 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                 <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-800 cursor-pointer">
                   <input
                     type="checkbox"
+                    checked={Boolean(draft.applyTeardrops)}
+                    onChange={e =>
+                      setDraft(prev => ({ ...prev, applyTeardrops: e.target.checked }))
+                    }
+                    className="accent-emerald-700 rounded"
+                  />
+                  <span>Apply Teardrop</span>
+                </label>
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
                     checked={draft.includeReferences !== false}
                     onChange={e =>
                       setDraft(prev => ({ ...prev, includeReferences: e.target.checked }))
@@ -805,7 +1013,11 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                   {idx === 2 && <div className="border-t border-slate-300 my-1" />}
                   <div className="grid grid-cols-12 items-center gap-1.5">
                     <div className="col-span-3 text-[11px] font-semibold text-slate-700 text-right truncate">
-                      {layer.name.replace(' Layer', '')}:
+                      {layer.id === 'top'
+                        ? isSingleLayer
+                          ? 'Components:'
+                          : 'Top:'
+                        : layer.name.replace(' Layer', '') + ':'}
                     </div>
                     <div className="col-span-5 flex items-center gap-1 border border-slate-400 rounded px-1.5 py-1">
                       <span
@@ -846,8 +1058,43 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                   <input
                     type="radio"
                     name="pcbBoardMode"
+                    checked={draft.boardMode === 'standard' || !draft.boardMode}
+                    onChange={() => {
+                      const nextLayers = createDefaultLayers(Math.max(2, draft.layerCount) as 2 | 4 | 6 | 8 | 10);
+                      setDraft(prev => ({
+                        ...prev,
+                        boardMode: 'standard',
+                        boardThickness: parseFloat(prev.boardThickness) < 0.6 ? '1.6mm' : prev.boardThickness,
+                        layerCount: Math.max(2, prev.layerCount) as 2 | 4 | 6 | 8 | 10,
+                        layers: nextLayers.map(b => {
+                          const existing = prev.layers.find(l => l.id === b.id);
+                          return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
+                        }),
+                      }));
+                    }}
+                    className="accent-blue-700"
+                  />
+                  <span>Normal PCB</span>
+                </label>
+
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="pcbBoardMode"
                     checked={draft.boardMode === 'single_layer'}
-                    onChange={() => setDraft(prev => ({ ...prev, boardMode: 'single_layer' }))}
+                    onChange={() => {
+                      const nextLayers = createDefaultLayers(2);
+                      setDraft(prev => ({
+                        ...prev,
+                        boardMode: 'single_layer',
+                        boardThickness: parseFloat(prev.boardThickness) < 0.6 ? '1.6mm' : prev.boardThickness,
+                        layerCount: 2,
+                        layers: nextLayers.map(b => {
+                          const existing = prev.layers.find(l => l.id === b.id);
+                          return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
+                        }),
+                      }));
+                    }}
                     className="accent-blue-700"
                   />
                   <span>Single Layer PCB</span>
@@ -858,12 +1105,40 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
                     type="radio"
                     name="pcbBoardMode"
                     checked={draft.boardMode === 'flexible'}
-                    onChange={() => setDraft(prev => ({ ...prev, boardMode: 'flexible' }))}
+                    onChange={() => {
+                      const flexT = ['0.07mm', '0.11mm', '0.20mm', '0.40mm'].includes(draft.boardThickness)
+                        ? draft.boardThickness
+                        : '0.11mm';
+                      const tv = parseFloat(flexT) || 0.11;
+                      const maxL: 1 | 2 | 4 = tv <= 0.08 ? 1 : tv <= 0.25 ? 2 : 4;
+                      const nextCount = (draft.layerCount <= maxL ? draft.layerCount : maxL) as 1 | 2 | 3 | 4;
+                      const nextLayers = createDefaultLayers(nextCount);
+                      setDraft(prev => ({
+                        ...prev,
+                        boardMode: 'flexible',
+                        boardThickness: flexT,
+                        layerCount: nextCount,
+                        layers: nextLayers.map(b => {
+                          const existing = prev.layers.find(l => l.id === b.id);
+                          return existing ? { ...b, color: existing.color, thickness: existing.thickness } : b;
+                        }),
+                      }));
+                    }}
                     className="accent-blue-700"
                   />
                   <span>Flexible PCB</span>
                 </label>
               </div>
+              {isSingleLayer && (
+                <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                  Top (Components) layer resist is removed. Top traces convert to bare jump wires with vias &amp; J1/J2 silkscreen lines.
+                </p>
+              )}
+              {isFlexible && (
+                <p className="text-[10px] text-sky-800 bg-sky-50 border border-sky-200 rounded-md px-2 py-1">
+                  Flexible transparent substrate (normal board color washed out). 0.07mm: 1 layer (no vias); 0.11–0.20mm: 1–2 layers; 0.40mm: 1–4 layers.
+                </p>
+              )}
             </div>
 
             {/* Column 3: Clearance Set up */}
@@ -913,18 +1188,18 @@ export const EditSetupDialog: React.FC<EditSetupDialogProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Zonal Clearance (mm):
+                    Trace to Trace clearance (mm):
                   </label>
                   <input
                     type="number"
                     step="0.05"
                     min="0.05"
                     max="5"
-                    value={draft.zonalClearanceMm ?? 0.2}
+                    value={draft.traceToTraceClearanceMm ?? 0.2}
                     onChange={e =>
                       setDraft(prev => ({
                         ...prev,
-                        zonalClearanceMm: Math.max(0.05, Number(e.target.value) || 0.2),
+                        traceToTraceClearanceMm: Math.max(0.05, Number(e.target.value) || 0.2),
                       }))
                     }
                     className="w-full px-2.5 py-1 border border-slate-400 rounded font-mono text-xs bg-white"

@@ -94,9 +94,30 @@ export class CopperSpatialIndex {
   static fromProject(project: PcbProject): CopperSpatialIndex {
     const features: CopperFeature[] = [];
 
+    // Pre-index wire net names by instanceId:pin for O(1) lookup
+    const wireNetByPin = new Map<string, string>();
+    for (let i = 0; i < project.wires.length; i++) {
+      const wItem = project.wires[i];
+      if (!wItem.netName) continue;
+      if (wItem.fromInstanceId !== undefined && wItem.fromPin !== undefined) {
+        const k = `${wItem.fromInstanceId}:${String(wItem.fromPin)}`;
+        if (!wireNetByPin.has(k)) wireNetByPin.set(k, wItem.netName);
+      }
+      if (wItem.toInstanceId !== undefined && wItem.toPin !== undefined) {
+        const k = `${wItem.toInstanceId}:${String(wItem.toPin)}`;
+        if (!wireNetByPin.has(k)) wireNetByPin.set(k, wItem.netName);
+      }
+    }
+
     // 1. Component pads (with board rotation & wire net mapping)
     for (const comp of project.components) {
       const compLayer: PcbLayerId = comp.pcbLayer === 'bottom' ? 'bottom' : 'top';
+      const pinNameByNum = new Map<string, string>();
+      const pins = comp.pins || [];
+      for (let i = 0; i < pins.length; i++) {
+        const p = pins[i];
+        if (p.name) pinNameByNum.set(String(p.number), p.name);
+      }
       for (const pad of comp.pads || []) {
         const rot = rotateOffsetLocal(pad.x, pad.y, comp.pcbRotation);
         const cx = comp.pcbX + rot.x;
@@ -107,13 +128,11 @@ export class CopperSpatialIndex {
         const hw = Math.max(w, h) * 0.5;
         const isTht = pad.type === 'tht';
 
-        const matchingWire = project.wires.find(
-          wItem =>
-            (wItem.fromInstanceId === comp.instanceId && String(wItem.fromPin) === String(pad.number)) ||
-            (wItem.toInstanceId === comp.instanceId && String(wItem.toPin) === String(pad.number))
-        );
-        const matchingPin = (comp.pins || []).find(p => String(p.number) === String(pad.number));
-        const netName = matchingWire?.netName || matchingPin?.name || `${comp.designator}.${pad.number}`;
+        const padNumStr = String(pad.number);
+        const netName =
+          wireNetByPin.get(`${comp.instanceId}:${padNumStr}`) ||
+          pinNameByNum.get(padNumStr) ||
+          `${comp.designator}.${pad.number}`;
 
         features.push({
           id: `pad_${comp.instanceId}_${pad.number}`,
@@ -160,10 +179,24 @@ export class CopperSpatialIndex {
     // 3. Vias (span all copper layers, preserving net assignment from via or connected trace)
     for (const via of project.vias) {
       const r = (via.outerMm || project.setup.viaDrillMm * 2.1) * 0.5;
-      const connectedTrace = project.traces.find(tr =>
-        tr.points.some(pt => Math.hypot(pt.x - via.x, pt.y - via.y) <= r * 1.15)
-      );
-      const viaNet = (via.netName && via.netName.trim()) || connectedTrace?.netName || 'VIA';
+      let viaNet = (via.netName && via.netName.trim()) || '';
+      if (!viaNet) {
+        const snapR = r * 1.15;
+        const snapRSq = snapR * snapR;
+        outer: for (let ti = 0; ti < project.traces.length; ti++) {
+          const tr = project.traces[ti];
+          const pts = tr.points;
+          for (let pi = 0; pi < pts.length; pi++) {
+            const dx = pts[pi].x - via.x;
+            const dy = pts[pi].y - via.y;
+            if (Math.abs(dx) <= snapR && Math.abs(dy) <= snapR && dx * dx + dy * dy <= snapRSq) {
+              viaNet = tr.netName || '';
+              break outer;
+            }
+          }
+        }
+      }
+      if (!viaNet) viaNet = 'VIA';
       features.push({
         id: `via_${via.id}`,
         kind: 'via',

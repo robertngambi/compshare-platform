@@ -39,6 +39,14 @@ service cloud.firestore {
       return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
     }
 
+    function isMapList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is map);
+    }
+
+    function isOptMapList(data, key, maxLen) {
+      return !(key in data) || isMapList(data[key], maxLen);
+    }
+
     function isValidSharedComponent(data) {
       return data.keys().hasAll([
         'id',
@@ -168,6 +176,132 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidSharedSlot(data) {
+      return data.keys().hasAll([
+        'id',
+        'baseKind',
+        'name',
+        'mountType',
+        'shape',
+        'lengthMm',
+        'breadthMm',
+        'drillRadiusMm',
+        'ownerId',
+        'ownerName',
+        'visibility',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'baseKind',
+        'name',
+        'mountType',
+        'shape',
+        'lengthMm',
+        'breadthMm',
+        'outerRadiusMm',
+        'drillRadiusMm',
+        'addStitches',
+        'stitchCount',
+        'ownerId',
+        'ownerName',
+        'visibility',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.baseKind == 'tht_slot' &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      data.mountType == 'tht' &&
+      data.shape == 'slot' &&
+      data.lengthMm is number && data.lengthMm > 0 && data.lengthMm <= 100 &&
+      data.breadthMm is number && data.breadthMm > 0 && data.breadthMm <= 100 &&
+      (!('outerRadiusMm' in data) || (data.outerRadiusMm is number && data.outerRadiusMm > 0 && data.outerRadiusMm <= 50)) &&
+      data.drillRadiusMm is number && data.drillRadiusMm > 0 && data.drillRadiusMm <= 45 &&
+      (!('addStitches' in data) || data.addStitches is bool) &&
+      (!('stitchCount' in data) || (data.stitchCount is int && data.stitchCount >= 1 && data.stitchCount <= 64)) &&
+      data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && (data.ownerId == request.auth.uid || isAdmin()) &&
+      data.ownerName is string && data.ownerName.size() <= 120 &&
+      data.visibility == 'public' &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPcbProject(data) {
+      return data.keys().hasAll([
+        'id',
+        'ownerId',
+        'name',
+        'description',
+        'setup',
+        'components',
+        'wires',
+        'powerPorts',
+        'traces',
+        'vias',
+        'zones',
+        'customPads',
+        'graphics',
+        'createdAtMs',
+        'updatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'ownerId',
+        'name',
+        'description',
+        'version',
+        'company',
+        'schematicPageSize',
+        'activeSchematicPageId',
+        'schematicPages',
+        'activePcbBoardId',
+        'pcbBoards',
+        'setup',
+        'components',
+        'wires',
+        'powerPorts',
+        'traces',
+        'vias',
+        'zones',
+        'customPads',
+        'customPadPresets',
+        'graphics',
+        'createdAtMs',
+        'updatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+      data.description is string && data.description.size() <= 2000 &&
+      isOptString(data, 'version', 40) &&
+      isOptString(data, 'company', 160) &&
+      (!('schematicPageSize' in data) || data.schematicPageSize in ['A4', 'A3', 'A2', 'A1']) &&
+      isOptString(data, 'activeSchematicPageId', 128) &&
+      isOptMapList(data, 'schematicPages', 32) &&
+      isOptString(data, 'activePcbBoardId', 128) &&
+      isOptMapList(data, 'pcbBoards', 16) &&
+      data.setup is map &&
+      isMapList(data.components, 500) &&
+      isMapList(data.wires, 1500) &&
+      isMapList(data.powerPorts, 500) &&
+      isMapList(data.traces, 2000) &&
+      isMapList(data.vias, 2000) &&
+      isMapList(data.zones, 200) &&
+      isMapList(data.customPads, 1000) &&
+      isOptMapList(data, 'customPadPresets', 200) &&
+      isMapList(data.graphics, 1000) &&
+      data.createdAtMs is number &&
+      data.updatedAtMs is number &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     match /shared_components/{componentId} {
       allow get: if isValidId(componentId) && (resource == null || existing().visibility == 'public' || isOwner(existing().ownerId) || isAdmin());
       allow list: if existing().visibility == 'public' || (isSignedIn() && existing().ownerId == request.auth.uid);
@@ -248,6 +382,97 @@ service cloud.firestore {
         ]);
 
       allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      match /pcb_projects/{projectId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(projectId) && isOwner(userId);
+        allow list: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          isOwner(userId) &&
+          isValidPcbProject(incoming()) &&
+          incoming().id == projectId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          isOwner(userId) &&
+          isValidPcbProject(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().createdAtMs == existing().createdAtMs &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'description',
+            'version',
+            'company',
+            'schematicPageSize',
+            'activeSchematicPageId',
+            'schematicPages',
+            'activePcbBoardId',
+            'pcbBoards',
+            'setup',
+            'components',
+            'wires',
+            'powerPorts',
+            'traces',
+            'vias',
+            'zones',
+            'customPads',
+            'customPadPresets',
+            'graphics',
+            'updatedAtMs',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(projectId) &&
+          isOwner(userId);
+      }
+    }
+
+    match /shared_slots/{slotId} {
+      allow get: if isValidId(slotId) && (resource == null || existing().visibility == 'public' || isOwner(existing().ownerId) || isAdmin());
+      allow list: if existing().visibility == 'public' || (isSignedIn() && existing().ownerId == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        isValidSharedSlot(incoming()) &&
+        incoming().id == slotId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        isValidSharedSlot(incoming()) &&
+        (isOwner(existing().ownerId) || isAdmin()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'lengthMm',
+          'breadthMm',
+          'outerRadiusMm',
+          'drillRadiusMm',
+          'addStitches',
+          'stitchCount',
+          'ownerName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        (isOwner(existing().ownerId) || isAdmin());
     }
   }
 }

@@ -140,8 +140,33 @@ export interface StoredPackageDefinition {
     | 'IND_DRUM_SMD'
     | 'IND_CDR_SMD'
     | 'IND_DRUM_THT'
-    | 'TBLOCK';
-  footprintStyle?: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+    | 'TBLOCK'
+    | 'MOV'
+    | 'POT'
+    | 'USB'
+    | 'XFMR_EE'
+    | 'CMC_UU'
+    | 'IND_TOROID';
+  footprintStyle?:
+    | 'A'
+    | 'B'
+    | 'C'
+    | 'D'
+    | 'E'
+    | 'F'
+    | 'G'
+    | 'PKO'
+    | 'TBLOCK'
+    | 'TANT'
+    | 'DIODE_SMD_U'
+    | 'SIL_BOX'
+    | 'DIL_BOX'
+    | 'LED_THT_D'
+    | 'RES_AXIAL_H'
+    | 'DIODE_AXIAL_I'
+    | 'CBB_J'
+    | 'CAP_ALU_K'
+    | 'TOROID';
   mountType: 'SMT' | 'Through-Hole' | 'BGA';
   totalPins: number;
   pinsPerSide?: number;
@@ -295,20 +320,24 @@ export interface PcbCustomPadPreset {
   chamferPct?: number;
   outerRadiusMm?: number;
   drillRadiusMm?: number;
+  addStitches?: boolean;
+  stitchCount?: number;
 }
 
 export type SchematicPageSize = 'A4' | 'A3' | 'A2' | 'A1';
 
 export interface PcbSetupConfig {
-  layerCount: 2 | 4 | 6 | 8 | 10;
+  layerCount: 1 | 2 | 3 | 4 | 6 | 8 | 10;
   boardThickness: string;
   copperThickness: string;
   pcbColor: string;
+  boardColorMode?: 'default_yellow' | 'resist_color';
   silkscreenColor: string;
   silkTextSize: string;
   silkTextFont: string;
   includeReferences?: boolean;
   includePartValues?: boolean;
+  applyTeardrops?: boolean;
   boardMode: 'single_layer' | 'standard' | 'flexible';
   boardWidthMm: number;
   boardHeightMm: number;
@@ -317,6 +346,7 @@ export interface PcbSetupConfig {
   traceCornerStyle?: TraceCornerStyle;
   clearanceMm: number;
   padToTraceClearanceMm?: number;
+  traceToTraceClearanceMm?: number;
   zonalClearanceMm?: number;
   maskClearanceMm?: number;
   viaDrillMm: number;
@@ -378,6 +408,8 @@ export interface PcbTrace {
   widthMm: number;
   cornerStyle?: TraceCornerStyle;
   exposed?: boolean;
+  isJumperWire?: boolean;
+  jumperRef?: string;
   points: Array<{ x: number; y: number }>;
 }
 
@@ -389,6 +421,10 @@ export interface PcbVia {
   outerMm: number;
   netName?: string;
   styleName?: string;
+  startLayer?: PcbLayerId;
+  endLayer?: PcbLayerId;
+  layers?: PcbLayerId[];
+  zoneId?: string;
 }
 
 export interface PcbZone {
@@ -402,6 +438,10 @@ export interface PcbZone {
   shapeKind?: 'rect' | 'circle' | 'poly';
   points?: Array<{ x: number; y: number }>;
   isCutout?: boolean;
+  clearanceMm?: number;
+  applyStitches?: boolean;
+  stitchPitchMm?: number;
+  stitchStyle?: 'square' | 'staggered';
 }
 
 export interface PcbCustomPad {
@@ -418,6 +458,8 @@ export interface PcbCustomPad {
   layer: PcbLayerId;
   label?: string;
   baseKind?: PcbCustomPadPreset['baseKind'];
+  addStitches?: boolean;
+  stitchCount?: number;
 }
 
 export interface PcbGraphicItem {
@@ -438,10 +480,28 @@ export interface PcbGraphicItem {
   arcStartAngle?: number;
   arcEndAngle?: number;
   arcClockwise?: boolean;
+  polyArcIndices?: number[];
+  isClosed?: boolean;
   isBoardOutline?: boolean;
   strokeWidthMm?: number;
   text?: string;
   rotation?: number;
+  application?: 'non_solid' | 'solid';
+  graphicType?: 'silkscreen' | 'copper';
+  mirrorX?: boolean;
+  mirrorY?: boolean;
+  fontSizePx?: number;
+  fontFamily?: string;
+  textFallBack?: boolean;
+  textLines?: Array<{
+    text: string;
+    align: 'left' | 'center' | 'right';
+    bold?: boolean;
+    italic?: boolean;
+    underline?: boolean;
+    fontSizePx?: number;
+    fontFamily?: string;
+  }>;
 }
 
 export interface SchematicPageInfo {

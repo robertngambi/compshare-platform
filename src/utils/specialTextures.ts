@@ -674,4 +674,114 @@ export function createDrumInductorTopTexture(marking: string): THREE.CanvasTextu
   return tex;
 }
 
+/**
+ * Blue Metal Oxide Varistor (MOV) front marking decal (matches JEC / 10D / 471K reference).
+ */
+export function createMovLabelTexture(sizeCode: string, ratingCode = '471K'): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.strokeStyle = '#0f172a';
+  ctx.fillStyle = '#0f172a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Factory mark header
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText('JEC', size / 2, 68);
+
+  // Boxed disc size & voltage rating row
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 94, 84, 46);
+  ctx.strokeRect(126, 94, 94, 46);
+  ctx.font = 'bold 28px monospace';
+  ctx.fillText(sizeCode, 78, 118);
+  ctx.fillText(ratingCode, 173, 118);
+
+  // Safety agency marks
+  ctx.font = 'bold 22px sans-serif';
+  ctx.fillText('RU', 78, 168);
+  ctx.beginPath();
+  ctx.ellipse(174, 168, 38, 18, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText('CQC', 174, 169);
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillText('TÜV', 90, 206);
+  ctx.font = 'bold 18px monospace';
+  ctx.fillText('20/06', 176, 206);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Bourns 3296 / 3362 blue cermet trimmer potentiometer side marking texture.
+ */
+export function createTrimmerLabelTexture(modelCode = '3296', resText = '103'): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#2b6cb0';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle plastic grain
+  for (let i = 0; i < 900; i++) {
+    const x = (i * 73) % w;
+    const y = (i * 137) % h;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  ctx.fillStyle = '#dbeafe';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText('BOURNS', w / 2, 66);
+  ctx.font = 'bold 38px monospace';
+  ctx.fillText(`${modelCode}  ${resText}`, w / 2, 118);
+
+  // Schematic zigzag wiper diagram
+  ctx.strokeStyle = '#dbeafe';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(48, 174);
+  ctx.lineTo(82, 174);
+  ctx.lineTo(94, 158);
+  ctx.lineTo(108, 190);
+  ctx.lineTo(122, 158);
+  ctx.lineTo(136, 190);
+  ctx.lineTo(150, 158);
+  ctx.lineTo(164, 190);
+  ctx.lineTo(176, 174);
+  ctx.lineTo(208, 174);
+  ctx.stroke();
+
+  // Wiper arrow down to pin 2
+  ctx.beginPath();
+  ctx.moveTo(128, 140);
+  ctx.lineTo(128, 198);
+  ctx.stroke();
+  ctx.font = 'bold 26px monospace';
+  ctx.fillText('3', 32, 174);
+  ctx.fillText('1', 224, 174);
+  ctx.fillText('2', 128, 222);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+
 

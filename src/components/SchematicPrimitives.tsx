@@ -376,7 +376,7 @@ export const DiodeSymbol: React.FC<{
   cx: number;
   cy: number;
   orientation?: 'h' | 'v';
-  kind?: 'diode' | 'schottky' | 'led';
+  kind?: 'diode' | 'zener' | 'schottky' | 'led';
   refDes: string;
   value: string;
 }> = ({ cx, cy, orientation = 'h', kind = 'diode', refDes, value }) => {
@@ -392,6 +392,12 @@ export const DiodeSymbol: React.FC<{
           strokeWidth={1.5}
         />
         <line x1={cx - 7} y1={cy + 6} x2={cx + 7} y2={cy + 6} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.8} />
+        {kind === 'zener' && (
+          <>
+            <line x1={cx - 7} y1={cy + 6} x2={cx - 9} y2={cy + 3.5} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.35} />
+            <line x1={cx + 7} y1={cy + 6} x2={cx + 9} y2={cy + 8.5} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.35} />
+          </>
+        )}
         {kind === 'schottky' && (
           <>
             <path d={`M ${cx - 7} ${cy + 6} L ${cx - 7} ${cy + 3} L ${cx - 9} ${cy + 3}`} fill="none" stroke={SCH_COLORS.symbolBlue} strokeWidth={1.2} />
@@ -426,6 +432,12 @@ export const DiodeSymbol: React.FC<{
         strokeWidth={1.5}
       />
       <line x1={cx + 6} y1={cy - 7} x2={cx + 6} y2={cy + 7} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.8} />
+      {kind === 'zener' && (
+        <>
+          <line x1={cx + 6} y1={cy - 7} x2={cx + 3.5} y2={cy - 9} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.35} />
+          <line x1={cx + 6} y1={cy + 7} x2={cx + 8.5} y2={cy + 9} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.35} />
+        </>
+      )}
       {kind === 'schottky' && (
         <>
           <path d={`M ${cx + 6} ${cy - 7} L ${cx + 9} ${cy - 7} L ${cx + 9} ${cy - 4.5}`} fill="none" stroke={SCH_COLORS.symbolBlue} strokeWidth={1.2} />
@@ -459,58 +471,88 @@ export const DiodeSymbol: React.FC<{
 export const TransistorSymbol: React.FC<{
   cx: number;
   cy: number;
-  kind?: 'npn' | 'nmos';
+  kind?: 'npn' | 'pnp' | 'nmos' | 'pmos';
   refDes: string;
   value: string;
 }> = ({ cx, cy, kind = 'npn', refDes, value }) => {
+  const isMos = kind === 'nmos' || kind === 'pmos';
+  const isPnp = kind === 'pnp';
+  const isPmos = kind === 'pmos';
   return (
     <g>
-      <circle
-        cx={cx + 2}
-        cy={cy}
-        r={15}
-        fill={SCH_COLORS.bodyFill}
-        stroke={SCH_COLORS.pinMaroon}
-        strokeWidth={1.4}
-      />
-      {kind === 'nmos' ? (
+      {!isMos && (
+        <circle
+          cx={cx + 2}
+          cy={cy}
+          r={15}
+          fill="none"
+          stroke="#64748b"
+          strokeWidth={1.1}
+          strokeDasharray="3 2"
+        />
+      )}
+      {isMos ? (
         <>
           {/* Gate */}
-          <line x1={cx - 20} y1={cy + 4} x2={cx - 6} y2={cy + 4} stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
-          <line x1={cx - 6} y1={cy - 7} x2={cx - 6} y2={cy + 7} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.7} />
+          <line x1={cx - 20} y1={cy + 6} x2={cx - 6} y2={cy + 6} stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
+          <line x1={cx - 6} y1={cy - 8} x2={cx - 6} y2={cy + 8} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.7} />
           {/* Segmented channel */}
-          <line x1={cx - 2} y1={cy - 8} x2={cx - 2} y2={cy - 3} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.7} />
-          <line x1={cx - 2} y1={cy - 1} x2={cx - 2} y2={cy + 3} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.7} />
-          <line x1={cx - 2} y1={cy + 5} x2={cx - 2} y2={cy + 9} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.7} />
+          <line x1={cx - 2} y1={cy - 9} x2={cx - 2} y2={cy - 4} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.85} />
+          <line x1={cx - 2} y1={cy - 2} x2={cx - 2} y2={cy + 2} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.85} />
+          <line x1={cx - 2} y1={cy + 4} x2={cx - 2} y2={cy + 9} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.85} />
           {/* Drain & Source */}
-          <polyline points={`${cx - 2},${cy - 6} ${cx + 8},${cy - 6} ${cx + 8},${cy - 22}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
-          <polyline points={`${cx - 2},${cy + 7} ${cx + 8},${cy + 7} ${cx + 8},${cy + 22}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
-          <polyline points={`${cx - 2},${cy + 1} ${cx + 8},${cy + 1} ${cx + 8},${cy + 7}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.2} />
-          <polygon points={`${cx - 1},${cy + 1} ${cx + 3.5},${cy - 1.5} ${cx + 3.5},${cy + 3.5}`} fill={SCH_COLORS.symbolBlue} />
+          <polyline points={`${cx - 2},${cy - 6.5} ${cx + 8},${cy - 6.5} ${cx + 8},${cy - 22}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
+          <polyline points={`${cx - 2},${cy + 6.5} ${cx + 8},${cy + 6.5} ${cx + 8},${cy + 22}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
+          <polyline points={`${cx - 2},${cy} ${cx + 8},${cy} ${cx + 8},${cy + 6.5}`} fill="none" stroke={SCH_COLORS.wireBlue} strokeWidth={1.2} />
+          {isPmos ? (
+            <polygon points={`${cx + 7.5},${cy} ${cx + 2.5},${cy - 2.6} ${cx + 2.5},${cy + 2.6}`} fill={SCH_COLORS.symbolBlue} />
+          ) : (
+            <polygon points={`${cx - 1},${cy} ${cx + 3.5},${cy - 2.6} ${cx + 3.5},${cy + 2.6}`} fill={SCH_COLORS.symbolBlue} />
+          )}
+          {/* Body diode */}
+          <polyline points={`${cx + 8},${cy - 6.5} ${cx + 14},${cy - 6.5} ${cx + 14},${cy + 6.5} ${cx + 8},${cy + 6.5}`} fill="none" stroke={SCH_COLORS.symbolBlue} strokeWidth={1.1} />
+          {isPmos ? (
+            <>
+              <polygon points={`${cx + 11.4},${cy - 2} ${cx + 16.6},${cy - 2} ${cx + 14},${cy + 2.5}`} fill={SCH_COLORS.symbolBlue} />
+              <line x1={cx + 11.2} y1={cy + 2.5} x2={cx + 16.8} y2={cy + 2.5} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.1} />
+            </>
+          ) : (
+            <>
+              <polygon points={`${cx + 11.4},${cy + 2} ${cx + 16.6},${cy + 2} ${cx + 14},${cy - 2.5}`} fill={SCH_COLORS.symbolBlue} />
+              <line x1={cx + 11.2} y1={cy - 2.5} x2={cx + 16.8} y2={cy - 2.5} stroke={SCH_COLORS.symbolBlue} strokeWidth={1.1} />
+            </>
+          )}
         </>
       ) : (
         <>
           {/* Base */}
-          <line x1={cx - 20} y1={cy} x2={cx - 4} y2={cy} stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
-          <line x1={cx - 4} y1={cy - 8} x2={cx - 4} y2={cy + 8} stroke={SCH_COLORS.symbolBlue} strokeWidth={2.1} />
+          <line x1={cx - 20} y1={cy} x2={cx - 5.5} y2={cy} stroke={SCH_COLORS.wireBlue} strokeWidth={1.45} />
+          <rect x={cx - 5.5} y={cy - 8.5} width={3.2} height={17} fill="#d96b27" stroke="#334155" strokeWidth={0.9} />
           {/* Collector */}
           <polyline
-            points={`${cx - 4},${cy - 4} ${cx + 8},${cy - 11} ${cx + 8},${cy - 22}`}
+            points={`${cx - 2.3},${cy - 4} ${cx + 8},${cy - 11} ${cx + 8},${cy - 22}`}
             fill="none"
             stroke={SCH_COLORS.wireBlue}
             strokeWidth={1.45}
           />
           {/* Emitter + Arrow */}
           <polyline
-            points={`${cx - 4},${cy + 4} ${cx + 8},${cy + 11} ${cx + 8},${cy + 22}`}
+            points={`${cx - 2.3},${cy + 4} ${cx + 8},${cy + 11} ${cx + 8},${cy + 22}`}
             fill="none"
             stroke={SCH_COLORS.wireBlue}
             strokeWidth={1.45}
           />
-          <polygon
-            points={`${cx + 6.5},${cy + 10} ${cx + 1.5},${cy + 9.8} ${cx + 4},${cy + 5.8}`}
-            fill={SCH_COLORS.symbolBlue}
-          />
+          {isPnp ? (
+            <polygon
+              points={`${cx - 2},${cy + 4.3} ${cx + 3.4},${cy + 4.6} ${cx + 0.8},${cy + 9.2}`}
+              fill={SCH_COLORS.symbolBlue}
+            />
+          ) : (
+            <polygon
+              points={`${cx + 7.5},${cy + 10.6} ${cx + 2.0},${cy + 10.2} ${cx + 4.6},${cy + 5.8}`}
+              fill={SCH_COLORS.symbolBlue}
+            />
+          )}
         </>
       )}
       <text x={cx + 20} y={cy - 2} fontSize="8.5" fontFamily="serif" fontWeight="bold" fill={SCH_COLORS.valueText}>

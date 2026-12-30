@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { ElectronicComponent } from '../types';
+import { renderDiscreteSymbolSvg, resolveDiscreteSymbolKind } from './pcbDesigner/customSchematicSymbols';
 
 interface SchematicSymbolViewerProps {
   component: ElectronicComponent;
@@ -57,6 +58,12 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
   const isInvertedPin = (name: string) =>
     /^([!/~]|N_)/.test(name.trim()) || /(RSTB|RESETB|SUSPENDB|CSB|OEB|ENB|_N|_B)$/i.test(name.trim());
   const isNoConnectPin = (name: string) => /^(NC|DNC|N\.C\.)$/i.test(name.trim());
+  const discreteKind = resolveDiscreteSymbolKind(
+    component.name,
+    component.packageType,
+    component.subCategory,
+    component.packageSpec?.family
+  );
 
   return (
     <div
@@ -94,44 +101,74 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           viewBox={`0 0 ${svgW} ${svgH}`}
           className="overflow-visible"
         >
-          {/* Main IC Symbol Box (EDA cream yellow with maroon border) */}
-          <rect
-            x={boxX}
-            y={boxY}
-            width={boxW}
-            height={boxH}
-            fill="#fff9b5"
-            stroke="#7f1d1d"
-            strokeWidth="2"
-          />
+          {discreteKind ? (
+            <g>
+              <rect
+                x={boxX}
+                y={boxY}
+                width={boxW}
+                height={boxH}
+                rx="10"
+                fill="#ffffff"
+                stroke="#cbd5e1"
+                strokeWidth="1.2"
+              />
+              <g transform={`translate(${svgW / 2}, ${boxY + boxH / 2})`}>
+                {renderDiscreteSymbolSvg(discreteKind, Math.min(boxW * 0.44, 60), Math.min(boxH * 0.42, 46), '#334155', true)}
+              </g>
+              <text
+                x={svgW / 2}
+                y={boxY + boxH - 8}
+                fontSize="7.5"
+                fontFamily="monospace"
+                fill="#64748b"
+                textAnchor="middle"
+              >
+                {component.packageType}{component.mountType ? ` • ${component.mountType}` : ''}
+              </text>
+            </g>
+          ) : (
+            <>
+              {/* Main IC Symbol Box (EDA cream yellow with maroon border) */}
+              <rect
+                x={boxX}
+                y={boxY}
+                width={boxW}
+                height={boxH}
+                fill="#fff9b5"
+                stroke="#7f1d1d"
+                strokeWidth="2"
+              />
 
-          {/* Center Component Meta inside Box */}
-          <text
-            x={svgW / 2}
-            y={boxY + boxH / 2 - 4}
-            fontSize="8.5"
-            fontFamily="monospace"
-            fill="#7f1d1d"
-            textAnchor="middle"
-            fontWeight="bold"
-          >
-            {component.packageType}
-          </text>
-          {component.mountType && (
-            <text
-              x={svgW / 2}
-              y={boxY + boxH / 2 + 8}
-              fontSize="7"
-              fontFamily="sans-serif"
-              fill="#64748b"
-              textAnchor="middle"
-            >
-              {component.mountType}
-            </text>
+              {/* Center Component Meta inside Box */}
+              <text
+                x={svgW / 2}
+                y={boxY + boxH / 2 - 4}
+                fontSize="8.5"
+                fontFamily="monospace"
+                fill="#7f1d1d"
+                textAnchor="middle"
+                fontWeight="bold"
+              >
+                {component.packageType}
+              </text>
+              {component.mountType && (
+                <text
+                  x={svgW / 2}
+                  y={boxY + boxH / 2 + 8}
+                  fontSize="7"
+                  fontFamily="sans-serif"
+                  fill="#64748b"
+                  textAnchor="middle"
+                >
+                  {component.mountType}
+                </text>
+              )}
+            </>
           )}
 
           {/* Left Pins */}
-          {leftPins.map((pin, index) => {
+          {!discreteKind && leftPins.map((pin, index) => {
             const topPad = topPins.length > 0 ? 24 : 0;
             const botPad = bottomPins.length > 0 ? 24 : 0;
             const usableH = Math.max(40, boxH - topPad - botPad);
@@ -177,7 +214,7 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           })}
 
           {/* Right Pins */}
-          {rightPins.map((pin, index) => {
+          {!discreteKind && rightPins.map((pin, index) => {
             const topPad = topPins.length > 0 ? 24 : 0;
             const botPad = bottomPins.length > 0 ? 24 : 0;
             const usableH = Math.max(40, boxH - topPad - botPad);
@@ -231,7 +268,7 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           })}
 
           {/* Top Pins — vertical pin numbers outside & vertical pin names inside */}
-          {topPins.map((pin, index) => {
+          {!discreteKind && topPins.map((pin, index) => {
             const spacing = boxW / (topPins.length + 1);
             const x = boxX + (index + 1) * spacing;
             const inverted = isInvertedPin(pin.name);
@@ -281,7 +318,7 @@ export const SchematicSymbolViewer: React.FC<SchematicSymbolViewerProps> = ({ co
           })}
 
           {/* Bottom Pins — vertical pin numbers outside & vertical pin names inside */}
-          {bottomPins.map((pin, index) => {
+          {!discreteKind && bottomPins.map((pin, index) => {
             const spacing = boxW / (bottomPins.length + 1);
             const x = boxX + (index + 1) * spacing;
             const inverted = isInvertedPin(pin.name);

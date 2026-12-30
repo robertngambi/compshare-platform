@@ -16,6 +16,8 @@ import {
   createElectrolyticTopVentTexture,
   createZenerGlassTexture,
   createDrumInductorTopTexture,
+  createMovLabelTexture,
+  createTrimmerLabelTexture,
 } from './specialTextures';
 
 export function createMarkingTexture(
@@ -139,7 +141,8 @@ export function createRoundedCopperPadGeometry(
   depth: number,
   cornerRadiusWorld?: number,
   isChamferThermal = false,
-  hole?: PadHoleCutout
+  hole?: PadHoleCutout,
+  isOctagonChamfer = false
 ): THREE.ExtrudeGeometry {
   const hw = pw / 2;
   const hh = ph / 2;
@@ -150,8 +153,38 @@ export function createRoundedCopperPadGeometry(
   );
   const shape = new THREE.Shape();
 
-  if (isChamferThermal) {
-    const chamfer = Math.min(pw, ph) * 0.22;
+  const minSide = Math.min(pw, ph);
+  const isFullCircle = Math.abs(pw - ph) < minSide * 0.015 && r >= minSide * 0.47;
+  const isStadium = !isFullCircle && r >= minSide * 0.47;
+
+  if (isOctagonChamfer) {
+    const ch = minSide * 0.292893;
+    shape.moveTo(-hw + ch, -hh);
+    shape.lineTo(hw - ch, -hh);
+    shape.lineTo(hw, -hh + ch);
+    shape.lineTo(hw, hh - ch);
+    shape.lineTo(hw - ch, hh);
+    shape.lineTo(-hw + ch, hh);
+    shape.lineTo(-hw, hh - ch);
+    shape.lineTo(-hw, -hh + ch);
+    shape.closePath();
+  } else if (isFullCircle) {
+    shape.absarc(0, 0, minSide / 2, 0, Math.PI * 2, false);
+  } else if (isStadium) {
+    if (pw >= ph) {
+      const rad = ph / 2;
+      const halfS = Math.max(0.001, (pw - ph) / 2);
+      shape.absarc(halfS, 0, rad, -Math.PI / 2, Math.PI / 2, false);
+      shape.absarc(-halfS, 0, rad, Math.PI / 2, (Math.PI * 3) / 2, false);
+    } else {
+      const rad = pw / 2;
+      const halfS = Math.max(0.001, (ph - pw) / 2);
+      shape.absarc(0, halfS, rad, 0, Math.PI, false);
+      shape.absarc(0, -halfS, rad, Math.PI, Math.PI * 2, false);
+    }
+    shape.closePath();
+  } else if (isChamferThermal) {
+    const chamfer = minSide * 0.22;
     shape.moveTo(-hw + chamfer, -hh);
     shape.lineTo(-hw, -hh + chamfer);
     shape.lineTo(-hw, hh - r);
@@ -183,11 +216,515 @@ export function createRoundedCopperPadGeometry(
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth,
     bevelEnabled: false,
-    curveSegments: 10,
+    curveSegments: isFullCircle || isStadium ? 24 : 12,
   });
   geo.translate(0, 0, -depth);
   geo.rotateX(Math.PI / 2);
   return geo;
+}
+
+/**
+ * Shared studio 3D assembly: USB Female PCB Receptacles (Mini-B, Micro-B, Type-C, Type-A horiz/vert/side THT & SMT)
+ */
+export function buildUsbConnectorAssembly(
+  group: THREE.Group,
+  pkgUpper: string,
+  D: number,
+  E: number,
+  H: number,
+  s: number,
+  padDepth: number,
+  pads: Array<{ x: number; y: number; width: number; height: number; type: string }>,
+  leadMat: THREE.Material,
+  goldMat: THREE.Material
+): void {
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0xd1d5db,
+    metalness: 0.92,
+    roughness: 0.22,
+  });
+  const cavityDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0f17,
+    roughness: 0.85,
+    metalness: 0.1,
+  });
+  const isTypeC = pkgUpper.includes('USB-C');
+  const isMicro = pkgUpper.includes('MICRO');
+  const isMini = pkgUpper.includes('MINI');
+  const isVert = pkgUpper.includes('VERT');
+  const isSide = pkgUpper.includes('SIDE');
+
+  const bodyW = D * s;
+  const bodyD = E * s;
+  const bodyH = H * s;
+  const yBase = padDepth + 0.02 * s;
+
+  // Inner helper for hollow 4-wall stainless steel shell facing +Z (length = depthZ)
+  const addHollowRectShell = (
+    w: number,
+    h: number,
+    depthZ: number,
+    wall: number,
+    tongueColor: number,
+    contactCount: number,
+    parent: THREE.Group,
+    centerOffsetY = 0
+  ) => {
+    // Top, Bottom, Left, Right walls + Rear backplate
+    const topWall = new THREE.Mesh(new THREE.BoxGeometry(w, wall, depthZ), shellMat);
+    topWall.position.set(0, centerOffsetY + h / 2 - wall / 2, 0);
+    topWall.castShadow = true;
+    parent.add(topWall);
+    const botWall = new THREE.Mesh(new THREE.BoxGeometry(w, wall, depthZ), shellMat);
+    botWall.position.set(0, centerOffsetY - h / 2 + wall / 2, 0);
+    botWall.castShadow = true;
+    parent.add(botWall);
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wall, h, depthZ), shellMat);
+    leftWall.position.set(-w / 2 + wall / 2, centerOffsetY, 0);
+    leftWall.castShadow = true;
+    parent.add(leftWall);
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(wall, h, depthZ), shellMat);
+    rightWall.position.set(w / 2 - wall / 2, centerOffsetY, 0);
+    rightWall.castShadow = true;
+    parent.add(rightWall);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(w - wall, h - wall, wall * 1.4), cavityDarkMat);
+    backWall.position.set(0, centerOffsetY, -depthZ / 2 + wall * 0.8);
+    parent.add(backWall);
+
+    // Rolled front lip flange around mating opening
+    const lipH = wall * 1.65;
+    const lipDepth = wall * 1.4;
+    const lipTop = new THREE.Mesh(new THREE.BoxGeometry(w + lipH * 0.6, lipH, lipDepth), shellMat);
+    lipTop.position.set(0, centerOffsetY + h / 2 + lipH * 0.12, depthZ / 2 - lipDepth * 0.4);
+    parent.add(lipTop);
+    const lipBot = new THREE.Mesh(new THREE.BoxGeometry(w + lipH * 0.6, lipH, lipDepth), shellMat);
+    lipBot.position.set(0, centerOffsetY - h / 2 - lipH * 0.12, depthZ / 2 - lipDepth * 0.4);
+    parent.add(lipBot);
+
+    // Recessed plastic mating tongue + gold contact fingers
+    const tongueMat = new THREE.MeshStandardMaterial({ color: tongueColor, roughness: 0.48, metalness: 0.08 });
+    const tW = w * 0.78;
+    const tH = Math.max(wall * 1.15, h * 0.24);
+    const tLen = depthZ * 0.82;
+    const tongue = new THREE.Mesh(new THREE.BoxGeometry(tW, tH, tLen), tongueMat);
+    tongue.position.set(0, centerOffsetY - h * 0.12, -depthZ * 0.04);
+    parent.add(tongue);
+
+    const cSpan = tW * 0.76;
+    const cW = Math.max(0.08 * s, Math.min(0.65 * s, (cSpan / Math.max(1, contactCount)) * 0.58));
+    for (let i = 0; i < contactCount; i++) {
+      const cx = contactCount > 1 ? ((i / (contactCount - 1)) - 0.5) * cSpan : 0;
+      const pin = new THREE.Mesh(new THREE.BoxGeometry(cW, tH * 0.35, tLen * 0.72), goldMat);
+      pin.position.set(cx, centerOffsetY - h * 0.12 + tH * 0.55, 0.04 * depthZ);
+      parent.add(pin);
+    }
+  };
+
+  if (isTypeC) {
+    // Rounded stadium hollow stainless-steel USB Type-C outer shell
+    const wall = Math.max(0.04, Math.min(bodyW, bodyH) * 0.11);
+    const rOut = bodyH / 2;
+    const sOut = Math.max(0.01, bodyW - bodyH);
+    const shellShape = new THREE.Shape();
+    shellShape.absarc(sOut / 2, 0, rOut, -Math.PI / 2, Math.PI / 2, false);
+    shellShape.absarc(-sOut / 2, 0, rOut, Math.PI / 2, (Math.PI * 3) / 2, false);
+    shellShape.closePath();
+
+    const rIn = Math.max(0.02, rOut - wall);
+    const hole = new THREE.Path();
+    hole.absarc(sOut / 2, 0, rIn, -Math.PI / 2, Math.PI / 2, false);
+    hole.absarc(-sOut / 2, 0, rIn, Math.PI / 2, (Math.PI * 3) / 2, false);
+    hole.closePath();
+    shellShape.holes.push(hole);
+
+    const shellGeo = new THREE.ExtrudeGeometry(shellShape, {
+      depth: bodyD,
+      bevelEnabled: true,
+      bevelThickness: wall * 0.25,
+      bevelSize: wall * 0.2,
+      bevelSegments: 2,
+      curveSegments: 14,
+    });
+    shellGeo.translate(0, 0, -bodyD / 2);
+    const shellMesh = new THREE.Mesh(shellGeo, shellMat);
+    shellMesh.position.y = yBase + bodyH / 2;
+    shellMesh.castShadow = true;
+    group.add(shellMesh);
+
+    const backPlate = new THREE.Mesh(
+      new THREE.BoxGeometry(bodyW - wall, bodyH - wall, wall * 1.4),
+      new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.55 })
+    );
+    backPlate.position.set(0, yBase + bodyH / 2, -bodyD / 2 + wall * 0.7);
+    group.add(backPlate);
+
+    const tongue = new THREE.Mesh(
+      new THREE.BoxGeometry(bodyW * 0.74, bodyH * 0.2, bodyD * 0.78),
+      cavityDarkMat
+    );
+    tongue.position.set(0, yBase + bodyH / 2, -bodyD * 0.05);
+    group.add(tongue);
+
+    const pinN = pkgUpper.includes('6P') ? 6 : pkgUpper.includes('16P') ? 10 : 12;
+    for (let i = 0; i < pinN; i++) {
+      const cx = ((i / Math.max(1, pinN - 1)) - 0.5) * bodyW * 0.62;
+      const gPin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18 * s, bodyH * 0.09, bodyD * 0.6),
+        goldMat
+      );
+      gPin.position.set(cx, yBase + bodyH / 2 + bodyH * 0.13, 0);
+      group.add(gPin);
+    }
+  } else if (isMini || isMicro) {
+    const contactCount = pkgUpper.includes('10P') ? 10 : 5;
+    const wall = Math.max(0.03, Math.min(bodyW, bodyH) * 0.12);
+    const shellGroup = new THREE.Group();
+    shellGroup.position.set(0, yBase + bodyH / 2, 0);
+    addHollowRectShell(bodyW, bodyH, bodyD, wall, 0x16191f, contactCount, shellGroup);
+    group.add(shellGroup);
+  } else {
+    // USB Type-A female (Horizontal, Vertical stand-up, or Side-entry sleeper)
+    const wall = Math.max(0.04, 0.48 * s);
+    const shellGroup = new THREE.Group();
+    if (isVert) {
+      // Standing upright, port opening faces +Y
+      shellGroup.position.set(0, yBase + bodyH / 2, 0);
+      shellGroup.rotation.x = -Math.PI / 2;
+      addHollowRectShell(bodyW, bodyD, bodyH, wall, 0xf8fafc, 4, shellGroup);
+    } else if (isSide) {
+      // Side sleeper, port opening faces +X
+      shellGroup.position.set(0, yBase + bodyH / 2, 0);
+      shellGroup.rotation.y = Math.PI / 2;
+      addHollowRectShell(bodyD, bodyH, bodyW, wall, 0xf8fafc, 4, shellGroup);
+    } else {
+      // Horizontal sleeping, port opening faces +Z
+      shellGroup.position.set(0, yBase + bodyH / 2, 0);
+      addHollowRectShell(bodyW, bodyH, bodyD, wall, 0xf8fafc, 4, shellGroup);
+    }
+    group.add(shellGroup);
+  }
+
+  // Visible THT pins descending through PCB / SMD solder tabs meeting pads
+  pads.forEach(p => {
+    const px = p.x * s;
+    const pz = p.y * s;
+    const pw = Math.max(0.03, p.width * s);
+    const ph = Math.max(0.03, p.height * s);
+    if (p.type === 'tht') {
+      const pinR = Math.max(0.02, Math.min(pw, ph) * 0.22);
+      const pinLen = 2.8 * s;
+      const leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(pinR, pinR * 0.9, pinLen, 10),
+        leadMat
+      );
+      leg.position.set(px, padDepth - pinLen / 2 + 0.4 * s, pz);
+      group.add(leg);
+    } else {
+      const tab = new THREE.Mesh(
+        new THREE.BoxGeometry(pw * 0.72, Math.max(0.04, 0.28 * s), ph * 0.72),
+        leadMat
+      );
+      tab.position.set(px, padDepth + Math.max(0.02, 0.14 * s), pz);
+      group.add(tab);
+    }
+  });
+}
+
+/**
+ * Shared studio 3D assembly: Vertical EE-Core SMPS / EMI PCB Transformer (yellow Mylar tape + black slotted base)
+ */
+export function buildVerticalEeTransformerAssembly(
+  group: THREE.Group,
+  D: number,
+  E: number,
+  H: number,
+  s: number,
+  padDepth: number,
+  pads: Array<{ x: number; y: number; width: number; height: number }>,
+  leadMat: THREE.Material
+): void {
+  const ferriteMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2128,
+    roughness: 0.52,
+    metalness: 0.18,
+  });
+  const bobbinMat = new THREE.MeshStandardMaterial({
+    color: 0x111419,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  const mylarMat = new THREE.MeshStandardMaterial({
+    color: 0xe6ee58,
+    roughness: 0.34,
+    metalness: 0.04,
+  });
+
+  const bodyW = D * s;
+  const bodyD = E * s;
+  const bodyH = H * s;
+  const yBase = padDepth + 0.02 * s;
+  const baseH = bodyH * 0.19;
+  const coilH = bodyH * 0.58;
+  const coreThick = bodyW * 0.34;
+  const coreDepth = bodyD * 0.96;
+
+  // Black phenolic lower bobbin deck & two slotted terminal pin rails along ±Z
+  const lowerFlange = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.92, baseH * 0.58, bodyD * 0.62),
+    bobbinMat
+  );
+  lowerFlange.position.set(0, yBase + baseH * 0.65, 0);
+  lowerFlange.castShadow = true;
+  group.add(lowerFlange);
+
+  const railDepth = bodyD * 0.25;
+  [-1, 1].forEach(zSign => {
+    const railZ = zSign * (bodyD * 0.41);
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(bodyW * 0.96, baseH * 0.92, railDepth),
+      bobbinMat
+    );
+    rail.position.set(0, yBase + baseH * 0.46, railZ);
+    rail.castShadow = true;
+    group.add(rail);
+
+    // Molded separator fins along the pin rail
+    const railPads = pads.filter(p => (zSign > 0 ? p.y > 0 : p.y < 0));
+    railPads.forEach(rp => {
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.05, bodyW * 0.06), baseH * 1.15, railDepth * 1.08),
+        bobbinMat
+      );
+      fin.position.set(rp.x * s, yBase + baseH * 0.58, railZ);
+      group.add(fin);
+    });
+  });
+
+  // Upper black phenolic bobbin flange ledge
+  const upperFlange = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.88, bodyH * 0.08, bodyD * 0.72),
+    bobbinMat
+  );
+  upperFlange.position.set(0, yBase + baseH + coilH + bodyH * 0.03, 0);
+  upperFlange.castShadow = true;
+  group.add(upperFlange);
+
+  // Winding coil body wrapped in signature bright yellow Mylar insulating tape
+  const coilBody = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.72, coilH, bodyD * 0.64),
+    mylarMat
+  );
+  coilBody.position.set(0, yBase + baseH + coilH / 2, 0);
+  coilBody.castShadow = true;
+  group.add(coilBody);
+
+  // Rounded front/back yellow Mylar bulge mimicking wound wire layer
+  const bulgeGeo = new THREE.CylinderGeometry(bodyW * 0.34, bodyW * 0.34, coilH * 0.98, 24);
+  bulgeGeo.scale(1.0, 1.0, 0.98);
+  const bulge = new THREE.Mesh(bulgeGeo, mylarMat);
+  bulge.position.set(0, yBase + baseH + coilH / 2, 0);
+  bulge.castShadow = true;
+  group.add(bulge);
+
+  // Dark ferrite E+E core vertical side legs + bottom/top crossbar yokes
+  const ferriteY = yBase + baseH + coilH * 0.5 + bodyH * 0.08;
+  const ferriteH = bodyH * 0.82;
+  const topYoke = new THREE.Mesh(
+    new THREE.BoxGeometry(coreThick, bodyH * 0.14, coreDepth),
+    ferriteMat
+  );
+  topYoke.position.set(0, yBase + bodyH - bodyH * 0.07, 0);
+  topYoke.castShadow = true;
+  group.add(topYoke);
+  const botYoke = new THREE.Mesh(
+    new THREE.BoxGeometry(coreThick, bodyH * 0.12, coreDepth),
+    ferriteMat
+  );
+  botYoke.position.set(0, yBase + bodyH * 0.08, 0);
+  group.add(botYoke);
+  [-1, 1].forEach(zSign => {
+    const leg = new THREE.Mesh(
+      new THREE.BoxGeometry(coreThick, ferriteH, bodyD * 0.14),
+      ferriteMat
+    );
+    leg.position.set(0, ferriteY, zSign * (coreDepth / 2 - bodyD * 0.07));
+    leg.castShadow = true;
+    group.add(leg);
+  });
+
+  // Outer yellow Mylar insulating tape band wrapped vertically around the ferrite core yoke
+  const tapeThick = 0.25 * s;
+  const tapeTop = new THREE.Mesh(
+    new THREE.BoxGeometry(coreThick + tapeThick, tapeThick * 1.4, coreDepth + tapeThick * 2),
+    mylarMat
+  );
+  tapeTop.position.set(0, yBase + bodyH + tapeThick * 0.4, 0);
+  group.add(tapeTop);
+  [-1, 1].forEach(zSign => {
+    const tapeSide = new THREE.Mesh(
+      new THREE.BoxGeometry(coreThick + tapeThick, ferriteH + bodyH * 0.12, tapeThick * 1.4),
+      mylarMat
+    );
+    tapeSide.position.set(0, yBase + bodyH * 0.52, zSign * (coreDepth / 2 + tapeThick * 0.6));
+    group.add(tapeSide);
+  });
+
+  // Vertical tinned steel THT pins descending cleanly into PCB through-holes
+  pads.forEach(p => {
+    const pinR = Math.max(0.02, Math.min(p.width, p.height) * s * 0.21);
+    const pinLen = 3.2 * s;
+    const pin = new THREE.Mesh(
+      new THREE.CylinderGeometry(pinR, pinR * 0.9, pinLen, 10),
+      leadMat
+    );
+    pin.position.set(p.x * s, padDepth + baseH * 0.4 - pinLen / 2, p.y * s);
+    group.add(pin);
+  });
+}
+
+/**
+ * Shared studio 3D assembly: Vertical UU / UF Common-Mode Choke (dual copper coils + black split bobbin + steel clip)
+ */
+export function buildUuCommonModeChokeAssembly(
+  group: THREE.Group,
+  D: number,
+  E: number,
+  H: number,
+  s: number,
+  padDepth: number,
+  pads: Array<{ x: number; y: number; width: number; height: number }>,
+  leadMat: THREE.Material
+): void {
+  const ferriteMat = new THREE.MeshStandardMaterial({
+    color: 0x20242c,
+    roughness: 0.48,
+    metalness: 0.22,
+  });
+  const bobbinMat = new THREE.MeshStandardMaterial({
+    color: 0x15181e,
+    roughness: 0.44,
+    metalness: 0.08,
+  });
+  const copperMat = new THREE.MeshStandardMaterial({
+    color: 0xd97338,
+    metalness: 0.8,
+    roughness: 0.26,
+  });
+  const clipMat = new THREE.MeshStandardMaterial({
+    color: 0xd6dbe2,
+    metalness: 0.92,
+    roughness: 0.24,
+  });
+
+  const bodyW = D * s;
+  const bodyD = E * s;
+  const bodyH = H * s;
+  const yBase = padDepth + 0.02 * s;
+  const legH = bodyH * 0.16;
+  const coilCenterY = yBase + legH + bodyH * 0.36;
+  const coilR = Math.min(bodyD * 0.34, bodyH * 0.28);
+  const coilW = bodyW * 0.25;
+
+  // Split black phenolic bobbin: center dividing wall + outer side cheeks + base deck
+  const basePlate = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.92, legH * 0.72, bodyD * 0.88),
+    bobbinMat
+  );
+  basePlate.position.set(0, yBase + legH * 0.56, 0);
+  basePlate.castShadow = true;
+  group.add(basePlate);
+
+  [-bodyW * 0.36, 0, bodyW * 0.36].forEach((fx, idx) => {
+    const fw = idx === 1 ? bodyW * 0.07 : bodyW * 0.09;
+    const flange = new THREE.Mesh(
+      new THREE.CylinderGeometry(coilR * 1.18, coilR * 1.18, fw, 20),
+      bobbinMat
+    );
+    flange.rotation.z = Math.PI / 2;
+    flange.position.set(fx, coilCenterY, 0);
+    flange.castShadow = true;
+    group.add(flange);
+  });
+
+  // Two clearly separated enameled copper wire coils (left & right bobbin bays)
+  [-bodyW * 0.18, bodyW * 0.18].forEach(cx => {
+    const coil = new THREE.Mesh(
+      new THREE.CylinderGeometry(coilR, coilR, coilW, 24),
+      copperMat
+    );
+    coil.rotation.z = Math.PI / 2;
+    coil.position.set(cx, coilCenterY, 0);
+    coil.castShadow = true;
+    group.add(coil);
+    // Subtle ribbed winding rings for authentic coiled copper texture
+    for (let r = -2; r <= 2; r++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(coilR * 1.01, Math.max(0.015, coilR * 0.065), 8, 22),
+        copperMat
+      );
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(cx + r * (coilW / 5.5), coilCenterY, 0);
+      group.add(ring);
+    }
+  });
+
+  // Ferrite UU core: two vertical side legs + top crossbar yoke
+  const coreThickX = bodyW * 0.22;
+  const coreThickZ = bodyD * 0.22;
+  const coreTopY = yBase + bodyH * 0.92;
+  const coreH = bodyH * 0.78;
+  [-bodyW * 0.41, bodyW * 0.41].forEach(lx => {
+    const leg = new THREE.Mesh(
+      new THREE.BoxGeometry(coreThickX * 0.72, coreH, coreThickZ * 1.1),
+      ferriteMat
+    );
+    leg.position.set(lx, yBase + legH + coreH * 0.44, 0);
+    leg.castShadow = true;
+    group.add(leg);
+  });
+  const topYoke = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.96, bodyH * 0.16, coreThickZ * 1.15),
+    ferriteMat
+  );
+  topYoke.position.set(0, coreTopY - bodyH * 0.04, 0);
+  topYoke.castShadow = true;
+  group.add(topYoke);
+
+  // Brushed stainless steel top retention spring clip wrapping across the top yoke + center detent tab
+  const clipT = Math.max(0.03, 0.28 * s);
+  const clipTop = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 1.01, clipT, coreThickZ * 1.24),
+    clipMat
+  );
+  clipTop.position.set(0, coreTopY + bodyH * 0.045, 0);
+  clipTop.castShadow = true;
+  group.add(clipTop);
+  [-1, 1].forEach(sign => {
+    const clipSide = new THREE.Mesh(
+      new THREE.BoxGeometry(clipT, bodyH * 0.34, coreThickZ * 1.2),
+      clipMat
+    );
+    clipSide.position.set(sign * (bodyW * 0.505), coreTopY - bodyH * 0.12, 0);
+    group.add(clipSide);
+  });
+  const clipTab = new THREE.Mesh(
+    new THREE.BoxGeometry(bodyW * 0.14, bodyH * 0.08, clipT * 1.4),
+    clipMat
+  );
+  clipTab.position.set(0, coreTopY + bodyH * 0.01, coreThickZ * 0.65);
+  group.add(clipTab);
+
+  // 4 vertical tinned THT pins descending cleanly through the PCB
+  pads.forEach(p => {
+    const pinR = Math.max(0.02, Math.min(p.width, p.height) * s * 0.2);
+    const pinLen = 3.2 * s;
+    const pin = new THREE.Mesh(
+      new THREE.CylinderGeometry(pinR, pinR * 0.9, pinLen, 10),
+      leadMat
+    );
+    pin.position.set(p.x * s, padDepth + legH * 0.35 - pinLen / 2, p.y * s);
+    group.add(pin);
+  });
 }
 
 export function createSlantedMoldedBodyGeometry(
@@ -470,6 +1007,21 @@ export function buildStudioMountedPackage({
     !isCapAlu &&
     !isCapCbb21 &&
     (fam === 'CAP_DISK' || /CAP-DISK|CAP_DISK|DISK-CAP/.test(pkgUpper));
+  const isMov =
+    !isModuleShielded &&
+    (fam === 'MOV' || pkgUpper.startsWith('MOV-'));
+  const isPot =
+    !isModuleShielded &&
+    (fam === 'POT' || pkgUpper.startsWith('POT-') || /RM065|RM063|3296|3362|WH148/.test(pkgUpper));
+  const isUsb =
+    !isModuleShielded &&
+    (fam === 'USB' || pkgUpper.startsWith('USB-'));
+  const isXfmrEe =
+    !isModuleShielded &&
+    (fam === 'XFMR_EE' || /^EE(13|16|19|25|30|40)(-|$)/.test(pkgUpper));
+  const isCmcUu =
+    !isModuleShielded &&
+    (fam === 'CMC_UU' || /^(UU|UF)(9\.8|10\.5|16|21)(-|$)/.test(pkgUpper));
   const isIndDrumSmd =
     !isModuleShielded &&
     (fam === 'IND_DRUM_SMD' || (pkgUpper.startsWith('IND-CD') && !pkgUpper.startsWith('IND-CDR')));
@@ -479,6 +1031,9 @@ export function buildStudioMountedPackage({
   const isIndDrumTht =
     !isModuleShielded &&
     (fam === 'IND_DRUM_THT' || pkgUpper.startsWith('IND-PK') || pkgUpper.startsWith('IND-DRUM-THT'));
+  const isToroid =
+    !isModuleShielded &&
+    (fam === 'IND_TOROID' || pkgUpper.startsWith('TOROID-'));
   const isTblock =
     !isModuleShielded &&
     (fam === 'TBLOCK' || pkgUpper.startsWith('TBLOCK') || pkgUpper.startsWith('KF301') || pkgUpper.startsWith('TB-'));
@@ -542,7 +1097,10 @@ export function buildStudioMountedPackage({
     (pkgUpper.includes('DIP') || fam === 'DIP' || fam === 'SDIP');
   const isXtal =
     !isModuleShielded &&
-    (fam === 'XTAL' || pkgUpper.includes('XTAL') || pkgUpper.includes('CRYSTAL') || pkgUpper.includes('3225') || pkgUpper.includes('5032'));
+    (fam === 'XTAL' ||
+      pkgUpper.includes('XTAL') ||
+      pkgUpper.includes('CRYSTAL') ||
+      /HC-?49|CYL|1612|2016|2520|3215|3225|5032|7050/.test(pkgUpper));
   const isTact =
     !isModuleShielded &&
     (fam === 'TACT' || pkgUpper.startsWith('TACT') || pkgUpper.startsWith('DTS') || pkgUpper.startsWith('ITS-'));
@@ -680,8 +1238,16 @@ export function buildStudioMountedPackage({
     targetGroup.add(dot);
   };
 
-  const addRoundedPad = (px: number, pz: number, pw: number, ph: number, isChamfer: boolean, cr?: number) => {
-    const geo = createRoundedCopperPadGeometry(pw, ph, padDepth, cr, isChamfer);
+  const addRoundedPad = (
+    px: number,
+    pz: number,
+    pw: number,
+    ph: number,
+    isChamfer: boolean,
+    cr?: number,
+    isOctagonChamfer = false
+  ) => {
+    const geo = createRoundedCopperPadGeometry(pw, ph, padDepth, cr, isChamfer, undefined, isOctagonChamfer);
     const m = new THREE.Mesh(geo, goldPadMat);
     m.position.set(px, 0, pz);
     targetGroup.add(m);
@@ -699,19 +1265,25 @@ export function buildStudioMountedPackage({
       slopeRatio?: number;
       slopeRatioZ?: number;
       cornerChamfer?: number;
+      hideMarking?: boolean;
     }
   ) => {
-    const tex = registerTex(
-      createMarkingTexture(component.name, pkg, {
-        bg: '#1e232b',
-        fg: '#f8fafc',
-        accent: '#cbd5e1',
-        showPin1Dot: true,
-        showUNotch: opts.showUNotch,
-        orientLengthwise: opts.orientLengthwise,
-      })
-    );
-    const topMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.48, metalness: 0.16 });
+    const topMat = opts.hideMarking
+      ? epoxySideMat
+      : new THREE.MeshStandardMaterial({
+          map: registerTex(
+            createMarkingTexture(component.name, pkg, {
+              bg: '#1e232b',
+              fg: '#f8fafc',
+              accent: '#cbd5e1',
+              showPin1Dot: true,
+              showUNotch: opts.showUNotch,
+              orientLengthwise: opts.orientLengthwise,
+            })
+          ),
+          roughness: 0.48,
+          metalness: 0.16,
+        });
     const sr = opts.slopeRatio ?? 0.075;
     const srZ = opts.slopeRatioZ ?? Math.min(sr, 0.022);
     const slopeX = bodyW * sr;
@@ -723,6 +1295,21 @@ export function buildStudioMountedPackage({
     mesh.position.y = opts.slanted ? bottomY : bottomY + bodyH / 2;
     mesh.castShadow = true;
     partOutGroup.add(mesh);
+  };
+
+  const makeCurvedDecalGeo = (w: number, h: number, rx: number, ry: number, halfT: number, zOff: number) => {
+    const g = new THREE.PlaneGeometry(w, h, 16, 12);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const nx = vx / Math.max(0.001, rx);
+      const ny = vy / Math.max(0.001, ry);
+      const inside = Math.max(0.0, 1.0 - nx * nx - ny * ny);
+      pos.setZ(i, halfT * Math.sqrt(inside) + zOff);
+    }
+    g.computeVertexNormals();
+    return g;
   };
 
   const addGullWing = (
@@ -1053,14 +1640,14 @@ export function buildStudioMountedPackage({
       wire.castShadow = true;
       partOutGroup.add(wire);
 
-      // Smooth dipped epoxy skirt wrapping around upper wire lead into disk body
-      const skirtH = Math.max(0.75 * s, discR * 0.52);
+      // Tight controlled epoxy collar flush with disc bottom (no overflow onto legs)
+      const skirtH = Math.max(0.32 * s, discR * 0.22);
       const skirt = new THREE.Mesh(
-        new THREE.CylinderGeometry(Math.max(0.46 * s, discT * 0.42), 0.36 * s, skirtH, 16),
+        new THREE.CylinderGeometry(Math.max(0.34 * s, discT * 0.28), 0.26 * s, skirtH, 14),
         diskMat
       );
-      skirt.position.set(px, standY + skirtH * 0.28, pz);
-      skirt.scale.set(1.15, 1, 0.85);
+      skirt.position.set(px, standY + discR * 0.14, pz);
+      skirt.scale.set(1.05, 1, 0.85);
       skirt.castShadow = true;
       partOutGroup.add(skirt);
     });
@@ -1073,17 +1660,368 @@ export function buildStudioMountedPackage({
     pill.castShadow = true;
     partOutGroup.add(pill);
 
-    // Transparent-background crisp black marking curved subtly above center face
+    // Curved marking decal following the oblate disc surface
     const codeMatch = component.name.match(/(\d{3})/);
     const labelTex = registerTex(createDiskCapLabelTexture(codeMatch ? codeMatch[1] : '104'));
     const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false });
-    const labelSize = discR * 1.15;
+    const labelSize = discR * 1.12;
+    const curvedCapGeo = makeCurvedDecalGeo(labelSize, labelSize, discR, discR * 0.96, discT * 0.5, 0.025 * s);
     [-1, 1].forEach(sign => {
-      const decal = new THREE.Mesh(new THREE.PlaneGeometry(labelSize, labelSize), labelMat);
-      decal.position.set(0, diskCenterY, sign * (discT * 0.5 + 0.025 * s));
+      const decal = new THREE.Mesh(curvedCapGeo, labelMat);
+      decal.position.set(0, diskCenterY, 0);
       if (sign < 0) decal.rotation.y = Math.PI;
       partOutGroup.add(decal);
     });
+    return;
+  }
+
+  if (isMov) {
+    // Blue Metal Oxide Varistor (MOV-05D .. MOV-20D) — glossy dipped royal blue disc + lead skirts + markings
+    const D = dims?.D ?? 14.0;
+    const E = dims?.E ?? 4.8;
+    const discR = Math.max(2.0 * s, (D * s) / 2);
+    const discT = Math.max(1.2 * s, E * s * 0.95);
+    const standY = 1.8 * s;
+    const diskCenterY = standY + discR;
+
+    const movMat = new THREE.MeshStandardMaterial({ color: 0x1d70d8, roughness: 0.22, metalness: 0.05 });
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+    addSilkBrackets(discR * 2, discT * 1.15, 0.2 * s);
+
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.04, pad.width * s);
+      const ph = Math.max(0.04, pad.height * s);
+      const drillR = Math.max(0.024, Math.min(pw, ph) * 0.36);
+      const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, pw / 2, false, { kind: 'round', radius: drillR });
+      const pm = new THREE.Mesh(tGeo, goldPadMat);
+      pm.position.set(px, 0, pz);
+      targetGroup.add(pm);
+      const bm = new THREE.Mesh(tGeo, goldPadMat);
+      bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+      targetGroup.add(bm);
+      const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+      hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+      targetGroup.add(hwMesh);
+
+      const leadH = standY + discR * 0.35 + boardThicknessWorld + 0.65 * s;
+      const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * s, 0.32 * s, leadH, 12), leadMat);
+      wire.position.set(px, standY + discR * 0.35 - leadH / 2, pz);
+      wire.castShadow = true;
+      partOutGroup.add(wire);
+
+      const skirtH = Math.max(0.45 * s, discR * 0.28);
+      const skirt = new THREE.Mesh(
+        new THREE.CylinderGeometry(Math.max(0.44 * s, discT * 0.32), 0.34 * s, skirtH, 14),
+        movMat
+      );
+      skirt.position.set(px, standY + discR * 0.16, pz);
+      skirt.scale.set(1.06, 1, 0.86);
+      skirt.castShadow = true;
+      partOutGroup.add(skirt);
+    });
+
+    const pill = new THREE.Mesh(new THREE.SphereGeometry(discR, 36, 24), movMat);
+    pill.scale.set(1, 0.96, Math.max(0.3, discT / (discR * 2)));
+    pill.position.y = diskCenterY;
+    pill.castShadow = true;
+    partOutGroup.add(pill);
+
+    const sizeMatch = pkgUpper.match(/MOV-(\d+D)/) || component.name.match(/(\d+D)/i);
+    const rateMatch = component.name.match(/(\d{3}[JKM])/i);
+    const labelTex = registerTex(createMovLabelTexture(sizeMatch ? sizeMatch[1].toUpperCase() : '10D', rateMatch ? rateMatch[1].toUpperCase() : '471K'));
+    const labelMat = new THREE.MeshBasicMaterial({ map: labelTex, transparent: true, depthWrite: false });
+    const labelSize = discR * 1.44;
+    const curvedMovGeo = makeCurvedDecalGeo(labelSize, labelSize, discR, discR * 0.96, discT * 0.5, 0.03 * s);
+    [-1, 1].forEach(sign => {
+      const decal = new THREE.Mesh(curvedMovGeo, labelMat);
+      decal.position.set(0, diskCenterY, 0);
+      if (sign < 0) decal.rotation.y = Math.PI;
+      partOutGroup.add(decal);
+    });
+    return;
+  }
+
+  if (isToroid) {
+    // Vertical Mix-26 Iron Powder Core Toroid Power Inductor (yellow outer/top, white inner/side, shiny copper windings)
+    const D = dims?.D ?? 17.5;
+    const E = dims?.E ?? 6.2;
+    const outerR = Math.max(3.0 * s, (D * s) / 2);
+    const tubeR = Math.max(1.2 * s, E * s * 0.42);
+    const majorR = Math.max(tubeR * 1.35, outerR - tubeR);
+    const centerY = outerR + 0.35 * s;
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+
+    // Silkscreen rectangle showing standing toroid footprint
+    const rx = outerR * 1.04;
+    const rz = (tubeR * 2.2) / 2;
+    const th = Math.max(0.014, 0.16 * s);
+    addSilkSeg(-rx, -rz, rx, -rz, th);
+    addSilkSeg(rx, -rz, rx, rz, th);
+    addSilkSeg(rx, rz, -rx, rz, th);
+    addSilkSeg(-rx, rz, -rx, -rz, th);
+
+    // Dual-tone Mix-26 core: bright yellow outer band + matte off-white face sides
+    const coreYellowMat = new THREE.MeshStandardMaterial({ color: 0xf4c430, roughness: 0.48, metalness: 0.06 });
+    const coreWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f2e6, roughness: 0.52, metalness: 0.04 });
+    const coreRing = new THREE.Mesh(new THREE.TorusGeometry(majorR, tubeR * 0.96, 18, 40), coreYellowMat);
+    coreRing.position.set(0, centerY, 0);
+    coreRing.castShadow = true;
+    partOutGroup.add(coreRing);
+
+    const innerBand = new THREE.Mesh(new THREE.CylinderGeometry(majorR - tubeR * 0.88, majorR - tubeR * 0.88, tubeR * 1.38, 36, 1, true), coreWhiteMat);
+    innerBand.rotation.x = Math.PI / 2;
+    innerBand.position.set(0, centerY, 0);
+    partOutGroup.add(innerBand);
+
+    [-1, 1].forEach(zSign => {
+      const sideFace = new THREE.Mesh(new THREE.RingGeometry(Math.max(0.2 * s, majorR - tubeR * 0.85), majorR + tubeR * 0.65, 36), coreWhiteMat);
+      sideFace.position.set(0, centerY, zSign * tubeR * 0.82);
+      if (zSign < 0) sideFace.rotation.y = Math.PI;
+      partOutGroup.add(sideFace);
+    });
+
+    // Tightly wound shiny enameled copper wire helical turns (with slight exposed glimpses of yellow/white core)
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0xc97336, roughness: 0.22, metalness: 0.88 });
+    const turns = Math.max(18, Math.min(34, Math.round(D * 1.45)));
+    const wireR = Math.max(0.18 * s, (Math.PI * 2 * (majorR - tubeR * 0.6) / turns) * 0.36);
+    const wrapR = tubeR * 1.06;
+    const pts: THREE.Vector3[] = [];
+    const segs = turns * 10;
+    const startAngle = -Math.PI * 0.42;
+    const sweepAngle = Math.PI * 1.84;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const theta = startAngle + t * sweepAngle;
+      const phi = t * turns * Math.PI * 2;
+      const rLocal = majorR + Math.cos(phi) * wrapR;
+      const zLocal = Math.sin(phi) * wrapR;
+      pts.push(new THREE.Vector3(Math.cos(theta) * rLocal, centerY + Math.sin(theta) * rLocal, zLocal));
+    }
+    const coilGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), segs, wireR, 6, false);
+    const coilMesh = new THREE.Mesh(coilGeo, copperMat);
+    coilMesh.castShadow = true;
+    partOutGroup.add(coilMesh);
+
+    // Thick tinned copper THT leads exiting cleanly downward into PCB holes
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.05, pad.width * s);
+      const ph = Math.max(0.05, pad.height * s);
+      const drillR = Math.max(0.025, Math.min(pw, ph) * 0.32);
+      const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, pw / 2, false, { kind: 'round', radius: drillR });
+      const pm = new THREE.Mesh(tGeo, goldPadMat);
+      pm.position.set(px, 0, pz);
+      targetGroup.add(pm);
+      const bm = new THREE.Mesh(tGeo, goldPadMat);
+      bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+      targetGroup.add(bm);
+      const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+      hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+      targetGroup.add(hwMesh);
+
+      const leadH = centerY - majorR * 0.45 + boardThicknessWorld + 0.75 * s;
+      const lead = new THREE.Mesh(new THREE.CylinderGeometry(wireR * 1.15, wireR * 1.15, leadH, 10), leadMat);
+      lead.position.set(px, centerY - majorR * 0.45 - leadH / 2, pz);
+      lead.castShadow = true;
+      partOutGroup.add(lead);
+    });
+    return;
+  }
+
+  if (isUsb) {
+    const D = dims?.D ?? 14.0;
+    const E = dims?.E ?? 14.5;
+    const H = dims?.H ?? 6.6;
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+    addSilkBrackets(D * s, E * s, 0.16 * s);
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.03, pad.width * s);
+      const ph = Math.max(0.03, pad.height * s);
+      if (pad.type === 'tht') {
+        const drillR = Math.max(0.018, Math.min(pw, ph) * 0.26);
+        const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, Math.min(pw, ph) * 0.45, false, { kind: 'round', radius: drillR });
+        const pm = new THREE.Mesh(tGeo, goldPadMat);
+        pm.position.set(px, 0, pz);
+        targetGroup.add(pm);
+        const bm = new THREE.Mesh(tGeo, goldPadMat);
+        bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+        targetGroup.add(bm);
+        const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+        hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+        targetGroup.add(hwMesh);
+      } else {
+        addRoundedPad(px, pz, pw, ph, false, pad.cornerRadius ? pad.cornerRadius * s : undefined);
+      }
+    });
+    buildUsbConnectorAssembly(partOutGroup, pkgUpper, D, E, H, s, padDepth, pads, leadMat, goldPadMat);
+    return;
+  }
+
+  if (isXfmrEe) {
+    const D = dims?.D ?? 19.5;
+    const E = dims?.E ?? 16.0;
+    const H = dims?.H ?? 19.5;
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+    addSilkBrackets(D * s, E * s, 0.16 * s);
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.04, pad.width * s);
+      const ph = Math.max(0.04, pad.height * s);
+      const drillR = Math.max(0.02, Math.min(pw, ph) * 0.28);
+      const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, pw / 2, false, { kind: 'round', radius: drillR });
+      const pm = new THREE.Mesh(tGeo, goldPadMat);
+      pm.position.set(px, 0, pz);
+      targetGroup.add(pm);
+      const bm = new THREE.Mesh(tGeo, goldPadMat);
+      bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+      targetGroup.add(bm);
+      const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+      hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+      targetGroup.add(hwMesh);
+    });
+    buildVerticalEeTransformerAssembly(partOutGroup, D, E, H, s, padDepth, pads, leadMat);
+    return;
+  }
+
+  if (isCmcUu) {
+    const D = dims?.D ?? 16.0;
+    const E = dims?.E ?? 13.5;
+    const H = dims?.H ?? 18.0;
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+    addSilkBrackets(D * s, E * s, 0.16 * s);
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.04, pad.width * s);
+      const ph = Math.max(0.04, pad.height * s);
+      const drillR = Math.max(0.02, Math.min(pw, ph) * 0.28);
+      const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, pw / 2, false, { kind: 'round', radius: drillR });
+      const pm = new THREE.Mesh(tGeo, goldPadMat);
+      pm.position.set(px, 0, pz);
+      targetGroup.add(pm);
+      const bm = new THREE.Mesh(tGeo, goldPadMat);
+      bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+      targetGroup.add(bm);
+      const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+      hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+      targetGroup.add(hwMesh);
+    });
+    buildUuCommonModeChokeAssembly(partOutGroup, D, E, H, s, padDepth, pads, leadMat);
+    return;
+  }
+
+  if (isPot) {
+    // Variable Resistors / Trimmers / Rheostats: RM065/RM063 preset, Bourns 3296W/X/Y, 3362P, WH148
+    const D = dims?.D ?? 9.53;
+    const E = dims?.E ?? 4.83;
+    const H = dims?.H ?? 10.0;
+    const bodyW = D * s;
+    const bodyD = E * s;
+    const bodyH = H * s;
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+    addSilkBrackets(bodyW, bodyD, 0.16 * s);
+
+    pads.forEach(pad => {
+      const px = pad.x * s;
+      const pz = pad.y * s;
+      const pw = Math.max(0.04, pad.width * s);
+      const ph = Math.max(0.04, pad.height * s);
+      const drillR = Math.max(0.02, Math.min(pw, ph) * 0.28);
+      const tGeo = createRoundedCopperPadGeometry(pw, ph, padDepth, pw / 2, false, { kind: 'round', radius: drillR });
+      const pm = new THREE.Mesh(tGeo, goldPadMat);
+      pm.position.set(px, 0, pz);
+      targetGroup.add(pm);
+      const bm = new THREE.Mesh(tGeo, goldPadMat);
+      bm.position.set(px, -(boardThicknessWorld + padDepth), pz);
+      targetGroup.add(bm);
+      const hwMesh = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + padDepth * 2, 12, 1, true), barrelMat);
+      hwMesh.position.set(px, -boardThicknessWorld / 2, pz);
+      targetGroup.add(hwMesh);
+
+      const pinH = 2.8 * s + boardThicknessWorld + 0.55 * s;
+      const pinMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * s, 0.24 * s, pinH, 10), leadMat);
+      pinMesh.position.set(px, 1.8 * s - pinH / 2, pz);
+      partOutGroup.add(pinMesh);
+    });
+
+    if (pkgUpper.includes('RM065') || pkgUpper.includes('RM063')) {
+      // Open-frame phenolic preset trimmer with stamped metal wiper disc (matches "Preset" image)
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0x9c7b56, roughness: 0.72, metalness: 0.06 });
+      const metalMat = new THREE.MeshStandardMaterial({ color: 0xb8bec6, roughness: 0.3, metalness: 0.85 });
+      const base = new THREE.Mesh(new THREE.BoxGeometry(bodyW, 1.4 * s, bodyD), baseMat);
+      base.position.y = 1.1 * s;
+      base.castShadow = true;
+      partOutGroup.add(base);
+      const track = new THREE.Mesh(new THREE.CylinderGeometry(bodyW * 0.44, bodyW * 0.44, 0.9 * s, 24), new THREE.MeshStandardMaterial({ color: 0x262626, roughness: 0.75 }));
+      track.position.set(0, 2.0 * s, -bodyD * 0.06);
+      partOutGroup.add(track);
+      const wiper = new THREE.Mesh(new THREE.CylinderGeometry(bodyW * 0.36, bodyW * 0.36, 0.65 * s, 24), metalMat);
+      wiper.position.set(0, 2.65 * s, -bodyD * 0.06);
+      partOutGroup.add(wiper);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.42, 0.2 * s, 0.5 * s), new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5 }));
+      slot.position.set(0, 3.05 * s, -bodyD * 0.06);
+      partOutGroup.add(slot);
+    } else if (pkgUpper.includes('WH148')) {
+      // Rotary potentiometer / rheostat cylinder + brass bushing + knurled shaft; wafer aligned over green-side pins (z = 5.0mm)
+      const canMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.84 });
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.55, metalness: 0.08 });
+      const canR = Math.max(4.5 * s, bodyW * 0.46);
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(canR, canR, 7.2 * s, 28), canMat);
+      can.position.y = 4.6 * s;
+      can.castShadow = true;
+      partOutGroup.add(can);
+      const wafer = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.92, 2.2 * s, bodyD * 0.44), baseMat);
+      wafer.position.set(0, 1.8 * s, 5.0 * s);
+      partOutGroup.add(wafer);
+      const bush = new THREE.Mesh(new THREE.CylinderGeometry(3.2 * s, 3.2 * s, 5.2 * s, 20), new THREE.MeshStandardMaterial({ color: 0xd4a64a, roughness: 0.26, metalness: 0.86 }));
+      bush.position.y = 10.6 * s;
+      partOutGroup.add(bush);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6 * s, 2.6 * s, 11.5 * s, 20), canMat);
+      shaft.position.y = 17.5 * s;
+      shaft.castShadow = true;
+      partOutGroup.add(shaft);
+    } else {
+      // Bourns 3296W/X/Y & 3362P blue cermet trimmer with brass adjustment screw (matches "Cermet" image)
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x2b6cb0, roughness: 0.36, metalness: 0.06 });
+      const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9b343, roughness: 0.25, metalness: 0.9 });
+      const modelCode = pkgUpper.includes('3362') ? '3362' : '3296';
+      const valMatch = component.name.match(/(\d+(?:\.\d+)?)\s*(k|M|Ω)?/i);
+      const resLabel = valMatch ? valMatch[0].toUpperCase().slice(0, 5) : '10K';
+      const sideTex = registerTex(createTrimmerLabelTexture(modelCode, resLabel));
+      const sideMat = new THREE.MeshStandardMaterial({ map: sideTex, roughness: 0.36, metalness: 0.06 });
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(bodyW, bodyH, bodyD),
+        [blueMat, blueMat, blueMat, blueMat, sideMat, blueMat]
+      );
+      block.position.y = 0.8 * s + bodyH / 2;
+      block.castShadow = true;
+      partOutGroup.add(block);
+
+      const screwR = Math.max(0.85 * s, Math.min(bodyW, bodyD) * 0.24);
+      const screw = new THREE.Mesh(new THREE.CylinderGeometry(screwR, screwR, 1.35 * s, 18), brassMat);
+      if (pkgUpper.includes('3296X')) {
+        screw.rotation.z = Math.PI / 2;
+        screw.position.set(bodyW / 2 + 0.55 * s, 0.8 * s + bodyH * 0.72, 0);
+      } else {
+        screw.position.set(bodyW * 0.28, 0.8 * s + bodyH + 0.55 * s, 0);
+      }
+      partOutGroup.add(screw);
+      const groove = new THREE.Mesh(new THREE.BoxGeometry(screwR * 1.8, 0.22 * s, 0.26 * s), new THREE.MeshStandardMaterial({ color: 0x33270d, roughness: 0.8 }));
+      groove.position.copy(screw.position);
+      if (pkgUpper.includes('3296X')) {
+        groove.position.x += 0.65 * s;
+        groove.rotation.z = Math.PI / 2;
+      } else {
+        groove.position.y += 0.68 * s;
+      }
+      partOutGroup.add(groove);
+    }
     return;
   }
 
@@ -1449,11 +2387,18 @@ export function buildStudioMountedPackage({
       partOutGroup.add(cyl);
       const flatTex = registerTex(createMarkingTexture(component.name, 'TO-92', { bg: '#16191f', fg: '#f1f5f9', accent: '#94a3b8', showPin1Dot: false }));
       const flatBack = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14 * s, bodyH, r * 2 * 0.78),
+        new THREE.BoxGeometry(0.18 * s, bodyH, r * 2 * 0.78),
         [new THREE.MeshStandardMaterial({ map: flatTex, roughness: 0.45 }), dBodyMat, dBodyMat, dBodyMat, dBodyMat, dBodyMat]
       );
-      flatBack.position.set(-0.28 * s, standY + bodyH / 2, 0);
+      flatBack.position.set(-0.22 * s, standY + bodyH / 2, 0);
       partOutGroup.add(flatBack);
+      // Molded front face layer for TO-92
+      const frontPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18 * s, bodyH * 0.96, r * 1.94 * 0.78),
+        new THREE.MeshStandardMaterial({ color: 0x20242c, roughness: 0.44, metalness: 0.12 })
+      );
+      frontPlate.position.set(-0.12 * s, standY + bodyH / 2, 0);
+      partOutGroup.add(frontPlate);
 
       pads.forEach((pad, idx) => {
         const px = pad.x * s;
@@ -1471,13 +2416,13 @@ export function buildStudioMountedPackage({
       return;
     }
 
-    // TO-220 / TO-264 / TO-126 slim standing vertical power package (bodyD uses dims.E, NOT dims.H!)
+    // TO-220 / TO-264 / TO-126 slim standing vertical power package — legs centered on body
     const bodyW = (dims?.D ?? 10.16) * s;
     const bodyD = Math.max(1.2 * s, (dims?.E ?? 3.1) * s * 0.68);
     const bodyH = (pkgUpper.includes('TO-264') ? 14.5 : pkgUpper.includes('TO-126') ? 9.5 : 8.6) * s;
     const tabH = (pkgUpper.includes('TO-264') ? 6.8 : pkgUpper.includes('TO-126') ? 0 : 5.8) * s;
     const standY = 3.2 * s;
-    const zBody = -0.3 * s;
+    const zBody = pads[0] ? pads[0].y * s : 0;
 
     // Style D silkscreen: rounded outer box enclosing pads + filled solid heatsink tab bar at -Z
     const { pMinX, pMaxX, pMinZ, pMaxZ } = getPadSilkBounds(bodyW, bodyD);
@@ -1507,20 +2452,24 @@ export function buildStudioMountedPackage({
     body.position.set(0, standY + bodyH / 2, zBody);
     body.castShadow = true;
     partOutGroup.add(body);
-
     if (tabH > 0) {
+      const tabW = bodyW * 0.96;
       const tabD = Math.max(0.45 * s, bodyD * 0.26);
-      const tab = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, tabH, tabD), leadMat);
+      const tabShape = new THREE.Shape();
+      tabShape.moveTo(-tabW / 2, -tabH / 2);
+      tabShape.lineTo(tabW / 2, -tabH / 2);
+      tabShape.lineTo(tabW / 2, tabH / 2);
+      tabShape.lineTo(-tabW / 2, tabH / 2);
+      tabShape.closePath();
+      const holePath = new THREE.Path();
+      holePath.absarc(0, tabH * 0.04, Math.min(tabW * 0.18, tabH * 0.28), 0, Math.PI * 2, true);
+      tabShape.holes.push(holePath);
+      const tabGeo = new THREE.ExtrudeGeometry(tabShape, { depth: tabD, bevelEnabled: false, curveSegments: 20 });
+      tabGeo.translate(0, 0, -tabD / 2);
+      const tab = new THREE.Mesh(tabGeo, leadMat);
       tab.position.set(0, standY + bodyH + tabH / 2, zBody - bodyD * 0.35);
       tab.castShadow = true;
       partOutGroup.add(tab);
-      const holeCap = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.65 * s, 1.65 * s, tabD + 0.04 * s, 16),
-        drillMat
-      );
-      holeCap.rotation.x = Math.PI / 2;
-      holeCap.position.set(0, standY + bodyH + tabH * 0.52, zBody - bodyD * 0.35);
-      partOutGroup.add(holeCap);
     }
 
     pads.forEach(pad => {
@@ -2308,28 +3257,44 @@ export function buildStudioMountedPackage({
       seg.castShadow = true;
       partOutGroup.add(seg);
 
-      // Deep front (+Z) wire-entry cavity recess revealing silver box-clamp cage
+      // True recessed open front (+Z) wire-entry archway revealing silver box-clamp cage
       const cavW = pitch * 0.66;
       const cavH = bodyH * 0.44;
-      const cav = new THREE.Mesh(new THREE.BoxGeometry(cavW, cavH, 0.9 * s), darkGreenMat);
-      cav.position.set(px, padDepth + bodyH * 0.34, bodyD * 0.45);
-      partOutGroup.add(cav);
+      const cavInner = new THREE.Mesh(new THREE.BoxGeometry(cavW, cavH, 0.18 * s), slotMat);
+      cavInner.position.set(px, padDepth + bodyH * 0.34, bodyD * 0.42);
+      partOutGroup.add(cavInner);
+      const cavLipT = Math.max(0.08 * s, pitch * 0.06);
+      const archTop = new THREE.Mesh(new THREE.BoxGeometry(cavW + cavLipT * 2, cavLipT, 0.58 * s), greenMat);
+      archTop.position.set(px, padDepth + bodyH * 0.34 + cavH / 2 + cavLipT / 2, bodyD * 0.46);
+      partOutGroup.add(archTop);
+      const archBot = new THREE.Mesh(new THREE.BoxGeometry(cavW + cavLipT * 2, cavLipT, 0.58 * s), greenMat);
+      archBot.position.set(px, padDepth + bodyH * 0.34 - cavH / 2 - cavLipT / 2, bodyD * 0.46);
+      partOutGroup.add(archBot);
 
-      const cage = new THREE.Mesh(new THREE.BoxGeometry(cavW * 0.80, cavH * 0.66, 0.55 * s), cageMat);
-      cage.position.set(px, padDepth + bodyH * 0.36, bodyD * 0.43);
+      const cage = new THREE.Mesh(new THREE.BoxGeometry(cavW * 0.78, cavH * 0.58, 0.48 * s), cageMat);
+      cage.position.set(px, padDepth + bodyH * 0.32, bodyD * 0.44);
       partOutGroup.add(cage);
 
-      // Top circular screw-access recess & slotted chrome/silver screw head
-      const screwWell = new THREE.Mesh(new THREE.CylinderGeometry(pitch * 0.33, pitch * 0.33, 0.45 * s, 20), darkGreenMat);
-      screwWell.position.set(px, padDepth + bodyH - 0.14 * s, -bodyD * 0.06);
-      partOutGroup.add(screwWell);
+      // True hollow circular top screw-access collar ring around recessed slotted chrome screw head
+      const wellOuterR = pitch * 0.38;
+      const wellInnerR = pitch * 0.28;
+      const collarShape = new THREE.Shape();
+      collarShape.absarc(0, 0, wellOuterR, 0, Math.PI * 2, false);
+      const collarHole = new THREE.Path();
+      collarHole.absarc(0, 0, wellInnerR, 0, Math.PI * 2, true);
+      collarShape.holes.push(collarHole);
+      const collarGeo = new THREE.ExtrudeGeometry(collarShape, { depth: 0.42 * s, bevelEnabled: false, curveSegments: 20 });
+      collarGeo.rotateX(-Math.PI / 2);
+      const collar = new THREE.Mesh(collarGeo, darkGreenMat);
+      collar.position.set(px, padDepth + bodyH - 0.08 * s, -bodyD * 0.06);
+      partOutGroup.add(collar);
 
-      const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(pitch * 0.28, pitch * 0.28, 0.22 * s, 20), cageMat);
-      screwHead.position.set(px, padDepth + bodyH - 0.03 * s, -bodyD * 0.06);
+      const screwHead = new THREE.Mesh(new THREE.CylinderGeometry(wellInnerR * 0.94, wellInnerR * 0.94, 0.22 * s, 20), cageMat);
+      screwHead.position.set(px, padDepth + bodyH + 0.04 * s, -bodyD * 0.06);
       partOutGroup.add(screwHead);
 
-      const slot = new THREE.Mesh(new THREE.BoxGeometry(pitch * 0.42, 0.12 * s, 0.48 * s), slotMat);
-      slot.position.set(px, padDepth + bodyH + 0.05 * s, -bodyD * 0.06);
+      const slot = new THREE.Mesh(new THREE.BoxGeometry(wellInnerR * 1.65, 0.14 * s, 0.44 * s), slotMat);
+      slot.position.set(px, padDepth + bodyH + 0.12 * s, -bodyD * 0.06);
       partOutGroup.add(slot);
 
       // Chunky straight silver THT solder pin
@@ -2474,23 +3439,24 @@ export function buildStudioMountedPackage({
     body.castShadow = true;
     partOutGroup.add(body);
 
-    // Smooth dipped epoxy fillets wrapping bottom leads into the CBB21 pillow body
+    // Tight epoxy collar tucked flush into bottom body edge (zero overflow onto legs)
     pads.forEach(pad => {
       const px = pad.x * s;
       const pz = pad.y * s;
       const fillet = new THREE.Mesh(
-        new THREE.CylinderGeometry(Math.max(1.0 * s, bodyD * 0.28), 0.72 * s, 2.2 * s, 16),
+        new THREE.CylinderGeometry(Math.max(0.55 * s, bodyD * 0.22), 0.38 * s, 0.75 * s, 14),
         orangeMat
       );
-      fillet.position.set(px, liftY + 0.1 * s, pz);
-      fillet.scale.set(1.2, 1, 0.85);
+      fillet.position.set(px, liftY + 0.3 * s, pz);
+      fillet.scale.set(1.05, 1, 0.85);
       partOutGroup.add(fillet);
     });
 
-    // Transparent-background printed ink markings — zero rectangular seam on pillow face
+    // Curved transparent-background printed ink markings wrapping onto pillow face
+    const cbbDecalGeo = makeCurvedDecalGeo(bodyW * 0.7, bodyH * 0.58, bodyW * 0.52, bodyH * 0.52, bodyD * 0.06, bodyD / 2 - bodyD * 0.05 + 0.025 * s);
     [-1, 1].forEach(sign => {
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(bodyW * 0.72, bodyH * 0.62), labelMat);
-      plane.position.set(0, liftY + bodyH / 2, sign * (bodyD / 2 + 0.025 * s));
+      const plane = new THREE.Mesh(cbbDecalGeo, labelMat);
+      plane.position.set(0, liftY + bodyH / 2, 0);
       if (sign < 0) plane.rotation.y = Math.PI;
       partOutGroup.add(plane);
     });
@@ -2524,7 +3490,13 @@ export function buildStudioMountedPackage({
     tabShape.lineTo(-tabTopW / 2, tabPlateD * 0.62);
     tabShape.lineTo(-tabBaseW / 2, bodyD * 0.44);
     tabShape.closePath();
-    const tabGeo = new THREE.ExtrudeGeometry(tabShape, { depth: 0.72 * s, bevelEnabled: false });
+    if (/\b(HOLE|MTG|TAB-?HOLE)\b/i.test(`${component.name} ${component.description || ''} ${pkgUpper}`)) {
+      const tabHole = new THREE.Path();
+      const tabHoleR = Math.min(tabTopW * 0.18, bodyD * 0.14);
+      tabHole.absarc(0, bodyD * 0.50, tabHoleR, 0, Math.PI * 2, true);
+      tabShape.holes.push(tabHole);
+    }
+    const tabGeo = new THREE.ExtrudeGeometry(tabShape, { depth: 0.72 * s, bevelEnabled: false, curveSegments: 20 });
     tabGeo.rotateX(-Math.PI / 2);
     const tabMesh = new THREE.Mesh(tabGeo, leadMat);
     tabMesh.position.set(0, padDepth, 0);
@@ -2535,6 +3507,7 @@ export function buildStudioMountedPackage({
     addEpoxyBody(bodyW, bodyH, moldedD, padDepth + 0.16 * s, {
       slanted: false,
       cornerChamfer: 0,
+      hideMarking: false,
     });
 
     outerPads.forEach(pad => {
@@ -2746,6 +3719,141 @@ export function buildStudioMountedPackage({
     const bodyD = E * s;
     const bodyH = Math.max(0.55 * s, H * s);
     addSilkBrackets(bodyW, bodyD, 0.2 * s);
+
+    const isHc49 = /HC-?49/.test(pkgUpper);
+    const isHc49Smd = isHc49 && /SM|SMD/.test(pkgUpper);
+    const isCyl = /CYL/.test(pkgUpper);
+    const nickelMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.22 });
+    const flangeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.86, roughness: 0.28 });
+    const darkInsMat = new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.62, metalness: 0.1 });
+    const barrelMat = new THREE.MeshStandardMaterial({ color: 0xd99b1e, metalness: 0.86, roughness: 0.25, side: THREE.DoubleSide });
+
+    if (isHc49) {
+      const canH = isHc49Smd ? bodyH * 0.78 : bodyH;
+      const baseH = isHc49Smd ? Math.max(0.45 * s, bodyH * 0.24) : 0.08 * s;
+      const stadium = (w: number, d: number) => {
+        const hw = w / 2;
+        const r = Math.min(d / 2, hw * 0.9);
+        const sh = new THREE.Shape();
+        sh.absarc(-hw + r, 0, r, Math.PI / 2, (3 * Math.PI) / 2, false);
+        sh.lineTo(hw - r, -r);
+        sh.absarc(hw - r, 0, r, -Math.PI / 2, Math.PI / 2, false);
+        sh.closePath();
+        return sh;
+      };
+
+      if (isHc49Smd) {
+        const baseGeo = new THREE.ExtrudeGeometry(stadium(bodyW * 1.02, bodyD * 1.04), { depth: baseH, bevelEnabled: false });
+        baseGeo.rotateX(Math.PI / 2);
+        const baseMesh = new THREE.Mesh(baseGeo, darkInsMat);
+        baseMesh.position.y = padDepth + baseH;
+        partOutGroup.add(baseMesh);
+      }
+
+      const lipGeo = new THREE.ExtrudeGeometry(stadium(bodyW * 0.96, bodyD * 0.96), {
+        depth: Math.max(0.28 * s, canH * 0.13),
+        bevelEnabled: true,
+        bevelThickness: 0.06 * s,
+        bevelSize: 0.08 * s,
+        bevelSegments: 2,
+      });
+      lipGeo.rotateX(Math.PI / 2);
+      const lipMesh = new THREE.Mesh(lipGeo, flangeMat);
+      lipMesh.position.y = padDepth + baseH + Math.max(0.28 * s, canH * 0.13);
+      partOutGroup.add(lipMesh);
+
+      const canGeo = new THREE.ExtrudeGeometry(stadium(bodyW * 0.88, bodyD * 0.82), {
+        depth: canH * 0.82,
+        bevelEnabled: true,
+        bevelThickness: 0.14 * s,
+        bevelSize: 0.12 * s,
+        bevelSegments: 3,
+      });
+      canGeo.rotateX(Math.PI / 2);
+      const canMesh = new THREE.Mesh(canGeo, nickelMat);
+      canMesh.position.y = padDepth + baseH + canH * 0.92;
+      canMesh.castShadow = true;
+      partOutGroup.add(canMesh);
+
+      const freqMatch = (component.name || '').match(/(\d+(?:\.\d+)?)\s*(?:MHZ|KHZ)/i);
+      const labelTxt = freqMatch ? `${Number(freqMatch[1]).toFixed(freqMatch[1].includes('.') ? 3 : 0)}` : '24.000';
+      const lblTex = registerTex(createMarkingTexture(labelTxt, '', { bg: '#e2e8f0', fg: '#334155', accent: '#64748b', showPin1Dot: false }));
+      const lblMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(bodyW * 0.56, bodyD * 0.44),
+        new THREE.MeshStandardMaterial({ map: lblTex, roughness: 0.35, metalness: 0.42, transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -1 })
+      );
+      lblMesh.rotation.x = -Math.PI / 2;
+      lblMesh.position.y = padDepth + baseH + canH * 0.94 + 0.14 * s;
+      partOutGroup.add(lblMesh);
+
+      pads.forEach(pad => {
+        const px = pad.x * s;
+        const pz = pad.y * s;
+        const pw = Math.max(0.03, pad.width * s);
+        const ph = Math.max(0.03, pad.height * s);
+        if (isHc49Smd || pad.type === 'smd') {
+          addRoundedPad(px, pz, pw, ph, false, pad.cornerRadius ? pad.cornerRadius * s : undefined);
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(Math.min(pw * 0.72, 1.8 * s), 0.16 * s, Math.min(ph * 0.42, 0.7 * s)), nickelMat);
+          leg.position.set(px, padDepth + 0.08 * s, pz);
+          partOutGroup.add(leg);
+        } else {
+          const drillR = Math.max(0.02, Math.min(pw, ph) * 0.28);
+          const ringDepth = Math.max(padDepth * 1.25, 0.003);
+          const tGeo = createRoundedCopperPadGeometry(pw, ph, ringDepth, pw / 2, false, { kind: 'round', radius: drillR });
+          const pm = new THREE.Mesh(tGeo, goldPadMat);
+          pm.position.set(px, 0, pz);
+          targetGroup.add(pm);
+          const bm = new THREE.Mesh(tGeo, goldPadMat);
+          bm.position.set(px, -(boardThicknessWorld + ringDepth + 0.001), pz);
+          targetGroup.add(bm);
+          const hw = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + ringDepth * 2 + 0.004, 12, 1, true), barrelMat);
+          hw.position.set(px, -boardThicknessWorld / 2, pz);
+          targetGroup.add(hw);
+          const pinH = boardThicknessWorld + 2.8 * s;
+          const pinMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.22 * s, 0.22 * s, pinH, 10), leadMat);
+          pinMesh.position.set(px, 0.2 * s - pinH / 2, pz);
+          partOutGroup.add(pinMesh);
+        }
+      });
+      return;
+    }
+
+    if (isCyl) {
+      const r = Math.max(0.55 * s, (Math.min(D, E) / 2) * s);
+      const cylH = Math.max(3.6 * s, H * s);
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, cylH * 0.88, 22), nickelMat);
+      body.position.y = padDepth + 0.65 * s + cylH * 0.44;
+      body.castShadow = true;
+      partOutGroup.add(body);
+      const plug = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.96, r * 0.96, cylH * 0.14, 22), darkInsMat);
+      plug.position.y = padDepth + 0.65 * s + cylH * 0.06;
+      partOutGroup.add(plug);
+
+      pads.forEach(pad => {
+        const px = pad.x * s;
+        const pz = pad.y * s;
+        const pw = Math.max(0.03, pad.width * s);
+        const ph = Math.max(0.03, pad.height * s);
+        const drillR = Math.max(0.018, Math.min(pw, ph) * 0.28);
+        const ringDepth = Math.max(padDepth * 1.25, 0.003);
+        const tGeo = createRoundedCopperPadGeometry(pw, ph, ringDepth, pw / 2, false, { kind: 'round', radius: drillR });
+        const pm = new THREE.Mesh(tGeo, goldPadMat);
+        pm.position.set(px, 0, pz);
+        targetGroup.add(pm);
+        const bm = new THREE.Mesh(tGeo, goldPadMat);
+        bm.position.set(px, -(boardThicknessWorld + ringDepth + 0.001), pz);
+        targetGroup.add(bm);
+        const hw = new THREE.Mesh(new THREE.CylinderGeometry(drillR, drillR, boardThicknessWorld + ringDepth * 2 + 0.004, 12, 1, true), barrelMat);
+        hw.position.set(px, -boardThicknessWorld / 2, pz);
+        targetGroup.add(hw);
+        const pinH = boardThicknessWorld + 3.0 * s;
+        const pinMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * s, 0.14 * s, pinH, 8), leadMat);
+        pinMesh.position.set(px, 0.7 * s - pinH / 2, pz);
+        partOutGroup.add(pinMesh);
+      });
+      return;
+    }
+
     pads.forEach(pad => {
       const px = pad.x * s;
       const pz = pad.y * s;
@@ -2761,13 +3869,12 @@ export function buildStudioMountedPackage({
       cast.position.set(castX, padDepth + bodyH * 0.22, castZ);
       partOutGroup.add(cast);
     });
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x1e232b, roughness: 0.58, metalness: 0.14 });
-    const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, bodyH * 0.44, bodyD * 0.96), baseMat);
+    const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.96, bodyH * 0.44, bodyD * 0.96), darkInsMat);
     baseMesh.position.y = padDepth + (bodyH * 0.44) / 2;
     baseMesh.castShadow = true;
     partOutGroup.add(baseMesh);
 
-    const lidWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.38, metalness: 0.12 });
+    const lidWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.34, metalness: 0.22 });
     const lidGeo = createSlantedMoldedBodyGeometry(bodyW * 0.86, bodyD * 0.86, bodyH * 0.56, bodyW * 0.03, bodyD * 0.03, Math.min(bodyW, bodyD) * 0.05);
     const lidMesh = new THREE.Mesh(lidGeo, [lidWhiteMat, lidWhiteMat, lidWhiteMat, lidWhiteMat, lidWhiteMat, lidWhiteMat]);
     lidMesh.position.y = padDepth + bodyH * 0.44;
@@ -2782,7 +3889,12 @@ export function buildStudioMountedPackage({
     const bodyW = Math.max((pinCount - 1) * pitch + 2.42 * s, (dims?.D ?? pinCount * 2.54) * s);
     const bodyD = (dims?.E ?? 5.8) * s;
     const bodyH = Math.max(4.5 * s, (dims?.H ?? 8.5) * s);
-    addSilkBrackets(bodyW, bodyD, 0.25 * s);
+    // Footprint E: tight rectangle silkscreen matching exact connector body & pads
+    const sTh = Math.max(0.014, 0.16 * s);
+    addSilkSeg(-bodyW / 2, -bodyD / 2, bodyW / 2, -bodyD / 2, sTh);
+    addSilkSeg(bodyW / 2, -bodyD / 2, bodyW / 2, bodyD / 2, sTh);
+    addSilkSeg(bodyW / 2, bodyD / 2, -bodyW / 2, bodyD / 2, sTh);
+    addSilkSeg(-bodyW / 2, bodyD / 2, -bodyW / 2, -bodyD / 2, sTh);
 
     const housingMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45, metalness: 0.05 });
     const floorH = bodyH * 0.21;
@@ -2890,7 +4002,15 @@ export function buildStudioMountedPackage({
       const pz = pad.y * s;
       const pw = Math.max(0.02, pad.width * s);
       const ph = Math.max(0.02, pad.height * s);
-      addRoundedPad(px, pz, pw, ph, Boolean(pad.isThermalPad || pad.shape === 'chamfer_rect'), pad.cornerRadius ? pad.cornerRadius * s : undefined);
+      addRoundedPad(
+        px,
+        pz,
+        pw,
+        ph,
+        Boolean(pad.isThermalPad || pad.shape === 'chamfer_rect'),
+        pad.cornerRadius ? pad.cornerRadius * s : undefined,
+        pad.shape === 'chamfer_rect' && !pad.isThermalPad
+      );
       if (!pad.isThermalPad) {
         const isLR = Math.abs(px) > Math.abs(pz);
         const ex = isLR ? Math.sign(px) * (bodyW / 2 - castR * 0.45) : px;
@@ -2972,11 +4092,19 @@ export function buildStudioMountedPackage({
       const pz = pad.y * s;
       const pw = Math.max(0.018, pad.width * s);
       const ph = Math.max(0.018, pad.height * s);
-      addRoundedPad(px, pz, pw, ph, Boolean(pad.isThermalPad || pad.shape === 'chamfer_rect'), pad.cornerRadius ? pad.cornerRadius * s : undefined);
+      addRoundedPad(
+        px,
+        pz,
+        pw,
+        ph,
+        Boolean(pad.isThermalPad || pad.shape === 'chamfer_rect'),
+        pad.cornerRadius ? pad.cornerRadius * s : undefined,
+        pad.shape === 'chamfer_rect' && !pad.isThermalPad
+      );
 
       if (!pad.isThermalPad) {
         const isHoriz = pw >= ph;
-        const termH = Math.max(0.014, 0.14 * s);
+        const termH = Math.max(0.016, Math.min(0.18 * s, bodyH * 0.18));
         if (pad.rowTier === 'inner') {
           const it = new THREE.Mesh(new THREE.BoxGeometry(pw * 0.85, termH, ph * 0.85), leadMat);
           it.position.set(px, padDepth + termH / 2, pz);
@@ -2992,7 +4120,7 @@ export function buildStudioMountedPackage({
           partOutGroup.add(tm);
 
           const isLR = Math.abs(px) >= Math.abs(pz);
-          const fh = Math.min(0.32 * s, bodyH * 0.35);
+          const fh = Math.min(0.36 * s, bodyH * 0.40);
           const flank = new THREE.Mesh(
             new THREE.BoxGeometry(isLR ? 0.08 * s : tw * 0.9, fh, !isLR ? 0.08 * s : td * 0.9),
             leadMat
@@ -3039,8 +4167,9 @@ export function buildStudioMountedPackage({
       // Terminate gull-wing foot short of pad outer edge leaving visible bare copper pad space
       const innerFootReach = isHoriz ? Math.abs(px) + pw * 0.22 : Math.abs(pz) + ph * 0.22;
       const span = Math.max(0.32 * s, innerFootReach - sideHalf);
-      const lw = Math.max(0.015, Math.min(0.4 * s, (isHoriz ? ph : pw) * 0.54));
-      addGullWing(side, isHoriz ? pz : px, sideHalf, span, lw, liftY + bodyH * 0.45);
+      const lw = Math.max(0.015, Math.min(0.36 * s, (isHoriz ? ph : pw) * 0.54));
+      const qfpThickScale = Math.max(0.38, Math.min(0.85, bodyH / Math.max(0.1, 0.62 * s)));
+      addGullWing(side, isHoriz ? pz : px, sideHalf, span, lw, liftY + bodyH * 0.42, qfpThickScale);
     });
 
     addEpoxyBody(bodyW, bodyH, bodyD, liftY, {
@@ -3190,15 +4319,17 @@ export function buildStudioMountedPackage({
   }
 
   // SOP / SOIC / SSOP / SOT / TSSOP / Standard SMT
-  const D = dims?.D ?? (isSot ? 1.6 : isSop ? 5.3 : 3.9);
-  const E = dims?.E ?? (isSot ? 2.9 : isSop ? 5.2 : 4.9);
-  const H = dims?.H ?? (isTssop ? 0.78 : isSot ? 1.15 : isSop ? 1.85 : 1.65);
-  const bodyW = Math.max(0.8 * s, D * s);
+  // Unify SOT-223, SOT-23, SOT-23-6 body size & height compactly and remove top text names
+  const isUnifiedSot = isSot && (pkgUpper.includes('SOT-23') || pkgUpper.includes('SOT-223'));
+  const D = isUnifiedSot ? 1.6 : (dims?.D ?? (isSot ? 1.6 : isSop ? 5.3 : 3.9));
+  const E = isUnifiedSot ? 2.9 : (dims?.E ?? (isSot ? 2.9 : isSop ? 5.2 : 4.9));
+  const H = isUnifiedSot ? 0.92 : (dims?.H ?? (isTssop ? 0.78 : isSot ? 1.0 : isSop ? 1.85 : 1.65));
+  const bodyW = Math.max(0.75 * s, D * s);
   const bodyD = Math.max(1.0 * s, E * s * 0.9);
-  const bodyH = isTssop
-    ? Math.max(0.32 * s, H * s * 0.68)
-    : Math.max(0.55 * s, H * s * (isSot ? 1.15 : 1.05));
-  const botY = isTssop ? 0.08 * s : 0.22 * s;
+  const bodyH = isTssop || isUnifiedSot
+    ? Math.max(0.30 * s, H * s * 0.68)
+    : Math.max(0.50 * s, H * s * (isSot ? 0.85 : 1.05));
+  const botY = isTssop || isUnifiedSot ? 0.06 * s : 0.22 * s;
   const waistY = botY + bodyH * 0.48;
   addSilkBrackets(bodyW, bodyD);
 
@@ -3217,7 +4348,7 @@ export function buildStudioMountedPackage({
       // SOT-223 wide flat silver thermal/drain tab on right (+X)
       const tabReach = Math.abs(px) + pw * 0.22;
       const tabSpan = Math.max(0.24 * s, tabReach - bodyW / 2);
-      const tabThickness = Math.max(0.032, 0.44 * s);
+      const tabThickness = Math.max(0.032, 0.36 * s);
       const tabWidthZ = Math.max(0.25 * s, ph * 0.68);
       const tabMesh = new THREE.Mesh(
         new THREE.BoxGeometry(tabSpan + 0.14 * s, tabThickness, tabWidthZ),
@@ -3230,7 +4361,6 @@ export function buildStudioMountedPackage({
     }
 
     const side: 'left' | 'right' = px < 0 ? 'left' : 'right';
-    // Leave distinct bare copper pad margin on outer end + slightly narrower lead than pad
     const innerFootReach = Math.abs(px) + pw * 0.22;
     const span = Math.max(0.24 * s, innerFootReach - bodyW / 2);
     const lw = Math.max(0.016, Math.min(0.42 * s, ph * 0.50));
@@ -3243,5 +4373,6 @@ export function buildStudioMountedPackage({
     slopeRatio: 0.08,
     slopeRatioZ: 0.022,
     cornerChamfer: 0,
+    hideMarking: false,
   });
 }

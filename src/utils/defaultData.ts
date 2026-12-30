@@ -82,60 +82,6 @@ const RAW_INITIAL_COMPONENTS: ElectronicComponent[] = [
     ercVerified: true,
   },
   {
-    id: 'comp_tps6170a_imp',
-    name: 'TPS6170A.AX',
-    folderName: 'TPS6170A.AX_Raw',
-    fileName: 'TPS6170A.AX',
-    origin: 'TPS6170A.AX raw import',
-    manufacturer: 'Texas Instruments',
-    category: 'Power Management (PMIC)',
-    subCategory: 'Synchronous Step-Up (Boost) DC-DC Converter',
-    formFactor: 'standard_ic',
-    sourceSoftware: 'Proteus professional',
-    destinationSoftware: 'Proteus professional',
-    size: '499.1K',
-    sizeBytes: 511078,
-    type: 'Imported',
-    conversionDate: new Date(NOW - 3 * DAY_MS).toISOString().split('T')[0],
-    conversionTimestamp: NOW - 3 * DAY_MS,
-    ownerId: 'usr_john_doe',
-    ownerName: 'John Doe',
-    description: 'Raw imported Proteus PDIF component package before target export.',
-    applicationNotes: 'Imported archive with original schematic symbols and footprint definition.',
-    datasheetName: 'TPS6170A_Reference.pdf',
-    packageType: 'SOT-23-6',
-    pins: generatePinsForPackage('SOT-23-6', 'TPS6170A'),
-    pads: generatePadsForPackage('SOT-23-6'),
-    ercVerified: true,
-  },
-  {
-    id: 'comp_esp8205h_imp',
-    name: 'ESP8205H_B',
-    folderName: 'ESP8205H_B_Raw',
-    fileName: 'ESP8205H_B',
-    origin: 'ESP8205H_B raw import',
-    manufacturer: 'Fortune Semiconductor',
-    category: 'Discrete Power Semiconductor',
-    subCategory: 'Dual N-Channel Enhancement MOSFET',
-    formFactor: 'standard_ic',
-    sourceSoftware: 'Proteus professional',
-    destinationSoftware: 'Proteus professional',
-    size: '374.2K',
-    sizeBytes: 383180,
-    type: 'Imported',
-    conversionDate: new Date(NOW - 4 * DAY_MS).toISOString().split('T')[0],
-    conversionTimestamp: NOW - 4 * DAY_MS,
-    ownerId: 'usr_john_doe',
-    ownerName: 'John Doe',
-    description: 'Raw imported SOIC-8 dual MOSFET footprint and 3D step CAD.',
-    applicationNotes: 'Imported from Proteus library for translation to KiCad and Altium formats.',
-    datasheetName: 'ESP8205H_Spec.pdf',
-    packageType: 'SOIC-8',
-    pins: generatePinsForPackage('SOIC-8', 'ESP8205H'),
-    pads: generatePadsForPackage('SOIC-8'),
-    ercVerified: true,
-  },
-  {
     id: 'comp_max2633',
     name: 'MAX2633EUT_T',
     folderName: 'MAX2633EUT_T_LNA',
@@ -2358,12 +2304,21 @@ const RAW_INITIAL_COMPONENTS: ElectronicComponent[] = [
   // =========================================================================
   ...(
     [
+      { id: 'comp_cap_elec_4x5', name: 'C_ELEC_4.7uF_16V', pkg: 'CAP-ELEC-4X5', desc: '4.7µF 16V radial aluminum electrolytic capacitor (Ø4×5mm, 1.5mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_4x7', name: 'C_ELEC_10uF_16V', pkg: 'CAP-ELEC-4X7', desc: '10µF 16V radial aluminum electrolytic capacitor (Ø4×7mm, 1.5mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_5x7', name: 'C_ELEC_22uF_16V', pkg: 'CAP-ELEC-5X7', desc: '22µF 16V radial aluminum electrolytic capacitor (Ø5×7mm, 2.0mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_5x11', name: 'C_ELEC_47uF_16V', pkg: 'CAP-ELEC-5X11', desc: '47µF 16V radial aluminum electrolytic capacitor (Ø5×11mm, 2.0mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_6_3x7', name: 'C_ELEC_100uF_16V', pkg: 'CAP-ELEC-6.3X7', desc: '100µF 16V radial aluminum electrolytic capacitor (Ø6.3×7mm, 2.5mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_8x11_5', name: 'C_ELEC_470uF_16V', pkg: 'CAP-ELEC-8X11.5', desc: '470µF 16V radial aluminum electrolytic capacitor (Ø8×11.5mm, 3.5mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_8x16', name: 'C_ELEC_680uF_16V', pkg: 'CAP-ELEC-8X16', desc: '680µF 16V radial aluminum electrolytic capacitor (Ø8×16mm, 3.5mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_10x16', name: 'C_ELEC_1000uF_25V', pkg: 'CAP-ELEC-10X16', desc: '1000µF 25V radial aluminum electrolytic capacitor (Ø10×16mm, 5.0mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_10x20', name: 'C_ELEC_1500uF_25V', pkg: 'CAP-ELEC-10X20', desc: '1500µF 25V radial aluminum electrolytic capacitor (Ø10×20mm, 5.0mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_12_5x25', name: 'C_ELEC_3300uF_25V', pkg: 'CAP-ELEC-12.5X25', desc: '3300µF 25V radial aluminum electrolytic capacitor (Ø12.5×25mm, 5.0mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_16x25', name: 'C_ELEC_4700uF_25V', pkg: 'CAP-ELEC-16X25', desc: '4700µF 25V radial aluminum electrolytic capacitor (Ø16×25mm, 7.5mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_16x31_5', name: 'C_ELEC_6800uF_25V', pkg: 'CAP-ELEC-16X31.5', desc: '6800µF 25V radial aluminum electrolytic capacitor (Ø16×31.5mm, 7.5mm pitch) with crimped waist groove.' },
       { id: 'comp_cap_elec_18x35_5', name: 'C_ELEC_10000uF_25V', pkg: 'CAP-ELEC-18X35.5', desc: '10000µF 25V radial aluminum electrolytic capacitor (Ø18×35.5mm, 7.5mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_18x40', name: 'C_ELEC_15000uF_25V', pkg: 'CAP-ELEC-18X40', desc: '15000µF 25V radial aluminum electrolytic capacitor (Ø18×40mm, 7.5mm pitch) with crimped waist groove.' },
+      { id: 'comp_cap_elec_18x40_p10', name: 'C_ELEC_15000uF_35V_P10', pkg: 'CAP-ELEC-18X40-P10', desc: '15000µF 35V radial aluminum electrolytic capacitor (Ø18×40mm, wide 10.0mm pitch) with crimped waist groove.' },
     ] as const
   ).map(c => ({
     id: c.id,
@@ -2864,6 +2819,436 @@ const RAW_INITIAL_COMPONENTS: ElectronicComponent[] = [
     pads: [],
     ercVerified: true,
   })),
+  // =========================================================================
+  // BLUE DISC METAL OXIDE VARISTORS (MOV-05D .. MOV-20D)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_mov_05d', name: 'MOV_05D471K', pkg: 'MOV-05D', desc: 'Blue disc metal oxide varistor 05D471K (Ø7.0mm, 5.0mm lead pitch, 470V surge protection).' },
+      { id: 'comp_mov_07d', name: 'MOV_07D471K', pkg: 'MOV-07D', desc: 'Blue disc metal oxide varistor 07D471K (Ø9.0mm, 5.0mm lead pitch, 470V surge protection).' },
+      { id: 'comp_mov_10d', name: 'MOV_10D471K', pkg: 'MOV-10D', desc: 'Blue disc metal oxide varistor 10D471K (Ø14.0mm, 7.5mm lead pitch, 470V, 2.5kA surge).' },
+      { id: 'comp_mov_14d', name: 'MOV_14D471K', pkg: 'MOV-14D', desc: 'Blue disc metal oxide varistor 14D471K (Ø17.0mm, 7.5mm lead pitch, 470V surge protection).' },
+      { id: 'comp_mov_20d', name: 'MOV_20D471K', pkg: 'MOV-20D', desc: 'Blue disc metal oxide varistor 20D471K (Ø24.0mm, 10.0mm lead pitch, 470V high-energy surge).' },
+    ] as const
+  ).map(m => ({
+    id: m.id,
+    name: m.name,
+    folderName: m.name,
+    fileName: `${m.name}.csf`,
+    origin: 'CompShare Standard Protection Library',
+    manufacturer: 'JEC / Littelfuse / Epcos',
+    category: 'Passive Components',
+    subCategory: 'Varistor / Surge Protection (MOV)',
+    formFactor: 'standard_ic' as const,
+    mountType: 'Through-Hole' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '13.8K',
+    sizeBytes: 14131,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW - 1 * DAY_MS).toISOString().split('T')[0],
+    conversionTimestamp: NOW - 1 * DAY_MS,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: m.desc,
+    applicationNotes: 'Non-polarized surge suppressor connected across AC mains or DC rails.',
+    datasheetName: `${m.pkg}.pdf`,
+    packageType: m.pkg,
+    pins: [
+      { number: 1, name: '1', type: 'passive' as const, side: 'left' as const },
+      { number: 2, name: '2', type: 'passive' as const, side: 'right' as const },
+    ],
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // VARIABLE RESISTORS / TRIMMERS / RHEOSTATS (RM065, RM063, 3296, 3362, WH148)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_pot_rm065', name: 'RM065_10K', pkg: 'POT-RM065', desc: 'Open-frame vertical preset trimmer potentiometer 10kΩ (6.4×7.0mm, 5.0×2.5mm triangle pitch).' },
+      { id: 'comp_pot_rm063', name: 'RM063_10K', pkg: 'POT-RM063', desc: 'Open-frame horizontal preset trimmer potentiometer 10kΩ (6.5×6.5mm, 5.0×2.5mm triangle pitch).' },
+      { id: 'comp_pot_3296w', name: '3296W_10K', pkg: 'POT-3296W', desc: 'Bourns 3296W blue multi-turn cermet trimmer potentiometer 10kΩ (top adjust, inline 2.54mm pitch).' },
+      { id: 'comp_pot_3296x', name: '3296X_10K', pkg: 'POT-3296X', desc: 'Bourns 3296X blue multi-turn cermet trimmer potentiometer 10kΩ (side adjust, inline 2.54mm pitch).' },
+      { id: 'comp_pot_3296y', name: '3296Y_10K', pkg: 'POT-3296Y', desc: 'Bourns 3296Y blue multi-turn cermet trimmer potentiometer 10kΩ (top adjust, staggered 2.54mm pitch).' },
+      { id: 'comp_pot_3362p', name: '3362P_10K', pkg: 'POT-3362P', desc: 'Bourns 3362P square single-turn cermet trimmer potentiometer 10kΩ (7.0×6.6mm, 2.54mm triangle pitch).' },
+      { id: 'comp_pot_wh148', name: 'WH148_10K', pkg: 'POT-WH148', desc: 'WH148 rotary potentiometer / rheostat 10kΩ (16×17mm body, 5.0mm inline pin pitch, knurled shaft).' },
+    ] as const
+  ).map(p => ({
+    id: p.id,
+    name: p.name,
+    folderName: p.name,
+    fileName: `${p.name}.csf`,
+    origin: 'CompShare Standard Passives Library',
+    manufacturer: 'Bourns / Alps / Songhuei',
+    category: 'Passive Components',
+    subCategory: 'Variable Resistor / Trimmer / Rheostat',
+    formFactor: 'standard_ic' as const,
+    mountType: 'Through-Hole' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '14.6K',
+    sizeBytes: 14950,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW - 1 * DAY_MS).toISOString().split('T')[0],
+    conversionTimestamp: NOW - 1 * DAY_MS,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: p.desc,
+    applicationNotes: 'Pin 1 = CCW (square pad), Pin 2 = Wiper, Pin 3 = CW.',
+    datasheetName: `${p.pkg}.pdf`,
+    packageType: p.pkg,
+    pins: [
+      { number: 1, name: 'CCW', type: 'passive' as const, side: 'left' as const },
+      { number: 2, name: 'WIPER', type: 'passive' as const, side: 'right' as const },
+      { number: 3, name: 'CW', type: 'passive' as const, side: 'left' as const },
+    ],
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // FULL CRYSTAL OSCILLATOR SERIES (SMD HC-49SM, THT HC-49S/U, Cylinders, SMD 1612..7050)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_xtal_hc49sm_24m', name: 'XTAL_24.000MHz_HC49SM', pkg: 'XTAL-HC49SM', mount: 'SMD' as const, pins: 2, desc: '24.000 MHz HC-49SM SMD quartz crystal (11.4×4.8×3.8mm metallic can, 4.88mm lead spacing, 9.5mm pad span).' },
+      { id: 'comp_xtal_hc49s_16m', name: 'XTAL_16.000MHz_HC49S', pkg: 'XTAL-HC49S', mount: 'Through-Hole' as const, pins: 2, desc: '16.000 MHz HC-49S low-profile THT quartz crystal (11.0×4.7×3.8mm, 4.88mm pitch).' },
+      { id: 'comp_xtal_hc49u_8m', name: 'XTAL_8.000MHz_HC49U', pkg: 'XTAL-HC49U', mount: 'Through-Hole' as const, pins: 2, desc: '8.000 MHz HC-49U tall metallic can THT quartz crystal (11.0×4.7×13.5mm, 4.88mm pitch).' },
+      { id: 'comp_xtal_cyl_1x5', name: 'XTAL_32.768kHz_1X5', pkg: 'XTAL-CYL-1X5', mount: 'Through-Hole' as const, pins: 2, desc: '32.768 kHz mini cylindrical watch crystal (Ø1.5×5.0mm, 1.0mm pitch).' },
+      { id: 'comp_xtal_cyl_2x6', name: 'XTAL_32.768kHz_2X6', pkg: 'XTAL-CYL-2X6', mount: 'Through-Hole' as const, pins: 2, desc: '32.768 kHz cylindrical tuning-fork crystal (Ø2.0×6.0mm, 1.5mm pitch).' },
+      { id: 'comp_xtal_cyl_3x8', name: 'XTAL_32.768kHz_3X8', pkg: 'XTAL-CYL-3X8', mount: 'Through-Hole' as const, pins: 2, desc: '32.768 kHz cylindrical tuning-fork crystal (Ø3.0×8.3mm, 2.0mm pitch).' },
+      { id: 'comp_xtal_3215', name: 'XTAL_32.768kHz_3215', pkg: 'XTAL-3215', mount: 'SMD' as const, pins: 2, desc: '32.768 kHz SMD ceramic watch crystal (3.2×1.5×0.9mm, 2-pad, 2.5mm span).' },
+      { id: 'comp_xtal_1612', name: 'XTAL_40.000MHz_1612', pkg: 'XTAL-1612', mount: 'SMD' as const, pins: 4, desc: '40.000 MHz ultra-mini SMD crystal (1.6×1.2×0.35mm, 4-pad).' },
+      { id: 'comp_xtal_2016', name: 'XTAL_26.000MHz_2016', pkg: 'XTAL-2016', mount: 'SMD' as const, pins: 4, desc: '26.000 MHz compact SMD crystal (2.0×1.6×0.45mm, 4-pad).' },
+      { id: 'comp_xtal_2520', name: 'XTAL_24.000MHz_2520', pkg: 'XTAL-2520', mount: 'SMD' as const, pins: 4, desc: '24.000 MHz SMD crystal (2.5×2.0×0.55mm, 4-pad).' },
+      { id: 'comp_xtal_5032', name: 'XTAL_16.000MHz_5032', pkg: 'XTAL-5032', mount: 'SMD' as const, pins: 4, desc: '16.000 MHz SMD crystal (5.0×3.2×1.0mm, 4-pad).' },
+      { id: 'comp_xtal_7050', name: 'XTAL_12.000MHz_7050', pkg: 'XTAL-7050', mount: 'SMD' as const, pins: 4, desc: '12.000 MHz SMD crystal (7.0×5.0×1.3mm, 4-pad).' },
+    ] as const
+  ).map(x => ({
+    id: x.id,
+    name: x.name,
+    folderName: x.name,
+    fileName: `${x.name}.csf`,
+    origin: 'CompShare Standard Timing Library',
+    manufacturer: 'Abracon / Epson / TXC / Citizen',
+    category: 'Crystals & Oscillators',
+    subCategory: x.mount === 'Through-Hole' ? 'THT Quartz Crystal' : 'SMD Quartz Crystal',
+    formFactor: 'standard_ic' as const,
+    mountType: x.mount === 'SMD' ? ('SMT' as const) : ('Through-Hole' as const),
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '12.9K',
+    sizeBytes: 13209,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW - 1 * DAY_MS).toISOString().split('T')[0],
+    conversionTimestamp: NOW - 1 * DAY_MS,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: x.desc,
+    applicationNotes: x.pins === 4 ? 'Pins 1 & 3 = Crystal, Pins 2 & 4 = GND shield.' : 'Non-polarized quartz resonator terminals.',
+    datasheetName: `${x.pkg}.pdf`,
+    packageType: x.pkg,
+    pins:
+      x.pins === 4
+        ? [
+            { number: 1, name: 'XTAL1', type: 'passive' as const, side: 'left' as const },
+            { number: 2, name: 'GND', type: 'power' as const, side: 'left' as const },
+            { number: 3, name: 'XTAL2', type: 'passive' as const, side: 'right' as const },
+            { number: 4, name: 'GND', type: 'power' as const, side: 'right' as const },
+          ]
+        : [
+            { number: 1, name: 'XTAL1', type: 'passive' as const, side: 'left' as const },
+            { number: 2, name: 'XTAL2', type: 'passive' as const, side: 'right' as const },
+          ],
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // Jieli (JL) AC20BP03872-69A2 Bluetooth Audio SoC (SOP-16)
+  // =========================================================================
+  {
+    id: 'comp_jl_ac20bp',
+    name: 'AC20BP03872-69A2',
+    folderName: 'AC20BP03872-69A2',
+    fileName: 'AC20BP03872-69A2.csf',
+    origin: 'CompShare RF & Audio Library',
+    manufacturer: 'Zhuhai Jieli Technology (JL)',
+    category: 'RF & Microwave IC',
+    subCategory: 'Bluetooth Audio SoC',
+    formFactor: 'standard_ic' as const,
+    mountType: 'SMT' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '16.2K',
+    sizeBytes: 16588,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW - 1 * DAY_MS).toISOString().split('T')[0],
+    conversionTimestamp: NOW - 1 * DAY_MS,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: 'JieLi (JL) AC20BP03872-69A2 Bluetooth Audio / MP3 decoder SoC in standard SOP-16 package (9.9×3.9mm body, 1.27mm pitch).',
+    applicationNotes: 'Pairs with 24.000 MHz HC-49SM crystal (Y1) and decoupling capacitors.',
+    datasheetName: 'JL_AC20BP_SOP16.pdf',
+    packageType: 'SOP-16',
+    pins: [
+      { number: 1, name: 'RF_ANT', type: 'bidirectional' as const, side: 'left' as const },
+      { number: 2, name: 'GND', type: 'power' as const, side: 'left' as const },
+      { number: 3, name: 'OSCI', type: 'input' as const, side: 'left' as const },
+      { number: 4, name: 'OSCO', type: 'output' as const, side: 'left' as const },
+      { number: 5, name: 'VDDIO', type: 'power' as const, side: 'left' as const },
+      { number: 6, name: 'DAC_L', type: 'output' as const, side: 'left' as const },
+      { number: 7, name: 'DAC_R', type: 'output' as const, side: 'left' as const },
+      { number: 8, name: 'AGND', type: 'power' as const, side: 'left' as const },
+      { number: 9, name: 'VCOM', type: 'passive' as const, side: 'right' as const },
+      { number: 10, name: 'PA_MUTE', type: 'output' as const, side: 'right' as const },
+      { number: 11, name: 'ADKEY', type: 'input' as const, side: 'right' as const },
+      { number: 12, name: 'UART_TX', type: 'output' as const, side: 'right' as const },
+      { number: 13, name: 'UART_RX', type: 'input' as const, side: 'right' as const },
+      { number: 14, name: 'USB_DP', type: 'bidirectional' as const, side: 'right' as const },
+      { number: 15, name: 'USB_DM', type: 'bidirectional' as const, side: 'right' as const },
+      { number: 16, name: 'VBAT_5V', type: 'power' as const, side: 'right' as const },
+    ],
+    pads: [],
+    ercVerified: true,
+  },
+  // =========================================================================
+  // ATMEGA (AVR) & PIC BGA MICROCONTROLLERS (CBGA / VFBGA / BGA)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_atmega64m1_cbga', name: 'ATmega64M1', pkg: 'CBGA-121-9X9', pins: 121, cat: 'Microcontrollers (AVR)', desc: '8-bit AVR microcontroller with CAN/LIN, 9×9mm CBGA-121 (11×11 grid, 0.75mm pitch, 0.35mm ball).' },
+      { id: 'comp_atmega1280_cbga', name: 'ATmega1280', pkg: 'CBGA-100-15X15', pins: 100, cat: 'Microcontrollers (AVR)', desc: '8-bit AVR microcontroller (128KB Flash), 15×15mm CBGA-100 (10×10 grid, 1.0mm pitch; alternate 100C1 is 9×9mm 0.8mm).' },
+      { id: 'comp_atmega2560_cbga', name: 'ATmega2560', pkg: 'CBGA-100-15X15', pins: 100, cat: 'Microcontrollers (AVR)', desc: '8-bit AVR microcontroller (256KB Flash), 15×15mm CBGA-100 (10×10 grid, 1.0mm pitch; alternate 100C1 is 9×9mm 0.8mm).' },
+      { id: 'comp_atmega32u4_vfbga', name: 'ATmega32U4', pkg: 'VFBGA-43-6X6', pins: 43, cat: 'Microcontrollers (AVR)', desc: '8-bit AVR USB microcontroller (32KB Flash), 6×6mm VFBGA-43 (depopulated 7×7 grid, 0.8mm pitch, 0.35mm ball).' },
+      { id: 'comp_at90usb1287_cbga', name: 'AT90USB1287', pkg: 'CBGA-64-9X9', pins: 64, cat: 'Microcontrollers (AVR)', desc: '8-bit AVR USB OTG microcontroller (128KB Flash), 9×9mm CBGA-64 (8×8 grid, 1.0mm pitch, 0.45mm ball).' },
+      { id: 'comp_pic32mz2048_bga', name: 'PIC32MZ2048EFG100', pkg: 'BGA-100-10X10', pins: 100, cat: 'Microcontrollers (PIC)', desc: '32-bit MIPS PIC32MZ MCU (2MB Flash, 200MHz), 10×10mm BGA-100 (10×10 grid, 0.8mm pitch, 0.40mm ball).' },
+      { id: 'comp_pic32mz1024_bga', name: 'PIC32MZ1024EFG100', pkg: 'BGA-100-10X10', pins: 100, cat: 'Microcontrollers (PIC)', desc: '32-bit MIPS PIC32MZ MCU (1MB Flash, 200MHz), 10×10mm BGA-100 (10×10 grid, 0.8mm pitch, 0.40mm ball).' },
+      { id: 'comp_pic18f87j11_bga', name: 'PIC18F87J11', pkg: 'BGA-100-10X10', pins: 100, cat: 'Microcontrollers (PIC)', desc: '8-bit PIC18F high-density MCU (128KB Flash), 10×10mm BGA-100 (10×10 grid, 0.8mm pitch, 0.40mm ball).' },
+      { id: 'comp_pic24fj256_bga', name: 'PIC24FJ256GB110', pkg: 'BGA-121-10X10', pins: 121, cat: 'Microcontrollers (PIC)', desc: '16-bit PIC24FJ USB OTG MCU (256KB Flash), 10×10mm BGA-121 (11×11 grid, 0.8mm pitch, 0.40mm ball).' },
+      { id: 'comp_dspic33ep512_bga', name: 'dsPIC33EP512MU810', pkg: 'BGA-121-10X10', pins: 121, cat: 'Microcontrollers (PIC)', desc: '16-bit dsPIC33EP Digital Signal Controller (512KB Flash, 70 MIPS), 10×10mm TFBGA-121 (11×11 grid, 0.8mm pitch).' },
+    ] as const
+  ).map(m => ({
+    id: m.id,
+    name: m.name,
+    folderName: m.name,
+    fileName: `${m.name}.csf`,
+    origin: 'CompShare MCU Library',
+    manufacturer: 'Microchip / Atmel',
+    category: 'Integrated Circuits (ICs)',
+    subCategory: m.cat,
+    formFactor: 'standard_ic' as const,
+    mountType: 'BGA' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '28.4K',
+    sizeBytes: 29081,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW - 1 * DAY_MS).toISOString().split('T')[0],
+    conversionTimestamp: NOW - 1 * DAY_MS,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: m.desc,
+    applicationNotes: 'NSMD land pattern recommended; fan out with microvias or dog-bone vias on 4+ layer stackup.',
+    datasheetName: `${m.name}_${m.pkg}.pdf`,
+    packageType: m.pkg,
+    pins: Array.from({ length: m.pins }, (_, i) => ({
+      number: i + 1,
+      name: i === 0 ? 'VDD' : i === 1 ? 'GND' : `IO${i - 1}`,
+      type: i < 2 ? ('power' as const) : ('bidirectional' as const),
+      side: i < Math.ceil(m.pins / 2) ? ('left' as const) : ('right' as const),
+    })),
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // USB FEMALE PCB RECEPTACLES (Mini-B, Micro-B, Type-C, Type-A THT & SMT)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_usb_mini_b_5p', name: 'USB_Mini_B_5P_SMD', pkg: 'USB-MINI-B-5P', mount: 'SMD' as const, pins: 5, cat: 'USB Connectors', desc: 'Female PCB Mini-USB Type-B 5-pin SMD receptacle (0.80mm pitch) with 4 shell anchor tabs.' },
+      { id: 'comp_usb_micro_b_5p', name: 'USB_Micro_B_5P_SMD', pkg: 'USB-MICRO-B-5P', mount: 'SMD' as const, pins: 5, cat: 'USB Connectors', desc: 'Female PCB Micro-USB Type-B 5-pin SMD receptacle (0.65mm pitch) with 4 shield anchor pads.' },
+      { id: 'comp_usb_micro_b_10p', name: 'USB_Micro_B_10P_USB3_SMD', pkg: 'USB-MICRO-B-10P', mount: 'SMD' as const, pins: 10, cat: 'USB Connectors', desc: 'Female PCB USB 3.0 Micro-B 10-pin SMD receptacle (0.65mm pitch) with 4 shield anchor pads.' },
+      { id: 'comp_usb_c_24p', name: 'USB_Type_C_24P_Full', pkg: 'USB-C-24P', mount: 'SMD' as const, pins: 24, cat: 'USB Connectors', desc: 'Full-featured 24-pin USB Type-C female receptacle (0.50mm pitch dual-row SMD + 4 THT shell legs).' },
+      { id: 'comp_usb_c_16p', name: 'USB_Type_C_16P_USB2_PD', pkg: 'USB-C-16P', mount: 'SMD' as const, pins: 16, cat: 'USB Connectors', desc: '16-pin USB Type-C female receptacle for USB 2.0 + PD charging (0.50mm pitch SMD + 4 THT shell legs).' },
+      { id: 'comp_usb_c_6p', name: 'USB_Type_C_6P_Power', pkg: 'USB-C-6P', mount: 'SMD' as const, pins: 6, cat: 'USB Connectors', desc: '6-pin power-only USB Type-C female receptacle (VBUS/GND/CC1/CC2 SMD + 4 THT shell legs).' },
+      { id: 'comp_usb_a_horiz_tht', name: 'USB_Type_A_Horiz_THT', pkg: 'USB-A-HORIZ-THT', mount: 'Through-Hole' as const, pins: 4, cat: 'USB Connectors', desc: 'Horizontal (sleeping) right-angle USB Type-A female THT receptacle (2.5/2.0/2.5mm pitch + 2 shell tabs).' },
+      { id: 'comp_usb_a_horiz_smt', name: 'USB_Type_A_Horiz_SMT', pkg: 'USB-A-HORIZ-SMT', mount: 'SMD' as const, pins: 4, cat: 'USB Connectors', desc: 'Horizontal (sleeping) right-angle USB Type-A female SMT receptacle with 4 shield anchor pads.' },
+      { id: 'comp_usb_a_vert_tht', name: 'USB_Type_A_Vert_THT', pkg: 'USB-A-VERT-THT', mount: 'Through-Hole' as const, pins: 4, cat: 'USB Connectors', desc: 'Vertical (stand-up) top-entry USB Type-A female THT receptacle (2.5/2.0/2.5mm pitch + 2 shell tabs).' },
+      { id: 'comp_usb_a_vert_smt', name: 'USB_Type_A_Vert_SMT', pkg: 'USB-A-VERT-SMT', mount: 'SMD' as const, pins: 4, cat: 'USB Connectors', desc: 'Vertical (stand-up) top-entry USB Type-A female SMT receptacle with side shield anchor pads.' },
+      { id: 'comp_usb_a_side_tht', name: 'USB_Type_A_Side_THT', pkg: 'USB-A-SIDE-THT', mount: 'Through-Hole' as const, pins: 4, cat: 'USB Connectors', desc: 'Side-entry (side sleeper) USB Type-A female THT receptacle with vertical-edge pin stack.' },
+      { id: 'comp_usb_a_side_smt', name: 'USB_Type_A_Side_SMT', pkg: 'USB-A-SIDE-SMT', mount: 'SMD' as const, pins: 4, cat: 'USB Connectors', desc: 'Side-entry (side sleeper) USB Type-A female SMT receptacle with side shield anchor pads.' },
+    ]
+  ).map(u => ({
+    id: u.id,
+    name: u.name,
+    folderName: `${u.name}_Lib`,
+    fileName: `${u.name}.csf`,
+    origin: 'CompShare Standard Connectors Library',
+    manufacturer: 'Generic / Molex / GCT',
+    category: 'Connectors',
+    subCategory: u.cat,
+    formFactor: 'standard_ic' as const,
+    mountType: u.mount === 'SMD' ? ('SMT' as const) : ('Through-Hole' as const),
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '16.2K',
+    sizeBytes: 16588,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW).toISOString().split('T')[0],
+    conversionTimestamp: NOW,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: u.desc,
+    applicationNotes: 'Tie stainless steel shell shield anchor pads to chassis/earth GND or via RC ESD network.',
+    datasheetName: `${u.name}.pdf`,
+    packageType: u.pkg,
+    pins: Array.from({ length: u.pins }, (_, i) => ({
+      number: i + 1,
+      name:
+        u.pins === 4
+          ? ['VBUS', 'D-', 'D+', 'GND'][i]
+          : u.pins === 5
+          ? ['VBUS', 'D-', 'D+', 'ID', 'GND'][i]
+          : u.pins === 6
+          ? ['GND', 'VBUS', 'CC1', 'CC2', 'VBUS', 'GND'][i]
+          : `P${i + 1}`,
+      type: i === 0 ? ('power' as const) : ('bidirectional' as const),
+      side: 'left' as const,
+    })),
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // VERTICAL EE-CORE SMPS / EMI PCB TRANSFORMERS (EE13 -> EE40)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_xfmr_ee13', name: 'EE13_Vertical_SMPS_XFMR', pkg: 'EE13-10P', pins: 10, desc: 'EE13 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (5+5 pins, 2.5mm pitch, 11.4mm row span).' },
+      { id: 'comp_xfmr_ee16', name: 'EE16_Vertical_SMPS_XFMR', pkg: 'EE16-10P', pins: 10, desc: 'EE16 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (5+5 pins, 3.0mm pitch, 10.2mm row span).' },
+      { id: 'comp_xfmr_ee19', name: 'EE19_Vertical_SMPS_XFMR', pkg: 'EE19-10P', pins: 10, desc: 'EE19 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (5+5 pins, 4.0mm pitch, 11.2mm row span).' },
+      { id: 'comp_xfmr_ee25', name: 'EE25_Vertical_SMPS_XFMR', pkg: 'EE25-10P', pins: 10, desc: 'EE25 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (5+5 pins, 5.0mm pitch, 14.0mm row span).' },
+      { id: 'comp_xfmr_ee30', name: 'EE30_Vertical_SMPS_XFMR', pkg: 'EE30-10P', pins: 10, desc: 'EE30 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (5+5 pins, 5.0mm pitch, 17.5mm row span).' },
+      { id: 'comp_xfmr_ee40', name: 'EE40_Vertical_SMPS_XFMR', pkg: 'EE40-12P', pins: 12, desc: 'EE40 vertical ferrite SMPS/EMI PCB transformer with yellow Mylar tape (6+6 pins, 5.0mm pitch, 22.5mm row span).' },
+    ]
+  ).map(xf => ({
+    id: xf.id,
+    name: xf.name,
+    folderName: `${xf.name}_Lib`,
+    fileName: `${xf.name}.csf`,
+    origin: 'CompShare Magnetics Library',
+    manufacturer: 'TDK / Wurth / Generic',
+    category: 'Inductors & Magnetics',
+    subCategory: 'SMPS / EMI Transformers',
+    formFactor: 'standard_ic' as const,
+    mountType: 'Through-Hole' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '14.5K',
+    sizeBytes: 14848,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW).toISOString().split('T')[0],
+    conversionTimestamp: NOW,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: xf.desc,
+    applicationNotes: 'Keep primary and secondary creepage/clearance slot on PCB beneath transformer bobbin when used across mains isolation.',
+    datasheetName: `${xf.name}.pdf`,
+    packageType: xf.pkg,
+    pins: Array.from({ length: xf.pins }, (_, i) => ({
+      number: i + 1,
+      name: i < xf.pins / 2 ? `PRI_${i + 1}` : `SEC_${i + 1 - xf.pins / 2}`,
+      type: 'passive' as const,
+      side: i < xf.pins / 2 ? ('left' as const) : ('right' as const),
+    })),
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // VERTICAL UU / UF COMMON-MODE CHOKES (UU9.8 -> UU21)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_cmc_uu98', name: 'UU9.8_Common_Mode_Choke', pkg: 'UU9.8-4P', desc: 'UU9.8 (UF9.8) vertical dual-coil ferrite common-mode choke with steel spring clip (4 pins, 7.0×8.0mm pitch).' },
+      { id: 'comp_cmc_uu105', name: 'UU10.5_Common_Mode_Choke', pkg: 'UU10.5-4P', desc: 'UU10.5 (UF10.5) vertical dual-coil ferrite common-mode choke with steel spring clip (4 pins, 10.0×13.0mm pitch).' },
+      { id: 'comp_cmc_uu16', name: 'UU16_Common_Mode_Choke', pkg: 'UU16-4P', desc: 'UU16 vertical dual-coil ferrite common-mode choke with steel spring clip (4 pins, 10.0×13.0mm pitch).' },
+      { id: 'comp_cmc_uu21', name: 'UU21_Common_Mode_Choke', pkg: 'UU21-4P', desc: 'UU21 vertical dual-coil ferrite common-mode choke with steel spring clip (4 pins, 13.0×16.0mm pitch).' },
+    ]
+  ).map(uu => ({
+    id: uu.id,
+    name: uu.name,
+    folderName: `${uu.name}_Lib`,
+    fileName: `${uu.name}.csf`,
+    origin: 'CompShare Magnetics Library',
+    manufacturer: 'TDK / Epcos / Generic',
+    category: 'Inductors & Magnetics',
+    subCategory: 'Common-Mode Chokes',
+    formFactor: 'standard_ic' as const,
+    mountType: 'Through-Hole' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '11.2K',
+    sizeBytes: 11468,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW).toISOString().split('T')[0],
+    conversionTimestamp: NOW,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: uu.desc,
+    applicationNotes: 'Place directly after AC mains fuse/MOV and X-capacitor for conducted EMI common-mode suppression.',
+    datasheetName: `${uu.name}.pdf`,
+    packageType: uu.pkg,
+    pins: [
+      { number: 1, name: 'L1_IN', type: 'passive' as const, side: 'left' as const },
+      { number: 2, name: 'L2_IN', type: 'passive' as const, side: 'left' as const },
+      { number: 3, name: 'L2_OUT', type: 'passive' as const, side: 'right' as const },
+      { number: 4, name: 'L1_OUT', type: 'passive' as const, side: 'right' as const },
+    ],
+    pads: [],
+    ercVerified: true,
+  })),
+  // =========================================================================
+  // VERTICAL MIX-26 IRON POWDER TOROID POWER INDUCTORS (T50-26 .. T130-26)
+  // =========================================================================
+  ...(
+    [
+      { id: 'comp_toroid_t50_26', name: 'TOROID_T50_26_47uH', pkg: 'TOROID-T50-26', desc: 'T50-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø12.7mm OD, 47µH, copper enameled wire, 6.35mm pitch).' },
+      { id: 'comp_toroid_t68_26', name: 'TOROID_T68_26_100uH', pkg: 'TOROID-T68-26', desc: 'T68-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø17.5mm OD, 100µH, copper enameled wire, 8.89mm pitch).' },
+      { id: 'comp_toroid_t80_26', name: 'TOROID_T80_26_150uH', pkg: 'TOROID-T80-26', desc: 'T80-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø20.2mm OD, 150µH, copper enameled wire, 10.16mm pitch).' },
+      { id: 'comp_toroid_t94_26', name: 'TOROID_T94_26_220uH', pkg: 'TOROID-T94-26', desc: 'T94-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø23.9mm OD, 220µH, copper enameled wire, 12.7mm pitch).' },
+      { id: 'comp_toroid_t106_26', name: 'TOROID_T106_26_330uH', pkg: 'TOROID-T106-26', desc: 'T106-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø26.92mm OD, 330µH, copper enameled wire, 12.7mm pitch).' },
+      { id: 'comp_toroid_t130_26', name: 'TOROID_T130_26_470uH', pkg: 'TOROID-T130-26', desc: 'T130-26 Mix-26 yellow/white iron powder core vertical toroid power inductor (Ø33.0mm OD, 470µH, copper enameled wire, 17.78mm pitch).' },
+    ]
+  ).map(tor => ({
+    id: tor.id,
+    name: tor.name,
+    folderName: `${tor.name}_Lib`,
+    fileName: `${tor.name}.csf`,
+    origin: 'CompShare Magnetics Library',
+    manufacturer: 'Micrometals / Wurth / Generic',
+    category: 'Inductors & Magnetics',
+    subCategory: 'Toroid Power Inductors',
+    formFactor: 'standard_ic' as const,
+    mountType: 'Through-Hole' as const,
+    sourceSoftware: 'CompShare Format (.csf)' as const,
+    destinationSoftware: 'KiCad' as const,
+    size: '12.4K',
+    sizeBytes: 12697,
+    type: 'Converted' as const,
+    conversionDate: new Date(NOW).toISOString().split('T')[0],
+    conversionTimestamp: NOW,
+    ownerId: 'usr_john_doe',
+    ownerName: 'CompShare Library',
+    description: tor.desc,
+    applicationNotes: 'Vertical-mount output storage choke for buck/boost SMPS, PFC, and high-current DC-DC power supplies.',
+    datasheetName: `${tor.name}.pdf`,
+    packageType: tor.pkg,
+    pins: [
+      { number: 1, name: 'L1', type: 'passive' as const, side: 'left' as const },
+      { number: 2, name: 'L2', type: 'passive' as const, side: 'right' as const },
+    ],
+    pads: [],
+    ercVerified: true,
+  })),
 ];
 
 export const INITIAL_COMPONENTS: ElectronicComponent[] = RAW_INITIAL_COMPONENTS.map(comp => {
@@ -2872,6 +3257,7 @@ export const INITIAL_COMPONENTS: ElectronicComponent[] = RAW_INITIAL_COMPONENTS.
     pkgUpper.startsWith('RES-') ||
     pkgUpper.startsWith('CAP-') ||
     pkgUpper.startsWith('IND-') ||
+    pkgUpper.startsWith('TOROID-') ||
     pkgUpper.startsWith('LED-') ||
     pkgUpper.startsWith('TACT-') ||
     pkgUpper.startsWith('DISP-7SEG') ||
@@ -2882,6 +3268,18 @@ export const INITIAL_COMPONENTS: ElectronicComponent[] = RAW_INITIAL_COMPONENTS.
     pkgUpper.startsWith('POGO-') ||
     pkgUpper.startsWith('FEM-HDR-') ||
     pkgUpper.startsWith('TBLOCK-') ||
+    pkgUpper.startsWith('MOV-') ||
+    pkgUpper.startsWith('POT-') ||
+    pkgUpper.startsWith('XTAL-') ||
+    pkgUpper.startsWith('USB-') ||
+    pkgUpper.startsWith('SIL-') ||
+    pkgUpper.startsWith('EE') ||
+    pkgUpper.startsWith('UU') ||
+    pkgUpper.startsWith('UF') ||
+    pkgUpper.startsWith('CBGA-') ||
+    pkgUpper.startsWith('VFBGA-') ||
+    pkgUpper.startsWith('BGA-') ||
+    pkgUpper === 'SOP-16' ||
     pkgUpper.startsWith('SOD-') ||
     pkgUpper === 'SMA' ||
     pkgUpper === 'SMB' ||

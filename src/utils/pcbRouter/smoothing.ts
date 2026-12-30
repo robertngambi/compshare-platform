@@ -120,6 +120,50 @@ function mergeCollinearPoints(points: Point2D[]): Point2D[] {
 }
 
 /**
+ * Order a polyline into clean H/V/45° segments so ghost traces look deliberate and CAD-orderly.
+ */
+function snapSegmentsToOrderedAngles(points: Point2D[], style: TraceCornerStyle): Point2D[] {
+  if (points.length <= 1) return points;
+  const out: Point2D[] = [points[0]];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = out[out.length - 1];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const adx = Math.abs(dx);
+    const ady = Math.abs(dy);
+    if (adx < 0.04 && ady < 0.04) continue;
+    // Already axis-aligned
+    if (adx < 0.06 || ady < 0.06) {
+      out.push(b);
+      continue;
+    }
+    if (style === 'ortho90' || style === 'curved') {
+      const knee =
+        adx >= ady
+          ? { x: Number(b.x.toFixed(3)), y: Number(a.y.toFixed(3)) }
+          : { x: Number(a.x.toFixed(3)), y: Number(b.y.toFixed(3)) };
+      out.push(knee, b);
+    } else {
+      // Miter 45: already 45° diagonal?
+      if (Math.abs(adx - ady) < 0.06) {
+        out.push(b);
+      } else {
+        const d = Math.min(adx, ady);
+        const sx = dx >= 0 ? 1 : -1;
+        const sy = dy >= 0 ? 1 : -1;
+        const knee =
+          adx > ady
+            ? { x: Number((a.x + sx * (adx - d)).toFixed(3)), y: Number(a.y.toFixed(3)) }
+            : { x: Number(a.x.toFixed(3)), y: Number((a.y + sy * (ady - d)).toFixed(3)) };
+        out.push(knee, b);
+      }
+    }
+  }
+  return mergeCollinearPoints(dedupeClosePoints(out, 0.02));
+}
+
+/**
  * Chamfers or smooths multi-vertex polylines cleanly according to cornerStyle.
  */
 export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Point2D[] {
@@ -133,31 +177,59 @@ export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Po
     return buildSegmentTransition(cleanIn[0], cleanIn[1], style);
   }
 
+  // Order multi-segment paths cleanly along horizontal/vertical/45° headings
+  const ordered = snapSegmentsToOrderedAngles(cleanIn, style);
   if (style === 'ortho90') {
-    const orthoPts: Point2D[] = [cleanIn[0]];
-    for (let i = 0; i < cleanIn.length - 1; i++) {
-      const a = orthoPts[orthoPts.length - 1];
-      const b = cleanIn[i + 1];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      if (Math.abs(dx) >= 0.05 && Math.abs(dy) >= 0.05) {
-        const knee =
-          Math.abs(dx) >= Math.abs(dy)
-            ? { x: Number(b.x.toFixed(3)), y: Number(a.y.toFixed(3)) }
-            : { x: Number(a.x.toFixed(3)), y: Number(b.y.toFixed(3)) };
-        orthoPts.push(knee);
-      }
-      orthoPts.push(b);
-    }
-    return mergeCollinearPoints(dedupeClosePoints(orthoPts, 0.02));
+    return ordered;
   }
 
-  const normalized = mergeCollinearPoints(cleanIn);
-  const out: Point2D[] = [normalized[0]];
-  for (let i = 1; i < normalized.length - 1; i++) {
+  if (style === 'miter45') {
+    const out: Point2D[] = [ordered[0]];
+    for (let i = 1; i < ordered.length - 1; i++) {
+      const prev = out[out.length - 1];
+      const curr = ordered[i];
+      const next = ordered[i + 1];
+      const v1x = prev.x - curr.x;
+      const v1y = prev.y - curr.y;
+      const v2x = next.x - curr.x;
+      const v2y = next.y - curr.y;
+      const len1 = Math.hypot(v1x, v1y);
+      const len2 = Math.hypot(v2x, v2y);
+      if (len1 < 0.08 || len2 < 0.08) {
+        out.push(curr);
+        continue;
+      }
+      const dot = (v1x * v2x + v1y * v2y) / (len1 * len2);
+      // Only chamfer near-90° bends; keep clean 45° bends sharp and ordered
+      if (dot < -0.975) continue;
+      if (Math.abs(dot) < 0.35) {
+        const chamfer = Math.min(0.6, len1 * 0.4, len2 * 0.4);
+        if (chamfer >= 0.08) {
+          out.push(
+            {
+              x: Number((curr.x + (v1x / len1) * chamfer).toFixed(3)),
+              y: Number((curr.y + (v1y / len1) * chamfer).toFixed(3)),
+            },
+            {
+              x: Number((curr.x + (v2x / len2) * chamfer).toFixed(3)),
+              y: Number((curr.y + (v2y / len2) * chamfer).toFixed(3)),
+            }
+          );
+          continue;
+        }
+      }
+      out.push(curr);
+    }
+    out.push(ordered[ordered.length - 1]);
+    return mergeCollinearPoints(dedupeClosePoints(out, 0.02));
+  }
+
+  // Curved / circular arched corners
+  const out: Point2D[] = [ordered[0]];
+  for (let i = 1; i < ordered.length - 1; i++) {
     const prev = out[out.length - 1];
-    const curr = normalized[i];
-    const next = normalized[i + 1];
+    const curr = ordered[i];
+    const next = ordered[i + 1];
     const v1x = prev.x - curr.x;
     const v1y = prev.y - curr.y;
     const v2x = next.x - curr.x;
@@ -171,44 +243,35 @@ export function applyCornerStyle(points: Point2D[], style: TraceCornerStyle): Po
     }
 
     const dot = (v1x * v2x + v1y * v2y) / (len1 * len2);
-    // Skip almost-collinear vertices
-    if (dot < -0.975) {
-      continue;
-    }
+    if (dot < -0.975) continue;
 
-    const maxChamfer = style === 'curved' ? 0.95 : 0.65;
-    const chamfer = Math.min(maxChamfer, len1 * 0.4, len2 * 0.4);
-    if (chamfer < 0.06) {
+    const leg = Math.min(1.15, len1 * 0.42, len2 * 0.42);
+    if (leg < 0.08) {
       out.push(curr);
       continue;
     }
 
     const pEnter = {
-      x: Number((curr.x + (v1x / len1) * chamfer).toFixed(3)),
-      y: Number((curr.y + (v1y / len1) * chamfer).toFixed(3)),
+      x: Number((curr.x + (v1x / len1) * leg).toFixed(3)),
+      y: Number((curr.y + (v1y / len1) * leg).toFixed(3)),
     };
     const pExit = {
-      x: Number((curr.x + (v2x / len2) * chamfer).toFixed(3)),
-      y: Number((curr.y + (v2y / len2) * chamfer).toFixed(3)),
+      x: Number((curr.x + (v2x / len2) * leg).toFixed(3)),
+      y: Number((curr.y + (v2y / len2) * leg).toFixed(3)),
     };
 
-    if (style === 'curved') {
-      out.push(pEnter);
-      for (let s = 1; s <= 5; s++) {
-        const t = s / 6;
-        const mt = 1 - t;
-        out.push({
-          x: Number((mt * mt * pEnter.x + 2 * mt * t * curr.x + t * t * pExit.x).toFixed(3)),
-          y: Number((mt * mt * pEnter.y + 2 * mt * t * curr.y + t * t * pExit.y).toFixed(3)),
-        });
-      }
-      out.push(pExit);
-    } else {
-      // Miter 45 chamfer
-      out.push(pEnter, pExit);
+    out.push(pEnter);
+    for (let s = 1; s <= 7; s++) {
+      const t = s / 8;
+      const mt = 1 - t;
+      out.push({
+        x: Number((mt * mt * pEnter.x + 2 * mt * t * curr.x + t * t * pExit.x).toFixed(3)),
+        y: Number((mt * mt * pEnter.y + 2 * mt * t * curr.y + t * t * pExit.y).toFixed(3)),
+      });
     }
+    out.push(pExit);
   }
-  out.push(normalized[normalized.length - 1]);
+  out.push(ordered[ordered.length - 1]);
   return dedupeClosePoints(out, 0.02);
 }
 

@@ -1,5 +1,16 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  inMemoryPersistence,
+  signInWithPopup,
+  UserCredential,
+} from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
@@ -17,7 +28,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { ElectronicComponent, UserProfile } from './types';
+import { ElectronicComponent, PcbCustomPadPreset, PcbProject, UserProfile } from './types';
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const db = (() => {
@@ -34,9 +45,48 @@ export const db = (() => {
     return getFirestore(app, firebaseConfig.firestoreDatabaseId);
   }
 })();
-export const auth = getAuth(app);
+// Avoid eagerly attaching popupRedirectResolver at startup: Firebase proactively
+// opens the hidden cross-origin __/auth/iframe on Safari/mobile/iOS, which throws
+// unhandled auth/network-request-failed errors when third-party frames or slow
+// connections time out. Attach browserPopupRedirectResolver only on explicit popup sign-in.
+export const auth = (() => {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+    });
+  } catch {
+    return getAuth(app);
+  }
+})();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function formatAuthError(err: unknown): string {
+  const code = (err as { code?: string } | null)?.code || '';
+  const msg = err instanceof Error ? err.message : String(err || '');
+  if (code === 'auth/network-request-failed' || msg.includes('auth/network-request-failed')) {
+    return 'Unable to reach Firebase authentication servers. Check your internet connection or disable strict tracking/ad blockers for this site, then try again.';
+  }
+  if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+    return 'Google sign-in window was closed.';
+  }
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'Sign-in pop-up was blocked by your browser. Allow pop-ups for this site and try again.';
+  }
+  if (code === 'auth/cancelled-popup-request' || msg.includes('cancelled-popup-request')) {
+    return 'Sign-in request was cancelled. Please try again.';
+  }
+  return msg.replace(/^Firebase:\s*/i, '') || 'Authentication failed.';
+}
+
+export async function signInWithGooglePopup(): Promise<UserCredential> {
+  return signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -460,6 +510,494 @@ export function subscribeSharedComponents(
       if (isTransientOfflineError(error)) {
         return;
       }
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+const slotSyncQueue = new Map<string, Promise<void>>();
+
+export async function syncSharedSlotToCloud(preset: PcbCustomPadPreset): Promise<void> {
+  if (preset.baseKind !== 'tht_slot' || preset.shape !== 'slot') return;
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const safeId = toFirestoreSafeId(preset.id);
+  return enqueueByKey(slotSyncQueue, safeId, async () => {
+    const activeUser = auth.currentUser;
+    if (!activeUser || !activeUser.emailVerified) return;
+    const path = `shared_slots/${safeId}`;
+    const docRef = doc(db, 'shared_slots', safeId);
+
+    let existed = false;
+    let existingOwnerId: string | undefined;
+    try {
+      const snap = await getDoc(docRef);
+      existed = snap.exists();
+      if (existed) {
+        const d = snap.data() || {};
+        existingOwnerId = typeof d.ownerId === 'string' ? d.ownerId : undefined;
+        if (
+          existingOwnerId !== activeUser.uid &&
+          activeUser.email !== 'robertngambi303@gmail.com'
+        ) {
+          return;
+        }
+      }
+    } catch (err) {
+      if (isTransientOfflineError(err)) return;
+      existed = false;
+    }
+
+    const safeLength = Math.max(0.2, Math.min(100, Number(preset.lengthMm) || 2.8));
+    const safeBreadth = Math.max(0.2, Math.min(100, Number(preset.breadthMm) || 1.5));
+    const safeOuterR = Math.max(0.1, Math.min(50, Number(preset.outerRadiusMm ?? safeBreadth / 2) || 0.75));
+    const safeDrillR = Math.max(0.05, Math.min(45, Number(preset.drillRadiusMm ?? 0.4) || 0.4));
+    const safeName = String(preset.name || 'Custom Slot').trim().slice(0, 120) || 'Custom Slot';
+    const ownerName = String(activeUser.displayName || 'CompShare Engineer').trim().slice(0, 120);
+    const mutableFields: Record<string, unknown> = {
+      name: safeName,
+      lengthMm: safeLength,
+      breadthMm: safeBreadth,
+      outerRadiusMm: safeOuterR,
+      drillRadiusMm: safeDrillR,
+      addStitches: Boolean(preset.addStitches),
+      ownerName,
+      updatedAt: serverTimestamp(),
+    };
+    if (preset.addStitches && preset.stitchCount) {
+      mutableFields.stitchCount = Math.max(1, Math.min(64, Math.round(preset.stitchCount)));
+    }
+
+    try {
+      if (!existed) {
+        await setDoc(docRef, {
+          id: safeId,
+          baseKind: 'tht_slot',
+          mountType: 'tht',
+          shape: 'slot',
+          ownerId: activeUser.uid,
+          visibility: 'public',
+          createdAt: serverTimestamp(),
+          ...mutableFields,
+        });
+      } else {
+        await updateDoc(docRef, mutableFields);
+      }
+    } catch (error) {
+      if (isTransientOfflineError(error)) return;
+      handleFirestoreError(error, existed ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  });
+}
+
+export async function deleteSharedSlotFromCloud(slotId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+  const safeId = toFirestoreSafeId(slotId);
+  const path = `shared_slots/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'shared_slots', safeId));
+  } catch (error) {
+    if (isTransientOfflineError(error)) return;
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSharedSlots(
+  onSlots: (slots: PcbCustomPadPreset[]) => void
+): () => void {
+  const path = 'shared_slots';
+  const q = query(
+    collection(db, path),
+    where('visibility', '==', 'public'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    snapshot => {
+      const list: PcbCustomPadPreset[] = [];
+      snapshot.forEach(docSnap => {
+        const d = docSnap.data() as Record<string, unknown>;
+        if (!d || typeof d.name !== 'string') return;
+        list.push({
+          id: String(d.id || docSnap.id),
+          baseKind: 'tht_slot',
+          name: d.name,
+          mountType: 'tht',
+          shape: 'slot',
+          lengthMm: Number(d.lengthMm) || 2.8,
+          breadthMm: Number(d.breadthMm) || 1.5,
+          outerRadiusMm: typeof d.outerRadiusMm === 'number' ? d.outerRadiusMm : undefined,
+          drillRadiusMm: Number(d.drillRadiusMm) || 0.4,
+          addStitches: Boolean(d.addStitches),
+          stitchCount: typeof d.stitchCount === 'number' ? d.stitchCount : undefined,
+        });
+      });
+      onSlots(list);
+    },
+    error => {
+      if (isTransientOfflineError(error)) return;
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+const pcbProjectSyncQueue = new Map<string, Promise<unknown>>();
+const knownCloudPcbProjectIds = new Set<string>();
+
+function sanitizePcbValueForFirestore(val: unknown): unknown {
+  if (val === null || val === undefined) return undefined;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : 0;
+  }
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    if (val.startsWith('data:') && val.length > 2000) return undefined;
+    return val.length > 16000 ? val.slice(0, 16000) : val;
+  }
+  if (Array.isArray(val)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < val.length; i += 1) {
+      const cleaned = sanitizePcbValueForFirestore(val[i]);
+      if (cleaned !== undefined) out.push(cleaned);
+    }
+    return out;
+  }
+  if (isPlainObject(val)) {
+    const out: Record<string, unknown> = {};
+    Object.entries(val).forEach(([k, v]) => {
+      if (v === undefined) return;
+      const cleaned = sanitizePcbValueForFirestore(v);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
+      }
+    });
+    return out;
+  }
+  return undefined;
+}
+
+function sanitizeMapList(arr: unknown, maxLen: number): Record<string, unknown>[] {
+  if (!Array.isArray(arr)) return [];
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < arr.length && out.length < maxLen; i += 1) {
+    const cleaned = sanitizePcbValueForFirestore(arr[i]);
+    if (cleaned && isPlainObject(cleaned)) {
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function buildPcbProjectPayload(
+  project: PcbProject,
+  ownerUid: string,
+  includeCreateFields: boolean
+): { payload: Record<string, unknown>; estimatedBytes: number; safeId: string } {
+  const safeId = toFirestoreSafeId(project.id);
+  const safeName = String(project.name || 'Untitled PCB').trim().slice(0, 160) || 'Untitled PCB';
+  const safeDescription = String(project.description || '').slice(0, 2000);
+  const rawSetup = sanitizePcbValueForFirestore(project.setup);
+  const safeSetup = isPlainObject(rawSetup) ? rawSetup : {};
+  const nowMs = Date.now();
+  const updatedAtMs = Number.isFinite(Number(project.updatedAt)) && Number(project.updatedAt) > 0
+    ? Math.round(Number(project.updatedAt))
+    : nowMs;
+  const createdAtMs = Number.isFinite(Number(project.createdAt)) && Number(project.createdAt) > 0
+    ? Math.round(Number(project.createdAt))
+    : updatedAtMs;
+
+  const dataOnly: Record<string, unknown> = {
+    name: safeName,
+    description: safeDescription,
+    setup: safeSetup,
+    components: sanitizeMapList(project.components, 500),
+    wires: sanitizeMapList(project.wires, 1500),
+    powerPorts: sanitizeMapList(project.powerPorts, 500),
+    traces: sanitizeMapList(project.traces, 2000),
+    vias: sanitizeMapList(project.vias, 2000),
+    zones: sanitizeMapList(project.zones, 200),
+    customPads: sanitizeMapList(project.customPads, 1000),
+    graphics: sanitizeMapList(project.graphics, 1000),
+    updatedAtMs,
+  };
+
+  if (typeof project.version === 'string' && project.version) {
+    dataOnly.version = project.version.slice(0, 40);
+  }
+  if (typeof project.company === 'string' && project.company) {
+    dataOnly.company = project.company.slice(0, 160);
+  }
+  if (
+    project.schematicPageSize === 'A4' ||
+    project.schematicPageSize === 'A3' ||
+    project.schematicPageSize === 'A2' ||
+    project.schematicPageSize === 'A1'
+  ) {
+    dataOnly.schematicPageSize = project.schematicPageSize;
+  }
+  if (typeof project.activeSchematicPageId === 'string' && project.activeSchematicPageId) {
+    dataOnly.activeSchematicPageId = project.activeSchematicPageId.slice(0, 128);
+  }
+  if (Array.isArray(project.schematicPages) && project.schematicPages.length > 0) {
+    dataOnly.schematicPages = sanitizeMapList(project.schematicPages, 32);
+  }
+  if (typeof project.activePcbBoardId === 'string' && project.activePcbBoardId) {
+    dataOnly.activePcbBoardId = project.activePcbBoardId.slice(0, 128);
+  }
+  if (Array.isArray(project.pcbBoards) && project.pcbBoards.length > 0) {
+    dataOnly.pcbBoards = sanitizeMapList(project.pcbBoards, 16);
+  }
+  if (Array.isArray(project.customPadPresets) && project.customPadPresets.length > 0) {
+    dataOnly.customPadPresets = sanitizeMapList(project.customPadPresets, 200);
+  }
+
+  if (includeCreateFields) {
+    dataOnly.id = safeId;
+    dataOnly.ownerId = ownerUid;
+    dataOnly.createdAtMs = createdAtMs;
+  }
+
+  let estimatedBytes = 0;
+  try {
+    estimatedBytes = JSON.stringify(dataOnly).length;
+  } catch {
+    estimatedBytes = 0;
+  }
+
+  const payload: Record<string, unknown> = {
+    ...dataOnly,
+    updatedAt: serverTimestamp(),
+  };
+  if (includeCreateFields) {
+    payload.createdAt = serverTimestamp();
+  }
+
+  return { payload, estimatedBytes, safeId };
+}
+
+function docDataToPcbProject(docId: string, d: Record<string, unknown>): PcbProject | null {
+  if (!d || typeof d.name !== 'string') return null;
+  const updatedAtMs =
+    typeof d.updatedAtMs === 'number' && Number.isFinite(d.updatedAtMs)
+      ? d.updatedAtMs
+      : Date.now();
+  const createdAtMs =
+    typeof d.createdAtMs === 'number' && Number.isFinite(d.createdAtMs)
+      ? d.createdAtMs
+      : updatedAtMs;
+
+  return {
+    id: String(d.id || docId),
+    name: d.name,
+    description: typeof d.description === 'string' ? d.description : '',
+    version: typeof d.version === 'string' ? d.version : undefined,
+    company: typeof d.company === 'string' ? d.company : undefined,
+    schematicPageSize: d.schematicPageSize as PcbProject['schematicPageSize'],
+    activeSchematicPageId:
+      typeof d.activeSchematicPageId === 'string' ? d.activeSchematicPageId : undefined,
+    schematicPages: Array.isArray(d.schematicPages)
+      ? (d.schematicPages as PcbProject['schematicPages'])
+      : undefined,
+    activePcbBoardId:
+      typeof d.activePcbBoardId === 'string' ? d.activePcbBoardId : undefined,
+    pcbBoards: Array.isArray(d.pcbBoards)
+      ? (d.pcbBoards as PcbProject['pcbBoards'])
+      : undefined,
+    createdAt: createdAtMs,
+    updatedAt: updatedAtMs,
+    setup: (d.setup && isPlainObject(d.setup) ? d.setup : {}) as unknown as PcbProject['setup'],
+    components: Array.isArray(d.components) ? (d.components as PcbProject['components']) : [],
+    wires: Array.isArray(d.wires) ? (d.wires as PcbProject['wires']) : [],
+    powerPorts: Array.isArray(d.powerPorts) ? (d.powerPorts as PcbProject['powerPorts']) : [],
+    traces: Array.isArray(d.traces) ? (d.traces as PcbProject['traces']) : [],
+    vias: Array.isArray(d.vias) ? (d.vias as PcbProject['vias']) : [],
+    zones: Array.isArray(d.zones) ? (d.zones as PcbProject['zones']) : [],
+    customPads: Array.isArray(d.customPads) ? (d.customPads as PcbProject['customPads']) : [],
+    customPadPresets: Array.isArray(d.customPadPresets)
+      ? (d.customPadPresets as PcbProject['customPadPresets'])
+      : undefined,
+    graphics: Array.isArray(d.graphics) ? (d.graphics as PcbProject['graphics']) : [],
+  };
+}
+
+export interface CloudPcbSaveResult {
+  saved: boolean;
+  id: string;
+  reason?: 'unauthenticated' | 'offline' | 'too_large' | 'error';
+  error?: string;
+}
+
+export async function savePcbProjectToCloud(project: PcbProject): Promise<CloudPcbSaveResult> {
+  const user = auth.currentUser;
+  const safeId = toFirestoreSafeId(project.id);
+  if (!user || !user.emailVerified) {
+    return { saved: false, id: safeId, reason: 'unauthenticated' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { saved: false, id: safeId, reason: 'offline' };
+  }
+
+  const queueKey = `${user.uid}:${safeId}`;
+  const prev = pcbProjectSyncQueue.get(queueKey) || Promise.resolve();
+
+  let result: CloudPcbSaveResult = { saved: false, id: safeId, reason: 'error' };
+  const task = prev.catch(() => undefined).then(async () => {
+    const activeUser = auth.currentUser;
+    if (!activeUser || !activeUser.emailVerified) {
+      result = { saved: false, id: safeId, reason: 'unauthenticated' };
+      return;
+    }
+
+    const cacheKey = `${activeUser.uid}:${safeId}`;
+    const path = `users/${activeUser.uid}/pcb_projects/${safeId}`;
+    const docRef = doc(db, 'users', activeUser.uid, 'pcb_projects', safeId);
+
+    // Pre-flight size check against Firestore 1 MB document limit
+    const preflight = buildPcbProjectPayload(project, activeUser.uid, true);
+    if (preflight.estimatedBytes > 900_000) {
+      result = {
+        saved: false,
+        id: safeId,
+        reason: 'too_large',
+        error: 'Project exceeds single cloud document size limit (900 KB).',
+      };
+      return;
+    }
+
+    let existed = knownCloudPcbProjectIds.has(cacheKey);
+    let hasValidBase = true;
+    if (!existed) {
+      try {
+        const snap = await getDoc(docRef);
+        existed = snap.exists();
+        if (existed) {
+          const d = snap.data() || {};
+          hasValidBase = Boolean(
+            d.id === safeId && d.ownerId === activeUser.uid && d.createdAt && typeof d.createdAtMs === 'number'
+          );
+          if (hasValidBase) {
+            knownCloudPcbProjectIds.add(cacheKey);
+          }
+        }
+      } catch (err) {
+        if (isTransientOfflineError(err)) {
+          result = { saved: false, id: safeId, reason: 'offline' };
+          return;
+        }
+        existed = false;
+      }
+    }
+
+    try {
+      if (!existed) {
+        await setDoc(docRef, preflight.payload);
+        knownCloudPcbProjectIds.add(cacheKey);
+        result = { saved: true, id: safeId };
+      } else if (!hasValidBase) {
+        await deleteDoc(docRef);
+        await setDoc(docRef, preflight.payload);
+        knownCloudPcbProjectIds.add(cacheKey);
+        result = { saved: true, id: safeId };
+      } else {
+        const updateBuilt = buildPcbProjectPayload(project, activeUser.uid, false);
+        try {
+          await updateDoc(docRef, updateBuilt.payload);
+          result = { saved: true, id: safeId };
+        } catch (updateErr) {
+          const errCode = (updateErr as { code?: string } | null)?.code;
+          if (errCode === 'not-found') {
+            knownCloudPcbProjectIds.delete(cacheKey);
+            await setDoc(docRef, preflight.payload);
+            knownCloudPcbProjectIds.add(cacheKey);
+            result = { saved: true, id: safeId };
+          } else {
+            throw updateErr;
+          }
+        }
+      }
+    } catch (error) {
+      if (isTransientOfflineError(error)) {
+        result = { saved: false, id: safeId, reason: 'offline' };
+        return;
+      }
+      console.error('Failed to save PCB project to Firestore:', path, error);
+      result = {
+        saved: false,
+        id: safeId,
+        reason: 'error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+      handleFirestoreError(error, existed ? OperationType.UPDATE : OperationType.CREATE, path);
+    }
+  });
+
+  const tracked = task.finally(() => {
+    if (pcbProjectSyncQueue.get(queueKey) === tracked) {
+      pcbProjectSyncQueue.delete(queueKey);
+    }
+  });
+  pcbProjectSyncQueue.set(queueKey, tracked);
+  await task.catch(() => undefined);
+  return result;
+}
+
+export async function getPcbProjectFromCloud(projectId: string): Promise<PcbProject | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+  const safeId = toFirestoreSafeId(projectId);
+  const path = `users/${user.uid}/pcb_projects/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', user.uid, 'pcb_projects', safeId));
+    if (!snap.exists()) return null;
+    knownCloudPcbProjectIds.add(`${user.uid}:${safeId}`);
+    return docDataToPcbProject(snap.id, snap.data() as Record<string, unknown>);
+  } catch (error) {
+    if (isTransientOfflineError(error)) return null;
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function deletePcbProjectFromCloud(projectId: string): Promise<boolean> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  const safeId = toFirestoreSafeId(projectId);
+  const path = `users/${user.uid}/pcb_projects/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', user.uid, 'pcb_projects', safeId));
+    knownCloudPcbProjectIds.delete(`${user.uid}:${safeId}`);
+    return true;
+  } catch (error) {
+    if (isTransientOfflineError(error)) return false;
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeUserPcbProjects(
+  uid: string,
+  onProjects: (projects: PcbProject[]) => void
+): () => void {
+  const path = `users/${uid}/pcb_projects`;
+  const q = query(collection(db, 'users', uid, 'pcb_projects'), limit(50));
+  return onSnapshot(
+    q,
+    snapshot => {
+      const list: PcbProject[] = [];
+      snapshot.forEach(docSnap => {
+        knownCloudPcbProjectIds.add(`${uid}:${docSnap.id}`);
+        const parsed = docDataToPcbProject(docSnap.id, docSnap.data() as Record<string, unknown>);
+        if (parsed) {
+          list.push(parsed);
+        }
+      });
+      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      onProjects(list);
+    },
+    error => {
+      if (isTransientOfflineError(error)) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Copy, Check } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, Copy, Check, RefreshCw } from 'lucide-react';
 import { CADSoftware, ElectronicComponent, PinDefinition } from '../types';
 import { CAD_SOFTWARE_LIST } from '../utils/converterEngine';
 import {
@@ -23,6 +23,7 @@ interface WiredSchematicViewerProps {
   topologyId: string;
   voltageRange?: string;
   defaultDestinationCad?: CADSoftware;
+  onRecreate?: () => void;
 }
 
 type PinAnchor = {
@@ -91,6 +92,7 @@ export const WiredSchematicViewer: React.FC<WiredSchematicViewerProps> = ({
   topologyId,
   voltageRange,
   defaultDestinationCad,
+  onRecreate,
 }) => {
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -979,6 +981,18 @@ export const WiredSchematicViewer: React.FC<WiredSchematicViewerProps> = ({
             </option>
           ))}
         </select>
+
+        {onRecreate && (
+          <button
+            type="button"
+            onClick={onRecreate}
+            title="Recreate schematic circuit"
+            aria-label="Recreate schematic circuit"
+            className="p-1.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 transition cursor-pointer flex items-center justify-center"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+        )}
 
         <button
           type="button"

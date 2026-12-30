@@ -35,6 +35,72 @@ export const saveGlobalCustomPadPresets = (presets: PcbCustomPadPreset[]): void 
   }
 };
 
+/**
+ * Compute evenly-spaced stitching via coordinates (in mm, relative to pad center)
+ * at the exact midpoint between inner drill edge and outer copper pad edge:
+ *  - round: d_mid = (drillDiameter + outerPadDiameter) / 2 -> r_mid = (drillR + outerR) / 2
+ *  - slot:  stadium centerline offset by r_mid = (drillR + slotOuterR) / 2, distributed by arc length
+ */
+export const computePadStitchOffsets = (params: {
+  shape: 'round' | 'slot' | string;
+  widthMm: number;
+  heightMm: number;
+  drillRadiusMm: number;
+  stitchCount: number;
+}): Array<{ x: number; y: number }> => {
+  const count = Math.max(1, Math.min(64, Math.round(params.stitchCount || 6)));
+  const drillR = Math.max(0.05, params.drillRadiusMm);
+
+  if (params.shape === 'slot') {
+    const outerR = Math.max(drillR + 0.08, Math.min(params.widthMm, params.heightMm) / 2);
+    const rMid = (drillR + outerR) / 2;
+    const straightLen = Math.max(0, Math.abs(params.widthMm - params.heightMm));
+    const halfS = straightLen / 2;
+    const arcLen = Math.PI * rMid;
+    const perimeter = 2 * straightLen + 2 * arcLen;
+    if (perimeter <= 1e-6) return [];
+
+    const pts: Array<{ x: number; y: number }> = [];
+    const isHoriz = params.widthMm >= params.heightMm;
+    for (let i = 0; i < count; i++) {
+      let s = (i / count) * perimeter;
+      let px = 0;
+      let py = 0;
+      if (s < straightLen) {
+        // Top straight edge: left -> right
+        px = -halfS + s;
+        py = -rMid;
+      } else if (s < straightLen + arcLen) {
+        // Right semicircle: -PI/2 -> +PI/2
+        const a = -Math.PI / 2 + ((s - straightLen) / arcLen) * Math.PI;
+        px = halfS + Math.cos(a) * rMid;
+        py = Math.sin(a) * rMid;
+      } else if (s < 2 * straightLen + arcLen) {
+        // Bottom straight edge: right -> left
+        px = halfS - (s - (straightLen + arcLen));
+        py = rMid;
+      } else {
+        // Left semicircle: +PI/2 -> +3PI/2
+        const a = Math.PI / 2 + ((s - (2 * straightLen + arcLen)) / arcLen) * Math.PI;
+        px = -halfS + Math.cos(a) * rMid;
+        py = Math.sin(a) * rMid;
+      }
+      pts.push(isHoriz ? { x: px, y: py } : { x: py, y: px });
+    }
+    return pts;
+  }
+
+  // Round pad: midpoint diameter = (drillDiameter + outerDiameter) / 2
+  const outerR = Math.max(drillR + 0.08, Math.min(params.widthMm, params.heightMm) / 2);
+  const rMid = (drillR + outerR) / 2;
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2 - Math.PI / 2;
+    pts.push({ x: Math.cos(theta) * rMid, y: Math.sin(theta) * rMid });
+  }
+  return pts;
+};
+
 export const SCHEMATIC_PAGE_DIMENSIONS: Record<
   SchematicPageSize,
   { width: number; height: number; label: string; mmLabel: string }
@@ -76,13 +142,15 @@ export const resolveSilkTextSizeMm = (sizeStr?: string): number => {
 export const isCopperLayerId = (id: string): boolean =>
   id === 'top' || id === 'bottom' || id.startsWith('inner');
 
-export const createDefaultLayers = (layerCount: 2 | 4 | 6 | 8 | 10 = 4): PcbLayerConfig[] => {
+export const createDefaultLayers = (layerCount: 1 | 2 | 3 | 4 | 6 | 8 | 10 = 4): PcbLayerConfig[] => {
   const layers: PcbLayerConfig[] = [
     { id: 'top', name: 'Top Layer', color: '#e11d48', thickness: 'Auto', visible: true },
-    { id: 'bottom', name: 'Bottom Layer', color: '#2563eb', thickness: 'Auto', visible: true },
   ];
+  if (layerCount >= 2) {
+    layers.push({ id: 'bottom', name: 'Bottom Layer', color: '#2563eb', thickness: 'Auto', visible: true });
+  }
   const innerDefs: Array<{ id: PcbLayerConfig['id']; name: string; color: string; minLayers: number }> = [
-    { id: 'inner1', name: 'Inner 1', color: '#ea580c', minLayers: 4 },
+    { id: 'inner1', name: 'Inner 1', color: '#ea580c', minLayers: 3 },
     { id: 'inner2', name: 'Inner 2', color: '#eab308', minLayers: 4 },
     { id: 'inner3', name: 'Inner 3', color: '#16a34a', minLayers: 6 },
     { id: 'inner4', name: 'Inner 4', color: '#0d9488', minLayers: 6 },
@@ -109,12 +177,14 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   layerCount: 4,
   boardThickness: '1.6mm',
   copperThickness: '0.035mm',
-  pcbColor: '#1e5226',
+  pcbColor: '#4ea84f',
+  boardColorMode: 'resist_color',
   silkscreenColor: '#ffffff',
   silkTextSize: '12px',
   silkTextFont: 'Mogan Gothic',
   includeReferences: true,
   includePartValues: true,
+  applyTeardrops: false,
   boardMode: 'standard',
   boardWidthMm: 100,
   boardHeightMm: 72,
@@ -123,6 +193,7 @@ export const createDefaultPcbSetup = (): PcbSetupConfig => ({
   traceCornerStyle: 'miter45',
   clearanceMm: 0.2,
   padToTraceClearanceMm: 0.25,
+  traceToTraceClearanceMm: 0.2,
   zonalClearanceMm: 0.2,
   maskClearanceMm: 0.1,
   viaDrillMm: 0.4,
@@ -449,12 +520,12 @@ export const switchPcbBoardInProject = (
     if (snap) {
       return { ...c, ...snap };
     }
-    const col = idx % 3;
-    const row = Math.floor(idx / 3);
+    const col = idx % 6;
+    const row = Math.floor(idx / 6);
     return {
       ...c,
-      pcbX: -28 + col * 28,
-      pcbY: -18 + row * 22,
+      pcbX: -15 + col * 6,
+      pcbY: -9 + row * 5,
       pcbRotation: 0,
       pcbLayer: 'top' as const,
       pcbRefDx: 0,
@@ -497,11 +568,11 @@ export const createPcbBoardInProject = (
   };
   const initialPlacements: Record<string, PcbComponentPlacementSnapshot> = {};
   const nextComponents = project.components.map((c, idx) => {
-    const col = idx % 3;
-    const row = Math.floor(idx / 3);
+    const col = idx % 6;
+    const row = Math.floor(idx / 6);
     const snap: PcbComponentPlacementSnapshot = {
-      pcbX: -28 + col * 28,
-      pcbY: -18 + row * 22,
+      pcbX: -15 + col * 6,
+      pcbY: -9 + row * 5,
       pcbRotation: 0,
       pcbLayer: 'top',
       pcbRefDx: 0,
@@ -547,6 +618,8 @@ export const normalizePcbProject = (candidate: Partial<PcbProject> & { name: str
     ...(candidate.setup || {}),
     includeReferences: candidate.setup?.includeReferences !== false,
     includePartValues: candidate.setup?.includePartValues !== false,
+    boardColorMode: candidate.setup?.boardColorMode || 'resist_color',
+    applyTeardrops: Boolean(candidate.setup?.applyTeardrops),
     maskClearanceMm: candidate.setup?.maskClearanceMm ?? 0.1,
     layers:
       Array.isArray(candidate.setup?.layers) && candidate.setup.layers.length > 0
@@ -651,19 +724,54 @@ export const loadSavedPcbProjects = (): PcbProject[] => {
   }
 };
 
-export const savePcbProjectToStorage = (project: PcbProject): PcbProject[] => {
-  const nextProject: PcbProject = {
-    ...project,
-    updatedAt: Date.now(),
-  };
-  const existing = loadSavedPcbProjects().filter(p => p.id !== nextProject.id);
-  const updated = [nextProject, ...existing].slice(0, 20);
+export const persistPcbProjectListToStorage = (projects: PcbProject[]): PcbProject[] => {
+  const sorted = [...projects]
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, 50);
   try {
-    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(updated));
+    localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(sorted));
   } catch {
     // ignore storage quota errors gracefully
   }
-  return updated;
+  return sorted;
+};
+
+export const savePcbProjectToStorage = (
+  project: PcbProject,
+  preserveUpdatedAt = false
+): PcbProject[] => {
+  const nextProject: PcbProject = {
+    ...project,
+    updatedAt: preserveUpdatedAt && project.updatedAt ? project.updatedAt : Date.now(),
+  };
+  const existing = loadSavedPcbProjects().filter(p => p.id !== nextProject.id);
+  return persistPcbProjectListToStorage([nextProject, ...existing]);
+};
+
+export const deletePcbProjectFromStorage = (projectId: string): PcbProject[] => {
+  const remaining = loadSavedPcbProjects().filter(p => p.id !== projectId);
+  return persistPcbProjectListToStorage(remaining);
+};
+
+export const mergePcbProjects = (
+  localProjects: PcbProject[],
+  cloudProjects: PcbProject[],
+  deletedIds?: Set<string>
+): PcbProject[] => {
+  const byId = new Map<string, PcbProject>();
+  localProjects.forEach(p => {
+    if (deletedIds?.has(p.id)) return;
+    byId.set(p.id, normalizePcbProject(p));
+  });
+  cloudProjects.forEach(cp => {
+    if (deletedIds?.has(cp.id)) return;
+    const normalizedCloud = normalizePcbProject(cp);
+    const existing = byId.get(normalizedCloud.id);
+    if (!existing || (normalizedCloud.updatedAt || 0) >= (existing.updatedAt || 0)) {
+      byId.set(normalizedCloud.id, normalizedCloud);
+    }
+  });
+  return Array.from(byId.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 };
 
 export const getNextDesignator = (
@@ -674,7 +782,11 @@ export const getNextDesignator = (
   const fam = (component.packageSpec?.family || '').toUpperCase();
   const cat = `${component.category || ''} ${component.name || ''} ${component.description || ''}`.toUpperCase();
   const prefix =
-    fam === 'RES' || pkg.startsWith('RES') || /\bRESIST(OR)?\b/.test(cat)
+    fam === 'MOV' || pkg.startsWith('MOV') || /\bVARISTOR\b|\bMOV\b/.test(cat)
+      ? 'RV'
+      : fam === 'POT' || pkg.startsWith('POT') || pkg.startsWith('TRIM') || /\bPOTENTIOMETER\b|\bTRIMMER\b|\bRHEOSTAT\b|\bPRESET\b|\bCERMET\b/.test(cat)
+      ? 'VR'
+      : fam === 'RES' || pkg.startsWith('RES') || /\bRESIST(OR)?\b/.test(cat)
       ? 'R'
       : fam === 'CAP' || fam === 'CAP_POL' || fam === 'CAP_DISK' || pkg.startsWith('CAP') || /\bCAPACIT(OR)?\b/.test(cat)
       ? 'C'

@@ -333,9 +333,29 @@ export function rebuild_plane(
     holeBoxes.push(box);
   };
 
+  const pushEdgeClearanceBand = (poly: Point2D[], margin: number) => {
+    if (margin <= 0.02 || poly.length < 3) return;
+    // Fast step-down for very high-vertex circular outlines so rebuild stays snappy
+    const step = poly.length > 36 ? Math.ceil(poly.length / 28) : 1;
+    const sampled: Point2D[] = [];
+    for (let i = 0; i < poly.length; i += step) sampled.push(poly[i]);
+    for (let i = 0; i < sampled.length; i++) {
+      const a = sampled[i];
+      const b = sampled[(i + 1) % sampled.length];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-4) continue;
+      pushHoleIfOverlaps(makeCapsulePoly(a.x, a.y, b.x, b.y, margin, 6));
+    }
+  };
+
+  // Enforce edge-to-plane clearance along outer PCB board contours so copper never reaches/overflows board edge
+  if (outerBoxes.length > 0 && clear > 0.02) {
+    outerBoxes.forEach(ob => pushEdgeClearanceBand(ob.pts, clear));
+  }
+
   for (const obj of board_objects) {
     if (obj.kind === 'cutout') {
       pushHoleIfOverlaps(obj.points);
+      pushEdgeClearanceBand(obj.points, clear);
       continue;
     }
 

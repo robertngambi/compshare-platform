@@ -1,14 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { X, Mail, Lock, User, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import {
-  signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
   sendEmailVerification,
   signOut,
 } from 'firebase/auth';
-import { auth, googleProvider, syncUserProfileToCloud } from '../firebase';
+import {
+  auth,
+  formatAuthError,
+  signInWithGooglePopup,
+  syncUserProfileToCloud,
+} from '../firebase';
 import { UserProfile } from '../types';
 
 interface AuthModalProps {
@@ -85,7 +89,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setVerificationNotice(null);
     setIsLoading(true);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithGooglePopup();
       const u = cred.user;
       await finalizeFirebaseUser(
         u.uid,
@@ -96,12 +100,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         u.emailVerified
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
-      setAuthError(
-        msg.includes('popup-closed-by-user')
-          ? 'Google sign-in window was closed.'
-          : msg
-      );
+      setAuthError(formatAuthError(err));
     } finally {
       setIsLoading(false);
     }
@@ -152,8 +151,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed.';
-      setAuthError(msg.replace(/^Firebase:\s*/i, ''));
+      setAuthError(formatAuthError(err));
     } finally {
       setIsLoading(false);
     }
@@ -167,8 +165,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       await sendEmailVerification(auth.currentUser);
       setVerificationNotice(`Verification email sent to ${auth.currentUser.email}. Check your inbox or spam folder.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not send verification email.';
-      setAuthError(msg.replace(/^Firebase:\s*/i, ''));
+      setAuthError(formatAuthError(err));
     } finally {
       setIsLoading(false);
     }
@@ -196,8 +193,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setVerificationNotice('Email is not verified yet. Please open the link in your inbox and try again.');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not refresh status.';
-      setAuthError(msg.replace(/^Firebase:\s*/i, ''));
+      setAuthError(formatAuthError(err));
     } finally {
       setIsLoading(false);
     }

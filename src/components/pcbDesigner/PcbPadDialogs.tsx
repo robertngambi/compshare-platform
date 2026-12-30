@@ -122,6 +122,9 @@ interface EditCreatePadModalProps {
   initialChamferPct?: number;
   initialOuterRadius?: number;
   initialDrillRadius?: number;
+  initialAddStitches?: boolean;
+  initialStitchCount?: number;
+  onDelete?: () => void;
   onCancel: () => void;
   onConfirm: (preset: Omit<PcbCustomPadPreset, 'id'>) => void;
 }
@@ -136,6 +139,9 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
   initialChamferPct,
   initialOuterRadius,
   initialDrillRadius,
+  initialAddStitches,
+  initialStitchCount,
+  onDelete,
   onCancel,
   onConfirm,
 }) => {
@@ -143,6 +149,9 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
   const isRound = initialBaseKind.endsWith('round');
   const isChamfer = initialBaseKind.endsWith('chamfer');
   const isSlot = initialBaseKind === 'tht_slot';
+  const isThtRound = initialBaseKind === 'tht_round';
+  const canStitch = isThtRound || isSlot;
+  const defaultStitchCount = isSlot ? 8 : 6;
   const isRectFamily = !isRound && !isChamfer && !isSlot;
 
   const defaultTitle =
@@ -165,15 +174,21 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
   const [lengthMm, setLengthMm] = useState(initialLength ?? (isSlot ? 2.8 : 1.8));
   const [breadthMm, setBreadthMm] = useState(initialBreadth ?? 1.6);
   const [radiusPct, setRadiusPct] = useState(initialRadiusPct ?? 10);
-  const [chamferPct, setChamferPct] = useState(initialChamferPct ?? 20);
+  const [chamferPct, setChamferPct] = useState(initialChamferPct ?? 29.3);
   const [outerRadiusMm, setOuterRadiusMm] = useState(initialOuterRadius ?? 0.9);
   const [slotRadiusMm, setSlotRadiusMm] = useState(
     initialOuterRadius ?? (initialBreadth ? initialBreadth / 2 : 0.75)
   );
-  const [drillRadiusMm, setDrillRadiusMm] = useState(initialDrillRadius ?? 0.4);
+  const [drillRadiusMm, setDrillRadiusMm] = useState(
+    isTht ? (initialDrillRadius ?? 0.4) : (initialDrillRadius ?? 0)
+  );
+  const [addStitches, setAddStitches] = useState(canStitch ? Boolean(initialAddStitches) : false);
+  const [stitchCount, setStitchCount] = useState(
+    initialStitchCount && initialStitchCount > 0 ? initialStitchCount : defaultStitchCount
+  );
 
   // Movable dialog coordinates
-  const [pos, setPos] = useState({ x: 320, y: 150 });
+  const [pos, setPos] = useState({ x: 320, y: 120 });
   const [dragging, setDragging] = useState<{ startX: number; startY: number; ox: number; oy: number } | null>(null);
 
   useEffect(() => {
@@ -182,10 +197,14 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
     setLengthMm(initialLength ?? (isSlot ? 2.8 : 1.8));
     setBreadthMm(initialBreadth ?? 1.6);
     setRadiusPct(initialRadiusPct ?? 10);
-    setChamferPct(initialChamferPct ?? 20);
+    setChamferPct(initialChamferPct ?? 29.3);
     setOuterRadiusMm(initialOuterRadius ?? 0.9);
     setSlotRadiusMm(initialOuterRadius ?? (initialBreadth ? initialBreadth / 2 : 0.75));
-    setDrillRadiusMm(initialDrillRadius ?? 0.4);
+    setDrillRadiusMm(isTht ? (initialDrillRadius ?? 0.4) : (initialDrillRadius ?? 0));
+    setAddStitches(canStitch ? Boolean(initialAddStitches) : false);
+    setStitchCount(
+      initialStitchCount && initialStitchCount > 0 ? initialStitchCount : defaultStitchCount
+    );
   }, [
     isOpen,
     initialBaseKind,
@@ -196,6 +215,10 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
     initialChamferPct,
     initialOuterRadius,
     initialDrillRadius,
+    initialAddStitches,
+    initialStitchCount,
+    canStitch,
+    defaultStitchCount,
     isSlot,
   ]);
 
@@ -245,6 +268,8 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
       ? 'oblong'
       : 'rect';
 
+    const clampedStitches = Math.max(1, Math.min(64, Math.round(stitchCount || defaultStitchCount)));
+
     onConfirm({
       baseKind: initialBaseKind,
       name: trimmed,
@@ -253,9 +278,11 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
       lengthMm: isRound ? outerRadiusMm * 2 : finalLength,
       breadthMm: isRound ? outerRadiusMm * 2 : finalBreadth,
       radiusPct: !isRound && !isChamfer && !isSlot ? radiusPct : undefined,
-      chamferPct: isChamfer ? chamferPct : undefined,
+      chamferPct: isChamfer ? 29.2893 : undefined,
       outerRadiusMm: isRound ? outerRadiusMm : isSlot ? slotRadiusMm : undefined,
-      drillRadiusMm: isTht || isRound ? safeDrillR : undefined,
+      drillRadiusMm: isTht ? safeDrillR : isRound && drillRadiusMm > 0 ? safeDrillR : undefined,
+      addStitches: canStitch ? addStitches : false,
+      stitchCount: canStitch && addStitches ? clampedStitches : undefined,
     });
   };
 
@@ -276,7 +303,45 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
     drawW - Math.max(6, (drawH - drawDrillH))
   );
   const rxPx = (Math.min(drawW, drawH) * Math.min(50, radiusPct || 0)) / 100;
-  const chPx = (Math.min(drawW, drawH) * (chamferPct || 0)) / 100;
+  // True equal-sided regular octagon chamfer ratio: (1 - 1/sqrt(2))/2 = 0.292893
+  const chPx = Math.min(drawW, drawH) * 0.292893;
+  const drawDrillR = Math.min(Math.min(drawW, drawH) * 0.42, Math.max(2, drillRadiusMm * scalePx));
+
+  // Preview stitch positions using the exact midpoint diameter formula: (drill + outer) / 2
+  const previewStitches: Array<{ x: number; y: number }> = [];
+  if (canStitch && addStitches) {
+    const cnt = Math.max(1, Math.min(64, Math.round(stitchCount || defaultStitchCount)));
+    if (isSlot) {
+      const outerR = drawH / 2;
+      const drillR = Math.min(outerR * 0.85, drawDrillH / 2);
+      const rMid = (drillR + outerR) / 2;
+      const straightLen = Math.max(0, drawW - drawH);
+      const halfS = straightLen / 2;
+      const arcLen = Math.PI * rMid;
+      const perim = 2 * straightLen + 2 * arcLen;
+      if (perim > 1e-4) {
+        for (let i = 0; i < cnt; i++) {
+          const s = (i / cnt) * perim;
+          if (s < straightLen) previewStitches.push({ x: -halfS + s, y: -rMid });
+          else if (s < straightLen + arcLen) {
+            const a = -Math.PI / 2 + ((s - straightLen) / arcLen) * Math.PI;
+            previewStitches.push({ x: halfS + Math.cos(a) * rMid, y: Math.sin(a) * rMid });
+          } else if (s < 2 * straightLen + arcLen) {
+            previewStitches.push({ x: halfS - (s - (straightLen + arcLen)), y: rMid });
+          } else {
+            const a = Math.PI / 2 + ((s - (2 * straightLen + arcLen)) / arcLen) * Math.PI;
+            previewStitches.push({ x: -halfS + Math.cos(a) * rMid, y: Math.sin(a) * rMid });
+          }
+        }
+      }
+    } else if (isThtRound) {
+      const rMid = (drawDrillR + drawW / 2) / 2;
+      for (let i = 0; i < cnt; i++) {
+        const theta = (i / cnt) * Math.PI * 2 - Math.PI / 2;
+        previewStitches.push({ x: Math.cos(theta) * rMid, y: Math.sin(theta) * rMid });
+      }
+    }
+  }
 
   return (
     <form
@@ -313,9 +378,12 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
               <circle cx={0} cy={0} r={drawW / 2} fill="#dc2626" />
             ) : isChamfer ? (
               <path
-                d={`M ${-drawW / 2 + chPx} ${-drawH / 2} L ${drawW / 2} ${-drawH / 2} L ${drawW / 2} ${
+                transform="scale(1.14)"
+                d={`M ${-drawW / 2 + chPx} ${-drawH / 2} L ${drawW / 2 - chPx} ${-drawH / 2} L ${drawW / 2} ${
+                  -drawH / 2 + chPx
+                } L ${drawW / 2} ${drawH / 2 - chPx} L ${drawW / 2 - chPx} ${drawH / 2} L ${-drawW / 2 + chPx} ${
                   drawH / 2
-                } L ${-drawW / 2} ${drawH / 2} L ${-drawW / 2} ${-drawH / 2 + chPx} Z`}
+                } L ${-drawW / 2} ${drawH / 2 - chPx} L ${-drawW / 2} ${-drawH / 2 + chPx} Z`}
                 fill="#dc2626"
               />
             ) : isSlot ? (
@@ -340,25 +408,47 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
             )}
             {(isTht || (isRound && drillRadiusMm > 0)) &&
               (isSlot ? (
-                <rect
-                  x={-drawSlotHoleLen / 2}
-                  y={-drawDrillH / 2}
-                  width={drawSlotHoleLen}
-                  height={drawDrillH}
-                  rx={drawDrillH / 2}
-                  fill="#0b1120"
-                />
+                <g>
+                  <rect
+                    x={-drawSlotHoleLen / 2}
+                    y={-drawDrillH / 2}
+                    width={drawSlotHoleLen}
+                    height={drawDrillH}
+                    rx={drawDrillH / 2}
+                    ry={drawDrillH / 2}
+                    fill="#070b14"
+                    stroke="#1e293b"
+                    strokeWidth={1.6}
+                  />
+                  <rect
+                    x={-drawSlotHoleLen / 2 + 1.2}
+                    y={-drawDrillH / 2 + 1.2}
+                    width={Math.max(2, drawSlotHoleLen - 2.4)}
+                    height={Math.max(1.5, drawDrillH - 2.4)}
+                    rx={Math.max(0.75, drawDrillH / 2 - 1.2)}
+                    ry={Math.max(0.75, drawDrillH / 2 - 1.2)}
+                    fill="#03050a"
+                  />
+                </g>
               ) : (
                 <circle
                   cx={0}
                   cy={0}
-                  r={Math.min(Math.min(drawW, drawH) * 0.44, Math.max(2, drillRadiusMm * scalePx))}
-                  fill="#0b1120"
+                  r={drawDrillR}
+                  fill="#070b14"
+                  stroke="#1e293b"
+                  strokeWidth={1.2}
                 />
               ))}
+            {previewStitches.map((pt, idx) => (
+              <g key={`st-${idx}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                <circle r={2.2} fill="#facc15" />
+                <circle r={1.1} fill="#0b1120" />
+              </g>
+            ))}
           </svg>
           <span className="absolute bottom-1 right-2 text-[9px] font-mono text-emerald-200/80">
-            {isOblongFromRect ? 'Oblong pad (50% stadium)' : defaultTitle}
+            {isOblongFromRect ? 'Oblong pad (50% stadium)' : isChamfer ? 'Octagonal chamfered pad' : defaultTitle}
           </span>
         </div>
 
@@ -472,12 +562,13 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
                 <label className="font-semibold text-slate-700">Chamfer (%):</label>
                 <input
                   type="number"
-                  step="1"
-                  min="0"
-                  max="45"
-                  value={chamferPct}
-                  onChange={e => setChamferPct(Number(e.target.value) || 0)}
-                  className="w-24 px-2 py-1 border border-slate-500 rounded font-mono text-xs"
+                  step="0.1"
+                  min="29.3"
+                  max="29.3"
+                  value={29.3}
+                  disabled
+                  title="Regular equal-sided octagon"
+                  className="w-24 px-2 py-1 border border-slate-300 bg-slate-100 rounded font-mono text-xs text-slate-500"
                 />
               </div>
             ) : (
@@ -529,7 +620,90 @@ export const EditCreatePadModal: React.FC<EditCreatePadModalProps> = ({
           </>
         )}
 
-        <div className="flex items-center justify-between gap-2 pt-2">
+        {/* Add stitches checkbox + count stepper input (only enabled for THT Round & THT Slot) */}
+        <div
+          className={`pt-2 border-t border-slate-200 space-y-1.5 ${
+            !canStitch ? 'opacity-50' : ''
+          }`}
+        >
+          <label
+            className={`flex items-center gap-2 font-semibold text-slate-800 ${
+              canStitch ? 'cursor-pointer' : 'cursor-not-allowed'
+            }`}
+          >
+            <input
+              type="checkbox"
+              disabled={!canStitch}
+              checked={canStitch && addStitches}
+              onChange={e => {
+                if (!canStitch) return;
+                const checked = e.target.checked;
+                setAddStitches(checked);
+                if (checked && (!stitchCount || stitchCount < 1)) {
+                  setStitchCount(defaultStitchCount);
+                }
+              }}
+              className="w-4 h-4 accent-[#2563eb] rounded disabled:cursor-not-allowed"
+            />
+            <span>Add stitches</span>
+          </label>
+          <div className="flex items-center border border-slate-400 rounded-md overflow-hidden bg-white">
+            <input
+              type="number"
+              min={1}
+              max={64}
+              disabled={!canStitch || !addStitches}
+              value={stitchCount}
+              onChange={e =>
+                setStitchCount(Math.max(1, Math.min(64, Math.round(Number(e.target.value) || defaultStitchCount))))
+              }
+              className="w-full px-2.5 py-1 font-mono text-xs focus:outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+            />
+            <div className="flex flex-col border-l border-slate-300 bg-slate-50">
+              <button
+                type="button"
+                disabled={!canStitch || !addStitches}
+                onClick={() => setStitchCount(c => Math.min(64, (c || defaultStitchCount) + 1))}
+                title="Increase stitches"
+                className="px-2 py-0.5 text-[9px] leading-none font-bold hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                disabled={!canStitch || !addStitches}
+                onClick={() => setStitchCount(c => Math.max(1, (c || defaultStitchCount) - 1))}
+                title="Decrease stitches"
+                className="px-2 py-0.5 text-[9px] leading-none font-bold border-t border-slate-300 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                ▼
+              </button>
+            </div>
+          </div>
+          {canStitch && addStitches && (
+            <div className="text-[10px] text-slate-500 font-mono">
+              Midpoint ring Ø:{' '}
+              {(isThtRound
+                ? (drillRadiusMm * 2 + outerRadiusMm * 2) / 2
+                : (drillRadiusMm * 2 + slotRadiusMm * 2) / 2
+              ).toFixed(2)}{' '}
+              mm ({stitchCount} stitches)
+            </div>
+          )}
+        </div>
+
+        {/* Delete button right after Add stitches */}
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="w-full py-1.5 rounded-lg border border-red-400 text-red-600 hover:bg-red-50 text-xs font-bold cursor-pointer"
+          >
+            Delete
+          </button>
+        )}
+
+        <div className="flex items-center justify-between gap-2 pt-1">
           <button
             type="button"
             onClick={onCancel}
@@ -560,11 +734,20 @@ interface TraceActionDialogProps {
   position: { x: number; y: number } | null;
   availableSizes: number[];
   copperLayers: PcbLayerConfig[];
+  selectedCount?: number;
+  delayLineActive?: boolean;
+  delayTargetLengthMm?: number | null;
+  pushModeActive?: boolean;
+  multiRouteActive?: boolean;
+  multiRouteCount?: number;
   onClose: () => void;
   onStartDrag: (traceId: string) => void;
   onChangeSize: (traceId: string, widthMm: number) => void;
   onChangeLayer: (traceId: string, layer: PcbLayerId) => void;
   onToggleExposed: (traceId: string) => void;
+  onToggleDelayLine?: (traceId: string) => void;
+  onTogglePushMode?: () => void;
+  onToggleMultiRoute?: () => void;
   onDelete: (traceId: string) => void;
 }
 
@@ -573,46 +756,63 @@ export const TraceActionDialog: React.FC<TraceActionDialogProps> = ({
   position,
   availableSizes,
   copperLayers,
+  selectedCount = 1,
+  delayLineActive = false,
+  delayTargetLengthMm = null,
+  pushModeActive = false,
+  multiRouteActive = false,
+  multiRouteCount = 0,
   onClose,
   onStartDrag,
   onChangeSize,
   onChangeLayer,
   onToggleExposed,
+  onToggleDelayLine,
+  onTogglePushMode,
+  onToggleMultiRoute,
   onDelete,
 }) => {
   if (!trace || !position) return null;
 
-  const safeLeft = Math.min(typeof window !== 'undefined' ? window.innerWidth - 260 : 900, Math.max(12, position.x + 10));
-  const safeTop = Math.min(typeof window !== 'undefined' ? window.innerHeight - 280 : 600, Math.max(56, position.y - 20));
+  const canDragSingle = selectedCount <= 1;
+  const safeLeft = Math.min(typeof window !== 'undefined' ? window.innerWidth - 270 : 900, Math.max(12, position.x + 10));
+  const safeTop = Math.min(typeof window !== 'undefined' ? window.innerHeight - 440 : 460, Math.max(56, position.y - 20));
   const sizeOptions = Array.from(new Set([...availableSizes, trace.widthMm])).sort((a, b) => a - b);
 
   return (
     <div
       style={{ left: `${safeLeft}px`, top: `${safeTop}px` }}
       onClick={e => e.stopPropagation()}
-      className="fixed z-50 w-60 bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl overflow-hidden text-xs text-slate-900 select-none"
+      className="fixed z-50 w-60 bg-white border-2 border-[#1e3a8a] rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-900 select-none"
     >
       <div className="px-3 py-2 bg-slate-900 text-white flex items-center justify-between">
         <span className="font-bold truncate">
           Trace ({trace.netName || 'NET'})
+          {selectedCount > 1 ? ` · ${selectedCount} selected` : ''}
         </span>
         <button type="button" onClick={onClose} className="p-0.5 hover:bg-white/20 rounded cursor-pointer">
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="p-2.5 space-y-2">
+      <div className="p-2.5 space-y-1.5">
         <button
           type="button"
-          onClick={() => onStartDrag(trace.id)}
-          className="w-full px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-300 text-sky-900 font-bold flex items-center gap-2 cursor-pointer"
+          disabled={!canDragSingle}
+          onClick={() => canDragSingle && onStartDrag(trace.id)}
+          title={canDragSingle ? 'Drag and move trace segments/corners' : 'Select only one trace to drag and move'}
+          className={`w-full px-2.5 py-1.5 rounded-lg border font-bold flex items-center gap-2 ${
+            canDragSingle
+              ? 'bg-sky-50 hover:bg-sky-100 border-sky-300 text-slate-900 cursor-pointer'
+              : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+          }`}
         >
           <Move className="w-3.5 h-3.5" />
-          <span>Drag trace</span>
+          <span>Drag and move</span>
         </button>
 
-        <div className="space-y-1">
-          <label className="block text-[11px] font-bold text-slate-600">Change trace size</label>
+        <div className="space-y-0.5">
+          <label className="block text-[11px] font-semibold text-slate-600 px-0.5">Change trace size</label>
           <select
             value={trace.widthMm}
             onChange={e => onChangeSize(trace.id, Number(e.target.value))}
@@ -626,8 +826,51 @@ export const TraceActionDialog: React.FC<TraceActionDialogProps> = ({
           </select>
         </div>
 
-        <div className="space-y-1">
-          <label className="block text-[11px] font-bold text-slate-600 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onToggleDelayLine?.(trace.id)}
+          className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold flex items-center justify-between cursor-pointer ${
+            delayLineActive
+              ? 'bg-indigo-100 border-indigo-500 text-indigo-950'
+              : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800'
+          }`}
+        >
+          <span>Same length/ delay</span>
+          <span className="text-[10px] font-mono">
+            {delayLineActive && delayTargetLengthMm ? `${delayTargetLengthMm.toFixed(1)}mm` : delayLineActive ? 'ON' : 'OFF'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onTogglePushMode?.()}
+          className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold flex items-center justify-between cursor-pointer ${
+            pushModeActive
+              ? 'bg-emerald-100 border-emerald-500 text-emerald-950'
+              : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800'
+          }`}
+        >
+          <span>Apply push mode</span>
+          <span className="text-[10px] font-mono">{pushModeActive ? 'ON' : 'OFF'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onToggleMultiRoute?.()}
+          className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold flex items-center justify-between cursor-pointer ${
+            multiRouteActive
+              ? 'bg-cyan-100 border-cyan-500 text-cyan-950'
+              : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-800'
+          }`}
+        >
+          <span>Multiple trace route</span>
+          <span className="text-[10px] font-mono">
+            {multiRouteActive ? `${Math.max(1, multiRouteCount)}/8` : 'MAX 8'}
+          </span>
+        </button>
+
+        <div className="space-y-0.5 pt-0.5 border-t border-slate-200">
+          <label className="block text-[11px] font-semibold text-slate-600 flex items-center gap-1 px-0.5">
             <Layers className="w-3 h-3" />
             <span>Change layer</span>
           </label>
@@ -647,7 +890,7 @@ export const TraceActionDialog: React.FC<TraceActionDialogProps> = ({
         <button
           type="button"
           onClick={() => onToggleExposed(trace.id)}
-          className={`w-full px-2.5 py-1.5 rounded-lg border font-bold flex items-center justify-between cursor-pointer ${
+          className={`w-full px-2.5 py-1.5 rounded-lg border font-semibold flex items-center justify-between cursor-pointer ${
             trace.exposed
               ? 'bg-amber-100 border-amber-500 text-amber-900'
               : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-800'
@@ -665,7 +908,7 @@ export const TraceActionDialog: React.FC<TraceActionDialogProps> = ({
         <button
           type="button"
           onClick={() => onDelete(trace.id)}
-          className="w-full px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 font-bold flex items-center gap-2 cursor-pointer"
+          className="w-full px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 border border-red-300 text-red-600 font-bold flex items-center gap-2 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
           <span>Delete</span>
@@ -675,135 +918,302 @@ export const TraceActionDialog: React.FC<TraceActionDialogProps> = ({
   );
 };
 
+export interface ConstructionShapeResult {
+  lengthMm: number;
+  breadthMm: number;
+  radiusMm: number;
+  borderSizePx: number;
+  application: 'non_solid' | 'solid';
+  graphicType: 'silkscreen' | 'copper';
+  layer: 'top' | 'bottom';
+  mirrorX: boolean;
+  mirrorY: boolean;
+}
+
 interface BoardOutlineDimensionModalProps {
   isOpen: boolean;
   kind: 'rect' | 'circle' | 'arc';
+  scope?: 'schematic' | 'pcb';
   unitLabel?: string;
   initialLengthMm: number;
   initialBreadthMm: number;
   initialRadiusMm: number;
+  initialBorderSizePx?: number;
+  initialApplication?: 'non_solid' | 'solid';
+  initialGraphicType?: 'silkscreen' | 'copper';
+  initialLayer?: 'top' | 'bottom';
+  initialMirrorX?: boolean;
+  initialMirrorY?: boolean;
   onCancel: () => void;
-  onConfirm: (vals: { lengthMm: number; breadthMm: number; radiusMm: number }) => void;
+  onDelete?: () => void;
+  onConfirm: (vals: ConstructionShapeResult) => void;
 }
 
 export const BoardOutlineDimensionModal: React.FC<BoardOutlineDimensionModalProps> = ({
   isOpen,
   kind,
+  scope = 'pcb',
   unitLabel = 'mm',
   initialLengthMm,
   initialBreadthMm,
   initialRadiusMm,
+  initialBorderSizePx = 8,
+  initialApplication = 'non_solid',
+  initialGraphicType = 'silkscreen',
+  initialLayer = 'top',
+  initialMirrorX = false,
+  initialMirrorY = false,
   onCancel,
+  onDelete,
   onConfirm,
 }) => {
   const [lengthMm, setLengthMm] = useState(initialLengthMm);
   const [breadthMm, setBreadthMm] = useState(initialBreadthMm);
   const [radiusMm, setRadiusMm] = useState(initialRadiusMm);
+  const [borderSizePx, setBorderSizePx] = useState(initialBorderSizePx);
+  const [application, setApplication] = useState<'non_solid' | 'solid'>(initialApplication);
+  const [graphicType, setGraphicType] = useState<'silkscreen' | 'copper'>(initialGraphicType);
+  const [layer, setLayer] = useState<'top' | 'bottom'>(initialLayer);
+  const [mirrorX, setMirrorX] = useState(initialMirrorX);
+  const [mirrorY, setMirrorY] = useState(initialMirrorY);
 
   useEffect(() => {
+    if (!isOpen) return;
     setLengthMm(Number(initialLengthMm.toFixed(2)));
     setBreadthMm(Number(initialBreadthMm.toFixed(2)));
     setRadiusMm(Number(initialRadiusMm.toFixed(2)));
-  }, [isOpen, kind, initialLengthMm, initialBreadthMm, initialRadiusMm]);
+    setBorderSizePx(Math.max(1, Math.round(initialBorderSizePx || 8)));
+    setApplication(initialApplication || 'non_solid');
+    setGraphicType(initialGraphicType || 'silkscreen');
+    setLayer(initialLayer === 'bottom' ? 'bottom' : 'top');
+    setMirrorX(Boolean(initialMirrorX));
+    setMirrorY(Boolean(initialMirrorY));
+  }, [
+    isOpen,
+    kind,
+    initialLengthMm,
+    initialBreadthMm,
+    initialRadiusMm,
+    initialBorderSizePx,
+    initialApplication,
+    initialGraphicType,
+    initialLayer,
+    initialMirrorX,
+    initialMirrorY,
+  ]);
 
   if (!isOpen) return null;
-
-  const modalTitle =
-    kind === 'circle'
-      ? 'Circle Radius'
-      : kind === 'arc'
-      ? 'Arch Radius'
-      : 'Rectangle Dimensions';
+  const isSchematic = scope === 'schematic';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <form
         onSubmit={e => {
           e.preventDefault();
           onConfirm({
-            lengthMm: Math.max(2, lengthMm || 40),
-            breadthMm: Math.max(2, breadthMm || 30),
-            radiusMm: Math.max(kind === 'rect' ? 0 : 1, radiusMm || 10),
+            lengthMm: Math.max(2, lengthMm || 15),
+            breadthMm: Math.max(2, breadthMm || 10),
+            radiusMm: Math.max(kind === 'rect' ? 0 : 1, radiusMm || 3),
+            borderSizePx: Math.max(1, Math.min(48, borderSizePx || 8)),
+            application,
+            graphicType,
+            layer,
+            mirrorX,
+            mirrorY,
           });
         }}
-        className="w-full max-w-xs bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl overflow-hidden text-slate-900"
+        className="w-full max-w-[270px] bg-white border border-slate-500 rounded-[22px] shadow-2xl px-5 py-4 text-slate-900 select-none"
       >
-        <div className="px-4 py-2.5 bg-slate-900 text-white text-xs font-bold flex items-center justify-between">
-          <span>{modalTitle}</span>
-          <button type="button" onClick={onCancel} className="p-0.5 hover:bg-white/20 rounded cursor-pointer">
-            <X className="w-3.5 h-3.5" />
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="text-[15px] font-extrabold text-slate-950 tracking-tight">Drag and move</h3>
+          <button type="button" onClick={onCancel} className="p-0.5 rounded hover:bg-slate-100 cursor-pointer">
+            <X className="w-3.5 h-3.5 text-slate-500" />
           </button>
         </div>
 
-        <div className="p-4 space-y-2.5 text-xs">
+        <div className="space-y-2.5 text-[11px]">
           {kind === 'rect' ? (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-bold text-slate-700">Length ({unitLabel}):</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="2"
-                  value={lengthMm}
-                  onChange={e => setLengthMm(Number(e.target.value) || 40)}
-                  autoFocus
-                  className="w-24 px-2 py-1 border border-slate-400 rounded font-mono text-xs"
-                />
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Length:</label>
+                  <div className="flex items-center border border-slate-400 rounded-lg px-2 py-1 bg-white">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="2"
+                      value={lengthMm}
+                      onChange={e => setLengthMm(Number(e.target.value) || 15)}
+                      autoFocus
+                      className="w-full text-[11.5px] font-medium focus:outline-none"
+                    />
+                    <span className="text-[10px] text-slate-500 ml-1">{unitLabel}</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Breadth:</label>
+                  <div className="flex items-center border border-slate-400 rounded-lg px-2 py-1 bg-white">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="2"
+                      value={breadthMm}
+                      onChange={e => setBreadthMm(Number(e.target.value) || 10)}
+                      className="w-full text-[11.5px] font-medium focus:outline-none"
+                    />
+                    <span className="text-[10px] text-slate-500 ml-1">{unitLabel}</span>
+                  </div>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-bold text-slate-700">Breadth ({unitLabel}):</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="2"
-                  value={breadthMm}
-                  onChange={e => setBreadthMm(Number(e.target.value) || 30)}
-                  className="w-24 px-2 py-1 border border-slate-400 rounded font-mono text-xs"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <label className="font-bold text-slate-700">Radius ({unitLabel}):</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max={Math.min(lengthMm, breadthMm) / 2}
-                  value={radiusMm}
-                  onChange={e => setRadiusMm(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-24 px-2 py-1 border border-slate-400 rounded font-mono text-xs"
-                />
+              <div className="w-1/2 pr-1.5">
+                <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Radius:</label>
+                <div className="flex items-center border border-slate-400 rounded-lg px-2 py-1 bg-white">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    max={Math.min(lengthMm, breadthMm) / 2}
+                    value={radiusMm}
+                    onChange={e => setRadiusMm(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full text-[11.5px] font-medium focus:outline-none"
+                  />
+                  <span className="text-[10px] text-slate-500 ml-1">{unitLabel}</span>
+                </div>
               </div>
             </>
           ) : (
-            <div className="flex items-center justify-between gap-2">
-              <label className="font-bold text-slate-700">Radius ({unitLabel}):</label>
-              <input
-                type="number"
-                step="0.5"
-                min="1"
-                value={radiusMm}
-                onChange={e => setRadiusMm(Math.max(1, Number(e.target.value) || 10))}
-                autoFocus
-                className="w-24 px-2 py-1 border border-slate-400 rounded font-mono text-xs"
-              />
+            <div className="w-2/3">
+              <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Radius:</label>
+              <div className="flex items-center border border-slate-400 rounded-lg px-2 py-1 bg-white">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="1"
+                  value={radiusMm}
+                  onChange={e => setRadiusMm(Math.max(1, Number(e.target.value) || 10))}
+                  autoFocus
+                  className="w-full text-[11.5px] font-medium focus:outline-none"
+                />
+                <span className="text-[10px] text-slate-500 ml-1">{unitLabel}</span>
+              </div>
             </div>
           )}
-        </div>
 
-        <div className="px-4 py-2.5 bg-slate-100 border-t flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 border border-slate-300 rounded bg-white text-xs font-bold cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="px-4 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
-          >
-            Apply
-          </button>
+          <div className="border-t border-slate-400 my-2" />
+
+          <div className="w-1/2 pr-1.5">
+            <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Border size:</label>
+            <div className="flex items-center border border-slate-400 rounded-lg px-2 py-1 bg-white">
+              <input
+                type="number"
+                step="1"
+                min="1"
+                max="48"
+                value={borderSizePx}
+                onChange={e => setBorderSizePx(Math.max(1, Number(e.target.value) || 8))}
+                className="w-full text-[11.5px] font-medium focus:outline-none"
+              />
+              <span className="text-[10px] text-slate-500 ml-1">px</span>
+            </div>
+          </div>
+
+          <div className={isSchematic ? 'opacity-40 pointer-events-none space-y-2' : 'space-y-2'}>
+            <div>
+              <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Application :</label>
+              <select
+                disabled={isSchematic}
+                value={application}
+                onChange={e => setApplication(e.target.value as 'non_solid' | 'solid')}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 text-[11.5px] bg-white"
+              >
+                <option value="non_solid">Non-solid</option>
+                <option value="solid">Solid</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Choose type:</label>
+              <select
+                disabled={isSchematic}
+                value={graphicType}
+                onChange={e => setGraphicType(e.target.value as 'silkscreen' | 'copper')}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 text-[11.5px] bg-white"
+              >
+                <option value="silkscreen">Silkscreen</option>
+                <option value="copper">Copper layer</option>
+              </select>
+            </div>
+
+            {/* Mirror sideways & Mirror top-bottom toggles before layer selection */}
+            <div className="flex items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                disabled={isSchematic}
+                onClick={() => setMirrorX(m => !m)}
+                title="Mirror sideways (click again to reverse)"
+                className={`flex-1 py-1 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                  mirrorX
+                    ? 'bg-sky-100 border-sky-600 text-sky-900'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                ⇄ Mirror X
+              </button>
+              <button
+                type="button"
+                disabled={isSchematic}
+                onClick={() => setMirrorY(m => !m)}
+                title="Mirror top-bottom (click again to reverse)"
+                className={`flex-1 py-1 px-2 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                  mirrorY
+                    ? 'bg-sky-100 border-sky-600 text-sky-900'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                ⇅ Mirror Y
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[10.5px] font-semibold text-slate-700 mb-0.5">Select layer:</label>
+              <select
+                disabled={isSchematic}
+                value={layer}
+                onChange={e => setLayer(e.target.value as 'top' | 'bottom')}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 text-[11.5px] bg-white"
+              >
+                <option value="top">Top layer</option>
+                <option value="bottom">Bottom layer</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="pt-1">
+            {onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="text-[#ef4444] hover:text-red-700 text-[12px] font-semibold px-0.5 py-0.5 mb-2 cursor-pointer"
+              >
+                Delete
+              </button>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="flex-1 py-1.5 rounded-lg border border-slate-400 bg-white hover:bg-slate-50 text-[12px] font-medium text-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-1.5 rounded-lg bg-[#2e63b8] hover:bg-[#24519a] text-white text-[12px] font-bold cursor-pointer shadow-xs"
+              >
+                OK
+              </button>
+            </div>
+          </div>
         </div>
       </form>
     </div>
@@ -883,75 +1293,300 @@ export const NetTieDialog: React.FC<NetTieDialogProps> = ({
   );
 };
 
+export interface ZonePlaneResult {
+  layer: PcbLayerId;
+  netName: string;
+  application: 'zone' | 'remover';
+  clearanceMm: number;
+  applyStitches: boolean;
+  stitchPitchMm: number;
+  stitchStyle: 'square' | 'staggered';
+}
+
 interface ZoneNetDialogProps {
   isOpen: boolean;
   nets: string[];
+  copperLayers: Array<{ id: PcbLayerId; name: string; color: string }>;
+  existingZoneLayers?: PcbLayerId[];
+  isEditingExisting?: boolean;
+  initialLayer?: PcbLayerId;
+  initialNetName?: string;
+  initialApplication?: 'zone' | 'remover';
+  initialClearanceMm?: number;
+  initialApplyStitches?: boolean;
+  initialStitchPitchMm?: number;
+  initialStitchStyle?: 'square' | 'staggered';
   onCancel: () => void;
-  onConfirm: (netName: string) => void;
+  onDelete?: () => void;
+  onConfirm: (result: ZonePlaneResult) => void;
 }
 
 export const ZoneNetDialog: React.FC<ZoneNetDialogProps> = ({
   isOpen,
   nets,
+  copperLayers,
+  existingZoneLayers = [],
+  isEditingExisting = false,
+  initialLayer,
+  initialNetName,
+  initialApplication = 'zone',
+  initialClearanceMm = 0.2,
+  initialApplyStitches = false,
+  initialStitchPitchMm = 3,
+  initialStitchStyle = 'square',
   onCancel,
+  onDelete,
   onConfirm,
 }) => {
-  const [selectedNet, setSelectedNet] = useState(nets[0] || 'GND');
+  const defaultLayer = initialLayer || copperLayers[0]?.id || 'top';
+  const defaultNet = initialNetName || nets.find(n => n.toUpperCase() === 'GND') || 'GND';
+  const [layer, setLayer] = useState<PcbLayerId>(defaultLayer);
+  const [netName, setNetName] = useState(defaultNet);
+  const [application, setApplication] = useState<'zone' | 'remover'>(initialApplication);
+  const [clearanceMm, setClearanceMm] = useState(initialClearanceMm);
+  const [applyStitches, setApplyStitches] = useState(initialApplyStitches);
+  const [stitchPitchMm, setStitchPitchMm] = useState(initialStitchPitchMm);
+  const [stitchStyle, setStitchStyle] = useState<'square' | 'staggered'>(initialStitchStyle);
 
   useEffect(() => {
-    setSelectedNet(nets[0] || 'GND');
-  }, [isOpen, nets]);
+    if (!isOpen) return;
+    setLayer(initialLayer || copperLayers[0]?.id || 'top');
+    setNetName(initialNetName || nets.find(n => n.toUpperCase() === 'GND') || 'GND');
+    setApplication(initialApplication || 'zone');
+    setClearanceMm(initialClearanceMm ?? 0.2);
+    setApplyStitches(Boolean(initialApplyStitches));
+    setStitchPitchMm(initialStitchPitchMm ?? 3);
+    setStitchStyle(initialStitchStyle || 'square');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    isOpen,
+    initialLayer,
+    initialNetName,
+    initialApplication,
+    initialClearanceMm,
+    initialApplyStitches,
+    initialStitchPitchMm,
+    initialStitchStyle,
+  ]);
 
   if (!isOpen) return null;
 
+  const canUseRemover = existingZoneLayers.includes(layer) || initialApplication === 'remover';
+  const netOptions = Array.from(new Set(['GND', ...nets]));
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-      <div className="w-full max-w-sm bg-white border-2 border-[#1e3a8a] rounded-xl shadow-2xl overflow-hidden text-slate-900">
-        <div className="px-4 py-2.5 bg-slate-900 text-white text-xs font-bold flex items-center justify-between">
-          <span>Assign Copper Plane Net</span>
-          <button type="button" onClick={onCancel} className="p-0.5 hover:bg-white/20 rounded cursor-pointer">
-            <X className="w-4 h-4" />
+      <form
+        onSubmit={e => {
+          e.preventDefault();
+          onConfirm({
+            layer,
+            netName: netName || 'GND',
+            application: canUseRemover ? application : 'zone',
+            clearanceMm: Math.max(0.05, clearanceMm || 0.2),
+            applyStitches,
+            stitchPitchMm: Math.max(0.8, stitchPitchMm || 3),
+            stitchStyle,
+          });
+        }}
+        className="w-full max-w-[490px] bg-white border border-slate-500 rounded-2xl shadow-2xl overflow-hidden text-slate-900 select-none"
+      >
+        <div className="px-5 py-2.5 border-b border-slate-400 flex items-center justify-between">
+          <h3 className="text-[15px] font-extrabold text-[#b45309]">Zonal Plane Management</h3>
+          <button type="button" onClick={onCancel} className="p-0.5 rounded hover:bg-slate-100 cursor-pointer">
+            <X className="w-4 h-4 text-slate-500" />
           </button>
         </div>
 
-        <div className="p-3 space-y-2 max-h-56 overflow-y-auto text-xs">
-          {nets.map((net, idx) => (
-            <label
-              key={`${net}-${idx}`}
-              className={`flex items-center gap-2 p-2 rounded border cursor-pointer ${
-                selectedNet === net ? 'bg-amber-50 border-amber-500 font-bold' : 'border-slate-200 hover:bg-slate-50'
-              }`}
-            >
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-6 text-[11.5px]">
+          {/* Left column */}
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                Select Layer to apply:
+              </label>
+              <select
+                value={layer}
+                onChange={e => {
+                  const nextLayer = e.target.value as PcbLayerId;
+                  setLayer(nextLayer);
+                  if (!existingZoneLayers.includes(nextLayer) && application === 'remover') {
+                    setApplication('zone');
+                  }
+                }}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                {copperLayers.map(l => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                Choose net class:
+              </label>
+              <select
+                value={netName}
+                onChange={e => setNetName(e.target.value)}
+                disabled={application === 'remover'}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white disabled:opacity-45"
+              >
+                {netOptions.map(n => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                Application:
+              </label>
+              <select
+                value={application}
+                onChange={e => setApplication(e.target.value as 'zone' | 'remover')}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
+              >
+                <option value="zone">Zonal plane</option>
+                <option value="remover" disabled={!canUseRemover}>
+                  Remover {!canUseRemover ? '(no plane on layer)' : ''}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                Zonal clearance:
+              </label>
               <input
-                type="radio"
-                name="zoneNet"
-                checked={selectedNet === net}
-                onChange={() => setSelectedNet(net)}
+                type="number"
+                step="0.05"
+                min="0.05"
+                max="5"
+                value={clearanceMm}
+                onChange={e => setClearanceMm(Math.max(0.05, Number(e.target.value) || 0.2))}
+                className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
               />
-              <span>
-                #{idx + 1} • {net}
-              </span>
-            </label>
-          ))}
-        </div>
+            </div>
 
-        <div className="px-4 py-2.5 bg-slate-100 border-t flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => onConfirm(selectedNet)}
-            className="px-5 py-1.5 rounded-lg bg-[#16a34a] hover:bg-[#15803d] text-white text-xs font-bold cursor-pointer"
-          >
-            OK
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-4 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
-          >
-            Cancel
-          </button>
+            {isEditingExisting && onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="text-[#ef4444] hover:text-red-700 font-semibold text-[12px] pt-1 cursor-pointer"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+
+          {/* Right column: Stitch vias */}
+          <div className="flex flex-col justify-between space-y-3">
+            <div className="space-y-3">
+              <label className="flex items-center gap-2 text-[11.5px] font-semibold text-slate-900 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={applyStitches}
+                  disabled={application === 'remover'}
+                  onChange={e => setApplyStitches(e.target.checked)}
+                  className="w-4 h-4 accent-[#2e63b8] rounded cursor-pointer"
+                />
+                <span>Apply stitches (optional, 3mm clear):</span>
+              </label>
+
+              <div className={!applyStitches || application === 'remover' ? 'opacity-40 pointer-events-none space-y-3' : 'space-y-3'}>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                    Enter pitch:
+                  </label>
+                  <div className="flex items-center border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.8"
+                      max="25"
+                      value={stitchPitchMm}
+                      onChange={e => setStitchPitchMm(Math.max(0.8, Number(e.target.value) || 3))}
+                      className="w-full focus:outline-none"
+                    />
+                    <span className="text-[10.5px] text-slate-500 ml-1">mm</span>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-800 mb-1.5">
+                    Choose pitch style:
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {/* Square Grid */}
+                    <button
+                      type="button"
+                      onClick={() => setStitchStyle('square')}
+                      title="Square Grid Stitch"
+                      className={`w-[74px] h-[54px] rounded-xl border-2 flex items-center justify-center cursor-pointer transition ${
+                        stitchStyle === 'square'
+                          ? 'border-[#2e63b8] bg-sky-50'
+                          : 'border-slate-500 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <svg width="56" height="36" viewBox="0 0 56 36">
+                        {[7, 21, 35, 49].map(cx =>
+                          [7, 18, 29].map(cy => (
+                            <circle key={`sq-${cx}-${cy}`} cx={cx} cy={cy} r="2.2" fill="none" stroke="#1e293b" strokeWidth="1.2" />
+                          ))
+                        )}
+                      </svg>
+                    </button>
+
+                    {/* Staggered / Midpoint Grid */}
+                    <button
+                      type="button"
+                      onClick={() => setStitchStyle('staggered')}
+                      title="Staggered Midpoint Stitch"
+                      className={`w-[74px] h-[54px] rounded-xl border-2 flex items-center justify-center cursor-pointer transition ${
+                        stitchStyle === 'staggered'
+                          ? 'border-[#2e63b8] bg-sky-50'
+                          : 'border-slate-500 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <svg width="56" height="36" viewBox="0 0 56 36">
+                        {[7, 21, 35, 49].map(cx =>
+                          [7, 29].map(cy => (
+                            <circle key={`st1-${cx}-${cy}`} cx={cx} cy={cy} r="2.2" fill="none" stroke="#1e293b" strokeWidth="1.2" />
+                          ))
+                        )}
+                        {[14, 28, 42].map(cx => (
+                          <circle key={`st2-${cx}`} cx={cx} cy={18} r="2.2" fill="none" stroke="#1e293b" strokeWidth="1.2" />
+                        ))}
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-5 py-1.5 rounded-lg border border-slate-400 bg-white hover:bg-slate-50 text-[12px] font-medium text-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-6 py-1.5 rounded-lg bg-[#2e63b8] hover:bg-[#24519a] text-white text-[12px] font-bold cursor-pointer shadow-xs"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
         </div>
-      </div>
+      </form>
     </div>
   );
 };
@@ -1028,9 +1663,19 @@ interface ViaStyleDialogProps {
   selectedCount: number;
   initialOuterMm: number;
   initialDrillMm: number;
+  copperLayers?: Array<{ id: PcbLayerId; name: string; color: string }>;
+  initialLayers?: PcbLayerId[];
   presets: ViaStylePresetOption[];
   onCancel: () => void;
-  onApply: (style: { name: string; outerMm: number; drillMm: number }) => void;
+  onDelete?: () => void;
+  onApply: (style: {
+    name: string;
+    outerMm: number;
+    drillMm: number;
+    layers: PcbLayerId[];
+    startLayer: PcbLayerId;
+    endLayer: PcbLayerId;
+  }) => void;
 }
 
 export const ViaStyleDialog: React.FC<ViaStyleDialogProps> = ({
@@ -1038,155 +1683,647 @@ export const ViaStyleDialog: React.FC<ViaStyleDialogProps> = ({
   selectedCount,
   initialOuterMm,
   initialDrillMm,
+  copperLayers = [
+    { id: 'top', name: 'Top Layer', color: '#dc2626' },
+    { id: 'bottom', name: 'Bottom Layer', color: '#2563eb' },
+  ],
+  initialLayers,
   presets,
   onCancel,
+  onDelete,
   onApply,
 }) => {
-  const [selectedName, setSelectedName] = useState(presets[0]?.name || 'Custom Via');
-  const [outerMm, setOuterMm] = useState(initialOuterMm || 0.8);
   const [drillMm, setDrillMm] = useState(initialDrillMm || 0.4);
+  const [showLayerPanel, setShowLayerPanel] = useState(false);
+  const [selectedLayers, setSelectedLayers] = useState<PcbLayerId[]>([]);
+  const [draftLayers, setDraftLayers] = useState<PcbLayerId[]>([]);
+
+  // Order copper layers strictly top -> inner1..innerN -> bottom
+  const orderedLayers = React.useMemo(() => {
+    const rank = (id: PcbLayerId) => {
+      if (id === 'top') return 0;
+      if (id === 'bottom') return 999;
+      if (id.startsWith('inner')) return Number(id.replace('inner', '')) || 1;
+      return 500;
+    };
+    return [...copperLayers].sort((a, b) => rank(a.id) - rank(b.id));
+  }, [copperLayers]);
+
+  const allLayerIds = React.useMemo(() => orderedLayers.map(l => l.id), [orderedLayers]);
 
   useEffect(() => {
     if (!isOpen) return;
-    const match = presets.find(
-      p => Math.abs(p.outerMm - initialOuterMm) < 0.02 && Math.abs(p.drillMm - initialDrillMm) < 0.02
-    );
-    setSelectedName(match ? match.name : 'Custom Via');
-    setOuterMm(Number((initialOuterMm || 0.8).toFixed(2)));
     setDrillMm(Number((initialDrillMm || 0.4).toFixed(2)));
-  }, [isOpen, initialOuterMm, initialDrillMm, presets]);
+    const init =
+      initialLayers && initialLayers.length > 0
+        ? allLayerIds.filter(id => initialLayers.includes(id))
+        : allLayerIds;
+    setSelectedLayers(init.length > 0 ? init : allLayerIds);
+    setDraftLayers(init.length > 0 ? init : allLayerIds);
+    setShowLayerPanel(false);
+  }, [isOpen, initialDrillMm, initialOuterMm, initialLayers, allLayerIds]);
 
   if (!isOpen) return null;
 
-  const safeOuter = Math.max(0.25, outerMm || 0.8);
-  const safeDrill = Math.max(0.1, Math.min(safeOuter * 0.85, drillMm || 0.4));
+  const toggleDraftLayer = (layerId: PcbLayerId) => {
+    const idx = allLayerIds.indexOf(layerId);
+    if (idx === -1) return;
+    const isChecked = draftLayers.includes(layerId);
+    let nextSet: Set<PcbLayerId>;
+    if (!isChecked) {
+      nextSet = new Set([...draftLayers, layerId]);
+      // Automatically fill every middle layer between the minimum and maximum selected bounds
+      const indices = Array.from(nextSet).map(id => allLayerIds.indexOf(id)).filter(i => i >= 0);
+      const minI = Math.min(...indices);
+      const maxI = Math.max(...indices);
+      for (let i = minI; i <= maxI; i++) nextSet.add(allLayerIds[i]);
+    } else {
+      nextSet = new Set(draftLayers);
+      nextSet.delete(layerId);
+      // Keep contiguous span if removing middle or endpoint
+      if (nextSet.size >= 2) {
+        const remaining = Array.from(nextSet).map(id => allLayerIds.indexOf(id)).filter(i => i >= 0);
+        const minI = Math.min(...remaining);
+        const maxI = Math.max(...remaining);
+        if (idx > minI && idx < maxI) {
+          // Clicking an inner layer trims to the top side up to clicked layer
+          nextSet = new Set(allLayerIds.slice(minI, idx + 1));
+        }
+      }
+      if (nextSet.size === 0) nextSet.add(layerId);
+    }
+    setDraftLayers(allLayerIds.filter(id => nextSet.has(id)));
+  };
+
+  const allDraftSelected = allLayerIds.every(id => draftLayers.includes(id));
+
+  const safeDrill = Math.max(0.15, Math.min(5, drillMm || 0.4));
+  const computedOuter = Number(Math.max(safeDrill + 0.25, safeDrill * 2).toFixed(2));
+  const matchPreset = presets.find(p => Math.abs(p.drillMm - safeDrill) < 0.02);
+
+  const commitLayers = selectedLayers.length > 0 ? selectedLayers : allLayerIds;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+      <div className="flex items-center gap-6 select-none">
+        {/* Main Via Style Set Up Dialog */}
+        <form
+          onSubmit={e => {
+            e.preventDefault();
+            onApply({
+              name: matchPreset ? matchPreset.name : `Custom (${computedOuter} / ${safeDrill}mm)`,
+              outerMm: computedOuter,
+              drillMm: safeDrill,
+              layers: commitLayers,
+              startLayer: commitLayers[0] || 'top',
+              endLayer: commitLayers[commitLayers.length - 1] || 'bottom',
+            });
+          }}
+          className="w-[245px] bg-white border border-slate-500 rounded-[22px] shadow-2xl overflow-hidden text-slate-900"
+        >
+          <div className="px-4 py-2.5 border-b border-slate-400 text-center">
+            <h3 className="text-[14.5px] font-extrabold text-[#b45309]">Via style set up</h3>
+          </div>
+
+          <div className="p-4 space-y-3 text-[11.5px]">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-800 mb-1">
+                Change via style:
+              </label>
+              <div className="flex items-center border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white">
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.15"
+                  max="5"
+                  value={drillMm}
+                  onChange={e => setDrillMm(Number(e.target.value) || 0.4)}
+                  autoFocus
+                  className="w-full focus:outline-none font-medium"
+                />
+                <span className="text-[10.5px] text-slate-600 ml-1">mm</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                {selectedCount} via(s) • Pad {computedOuter}mm • Span: {commitLayers.length === allLayerIds.length ? 'All layers' : `${commitLayers.length} layers`}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDraftLayers(commitLayers);
+                setShowLayerPanel(s => !s);
+              }}
+              className="w-full py-1.5 rounded-lg border-2 border-[#1e3a8a] text-[#1e3a8a] hover:bg-sky-50 font-bold text-[11.5px] cursor-pointer"
+            >
+              Manage via style
+            </button>
+
+            {onDelete && (
+              <button
+                type="button"
+                onClick={onDelete}
+                className="w-full py-1.5 rounded-lg border border-red-500 text-red-600 hover:bg-red-50 font-bold text-[11.5px] cursor-pointer"
+              >
+                Delete via style
+              </button>
+            )}
+
+            <div className="flex items-center justify-between gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="flex-1 py-1.5 rounded-lg border border-slate-400 bg-white hover:bg-slate-50 text-[12px] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-1.5 rounded-lg bg-[#2e63b8] hover:bg-[#24519a] text-white text-[12px] font-bold cursor-pointer shadow-xs"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Side Panel: Check layers to apply via style */}
+        {showLayerPanel && (
+          <div className="w-[215px] bg-white border border-slate-500 rounded-2xl shadow-2xl overflow-hidden text-slate-900">
+            <div className="px-3 py-2 border-b border-slate-400 text-[10.5px] font-extrabold text-[#1e3a8a]">
+              Check layers to apply via style
+            </div>
+            <div className="p-3 space-y-2 text-[11px]">
+              <label className="flex items-center gap-2 font-semibold cursor-pointer pb-1 border-b border-slate-200">
+                <input
+                  type="checkbox"
+                  checked={allDraftSelected}
+                  onChange={() =>
+                    setDraftLayers(allDraftSelected ? [allLayerIds[0]] : allLayerIds)
+                  }
+                  className="w-4 h-4 accent-[#2e63b8] rounded cursor-pointer"
+                />
+                <span>All layers</span>
+              </label>
+
+              <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                {orderedLayers.map(layer => {
+                  const checked = draftLayers.includes(layer.id);
+                  return (
+                    <label
+                      key={layer.id}
+                      className="flex items-center gap-2 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleDraftLayer(layer.id)}
+                        className="w-4 h-4 accent-[#2e63b8] rounded cursor-pointer"
+                      />
+                      <span
+                        className="w-2.5 h-2.5 rounded-xs shrink-0"
+                        style={{ backgroundColor: layer.color }}
+                      />
+                      <span className="truncate">{layer.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLayerPanel(false)}
+                  className="flex-1 py-1 rounded-lg border border-slate-400 bg-white hover:bg-slate-50 text-[11.5px] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedLayers(draftLayers.length > 0 ? draftLayers : allLayerIds);
+                    setShowLayerPanel(false);
+                  }}
+                  className="flex-1 py-1 rounded-lg bg-[#2e63b8] hover:bg-[#24519a] text-white text-[11.5px] font-bold cursor-pointer"
+                >
+                  Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export interface TextLineStyle {
+  text: string;
+  align: 'left' | 'center' | 'right';
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  fontSizePx: number;
+  fontFamily: string;
+}
+
+export interface TextEditorResult {
+  text: string;
+  textLines: TextLineStyle[];
+  fontSizePx: number;
+  fontFamily: string;
+  graphicType: 'silkscreen' | 'copper';
+  layer: 'top' | 'bottom';
+  mirrorX: boolean;
+  mirrorY: boolean;
+  textFallBack: boolean;
+}
+
+interface TextEditorDialogProps {
+  isOpen: boolean;
+  scope: 'schematic' | 'pcb';
+  initialText?: string;
+  initialLines?: TextLineStyle[];
+  initialGraphicType?: 'silkscreen' | 'copper';
+  initialLayer?: 'top' | 'bottom';
+  initialMirrorX?: boolean;
+  initialMirrorY?: boolean;
+  initialTextFallBack?: boolean;
+  onCancel: () => void;
+  onDelete?: () => void;
+  onConfirm: (vals: TextEditorResult) => void;
+}
+
+const TEXT_FONTS = [
+  'Mogan Gothic',
+  'Arial',
+  'JetBrains Mono',
+  'Roboto',
+  'Courier New',
+  'Georgia',
+  'Verdana',
+  'Consolas',
+];
+
+export const TextEditorDialog: React.FC<TextEditorDialogProps> = ({
+  isOpen,
+  scope,
+  initialText = '',
+  initialLines,
+  initialGraphicType = 'silkscreen',
+  initialLayer = 'top',
+  initialMirrorX = false,
+  initialMirrorY = false,
+  initialTextFallBack = false,
+  onCancel,
+  onDelete,
+  onConfirm,
+}) => {
+  const [lines, setLines] = useState<TextLineStyle[]>([
+    { text: '', align: 'left', bold: false, italic: false, underline: false, fontSizePx: 12, fontFamily: 'Mogan Gothic' },
+  ]);
+  const [activeLineIdx, setActiveLineIdx] = useState(0);
+  const [graphicType, setGraphicType] = useState<'silkscreen' | 'copper'>(initialGraphicType);
+  const [layer, setLayer] = useState<'top' | 'bottom'>(initialLayer);
+  const [mirrorX, setMirrorX] = useState(initialMirrorX);
+  const [mirrorY, setMirrorY] = useState(initialMirrorY);
+  const [textFallBack, setTextFallBack] = useState(initialTextFallBack);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialLines && initialLines.length > 0) {
+      setLines(initialLines.slice(0, 5).map(l => ({ ...l, underline: Boolean(l.underline) })));
+    } else {
+      const split = (initialText || '').split('\n').slice(0, 5);
+      setLines(
+        (split.length > 0 ? split : ['']).map(t => ({
+          text: t,
+          align: 'left' as const,
+          bold: false,
+          italic: false,
+          underline: false,
+          fontSizePx: 12,
+          fontFamily: 'Mogan Gothic',
+        }))
+      );
+    }
+    setActiveLineIdx(0);
+    setGraphicType(initialGraphicType || 'silkscreen');
+    setLayer(initialLayer === 'bottom' ? 'bottom' : 'top');
+    setMirrorX(Boolean(initialMirrorX));
+    setMirrorY(Boolean(initialMirrorY));
+    setTextFallBack(Boolean(initialTextFallBack));
+  }, [
+    isOpen,
+    initialText,
+    initialLines,
+    initialGraphicType,
+    initialLayer,
+    initialMirrorX,
+    initialMirrorY,
+    initialTextFallBack,
+  ]);
+
+  if (!isOpen) return null;
+
+  const isSchematic = scope === 'schematic';
+  const curLine = lines[activeLineIdx] || lines[0];
+
+  const updateCurLine = (patch: Partial<TextLineStyle>) => {
+    setLines(prev =>
+      prev.map((ln, idx) => (idx === activeLineIdx ? { ...ln, ...patch } : ln))
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
       <form
         onSubmit={e => {
           e.preventDefault();
-          onApply({ name: selectedName, outerMm: safeOuter, drillMm: safeDrill });
+          const cleaned = lines.map(l => ({ ...l })).slice(0, 5);
+          const combined = cleaned.map(l => l.text).join('\n').trim();
+          if (!combined) {
+            onCancel();
+            return;
+          }
+          onConfirm({
+            text: cleaned.map(l => l.text).join('\n'),
+            textLines: cleaned,
+            fontSizePx: curLine.fontSizePx,
+            fontFamily: curLine.fontFamily,
+            graphicType,
+            layer,
+            mirrorX,
+            mirrorY,
+            textFallBack,
+          });
         }}
-        className="w-full max-w-sm bg-white border-2 border-[#1e3a8a] rounded-2xl shadow-2xl overflow-hidden text-slate-900 select-none"
+        className="w-full max-w-[445px] bg-white border border-slate-500 rounded-2xl shadow-2xl overflow-hidden text-slate-900 select-none"
       >
-        <div className="px-4 py-2.5 bg-slate-900 text-white text-xs font-bold flex items-center justify-between">
-          <span>Via Styles ({selectedCount} selected)</span>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="p-0.5 hover:bg-white/20 rounded cursor-pointer"
-          >
-            <X className="w-4 h-4" />
+        <div className="px-5 py-2.5 border-b border-slate-400 flex items-center justify-between">
+          <h3 className="text-[15px] font-extrabold text-[#b45309]">Text editor</h3>
+          <button type="button" onClick={onCancel} className="p-0.5 rounded hover:bg-slate-100 cursor-pointer">
+            <X className="w-4 h-4 text-slate-500" />
           </button>
         </div>
 
-        <div className="p-4 space-y-3 text-xs">
-          {/* Live Scaled Via Preview */}
-          <div className="h-20 rounded-xl bg-[#0f2e1c] flex items-center justify-between px-4 text-white">
-            <svg width="64" height="64" viewBox="-24 -24 48 48">
-              <circle
-                cx={0}
-                cy={0}
-                r={Math.min(20, Math.max(6, safeOuter * 8))}
-                fill="#eab308"
-              />
-              <circle
-                cx={0}
-                cy={0}
-                r={Math.min(17, Math.max(3, safeDrill * 8))}
-                fill="#0b1120"
-              />
-            </svg>
-            <div className="text-right font-mono">
-              <div className="text-xs font-bold text-amber-300">{selectedName}</div>
-              <div className="text-[11px] text-slate-300">
-                Pad {safeOuter.toFixed(2)}mm • Drill {safeDrill.toFixed(2)}mm
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-12 gap-4 text-[11.5px]">
+          {/* Left: Multi-line editor (up to 5 lines) + per-line toolbar */}
+          <div className="sm:col-span-7 space-y-2.5">
+            <div className="bg-[#d6d6d6] border border-slate-600 p-1.5 min-h-[112px] flex flex-col justify-start gap-0.5">
+              {lines.map((ln, idx) => (
+                <input
+                  key={`line-${idx}`}
+                  type="text"
+                  value={ln.text}
+                  autoFocus={idx === 0}
+                  onFocus={() => setActiveLineIdx(idx)}
+                  onChange={e =>
+                    setLines(prev =>
+                      prev.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item))
+                    )
+                  }
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      if (lines.length < 5) {
+                        const nextLine: TextLineStyle = {
+                          text: '',
+                          align: ln.align,
+                          bold: ln.bold,
+                          italic: ln.italic,
+                          underline: ln.underline,
+                          fontSizePx: ln.fontSizePx,
+                          fontFamily: ln.fontFamily,
+                        };
+                        setLines(prev => [
+                          ...prev.slice(0, idx + 1),
+                          nextLine,
+                          ...prev.slice(idx + 1),
+                        ]);
+                        setActiveLineIdx(idx + 1);
+                      }
+                    } else if (e.key === 'Backspace' && ln.text === '' && lines.length > 1) {
+                      e.preventDefault();
+                      setLines(prev => prev.filter((_, i) => i !== idx));
+                      setActiveLineIdx(Math.max(0, idx - 1));
+                    }
+                  }}
+                  placeholder={idx === 0 ? 'Type text (Enter for new line, max 5)...' : `Line ${idx + 1}`}
+                  style={{
+                    textAlign: ln.align,
+                    fontWeight: ln.bold ? 700 : 400,
+                    fontStyle: ln.italic ? 'italic' : 'normal',
+                    textDecoration: ln.underline ? 'underline' : 'none',
+                    fontSize: `${Math.min(18, Math.max(10, ln.fontSizePx))}px`,
+                    fontFamily: ln.fontFamily,
+                  }}
+                  className={`w-full px-1 py-0.5 bg-transparent focus:outline-none rounded-xs ${
+                    idx === activeLineIdx ? 'bg-white/60 ring-1 ring-sky-600' : ''
+                  }`}
+                />
+              ))}
+            </div>
+
+            {/* Alignment + Bold + Italic Toolbar */}
+            <div className="flex items-center gap-1.5">
+              {(['left', 'center', 'right'] as const).map(al => (
+                <button
+                  key={al}
+                  type="button"
+                  onClick={() => updateCurLine({ align: al })}
+                  title={`Align ${al} (current line)`}
+                  className={`w-8 h-7 rounded-md border flex flex-col items-center justify-center gap-[2px] cursor-pointer ${
+                    curLine.align === al
+                      ? 'bg-sky-100 border-sky-600'
+                      : 'bg-white border-slate-400 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className={`block h-[1.5px] w-4 bg-slate-800 ${al === 'right' ? 'ml-auto mr-1' : al === 'left' ? 'mr-auto ml-1' : ''}`} />
+                  <span className={`block h-[1.5px] w-2.5 bg-slate-800 ${al === 'right' ? 'ml-auto mr-1' : al === 'left' ? 'mr-auto ml-1' : ''}`} />
+                  <span className={`block h-[1.5px] w-4 bg-slate-800 ${al === 'right' ? 'ml-auto mr-1' : al === 'left' ? 'mr-auto ml-1' : ''}`} />
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => updateCurLine({ bold: !curLine.bold })}
+                title="Bold (current line)"
+                className={`w-8 h-7 rounded-md border font-serif font-extrabold text-sm cursor-pointer ${
+                  curLine.bold
+                    ? 'bg-sky-100 border-sky-600 text-sky-900'
+                    : 'bg-white border-slate-400 hover:bg-slate-50'
+                }`}
+              >
+                B
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCurLine({ italic: !curLine.italic })}
+                title="Italic (current line)"
+                className={`w-8 h-7 rounded-md border font-serif italic text-sm cursor-pointer ${
+                  curLine.italic
+                    ? 'bg-sky-100 border-sky-600 text-sky-900'
+                    : 'bg-white border-slate-400 hover:bg-slate-50'
+                }`}
+              >
+                I
+              </button>
+              <button
+                type="button"
+                onClick={() => updateCurLine({ underline: !curLine.underline })}
+                title="Underline (current line)"
+                className={`w-8 h-7 rounded-md border font-serif underline decoration-2 underline-offset-2 font-bold text-base leading-none cursor-pointer ${
+                  curLine.underline
+                    ? 'bg-sky-100 border-sky-600 text-sky-900'
+                    : 'bg-white border-slate-400 hover:bg-slate-50'
+                }`}
+              >
+                U
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div>
+                <label className="block text-[10.5px] font-semibold text-slate-800 mb-0.5">
+                  Font size:
+                </label>
+                <div className="flex items-center border border-slate-400 rounded-lg px-2.5 py-1 bg-white">
+                  <input
+                    type="number"
+                    min="6"
+                    max="96"
+                    value={curLine.fontSizePx}
+                    onChange={e => updateCurLine({ fontSizePx: Math.max(6, Number(e.target.value) || 12) })}
+                    className="w-full focus:outline-none"
+                  />
+                  <span className="text-[10px] text-slate-500 ml-1">px</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10.5px] font-semibold text-slate-800 mb-0.5">
+                  Font type:
+                </label>
+                <select
+                  value={curLine.fontFamily}
+                  onChange={e => updateCurLine({ fontFamily: e.target.value })}
+                  className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
+                >
+                  {TEXT_FONTS.map(f => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           </div>
 
-          <div className="space-y-1 max-h-44 overflow-y-auto pr-0.5">
-            {presets.map(vs => {
-              const active =
-                Math.abs(vs.outerMm - safeOuter) < 0.015 && Math.abs(vs.drillMm - safeDrill) < 0.015;
-              return (
+          {/* Right: Type, Layer, Mirror buttons, Text fall back, OK/Cancel */}
+          <div className="sm:col-span-5 flex flex-col justify-between space-y-2.5">
+            <div className="space-y-2.5">
+              <div className={isSchematic ? 'opacity-40 pointer-events-none space-y-2.5' : 'space-y-2.5'}>
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-800 mb-0.5">
+                    Choose type:
+                  </label>
+                  <select
+                    disabled={isSchematic}
+                    value={graphicType}
+                    onChange={e => setGraphicType(e.target.value as 'silkscreen' | 'copper')}
+                    className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
+                  >
+                    <option value="silkscreen">Silkscreen</option>
+                    <option value="copper">Copper layer</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-800 mb-0.5">
+                    Select layer:
+                  </label>
+                  <select
+                    disabled={isSchematic}
+                    value={layer}
+                    onChange={e => setLayer(e.target.value as 'top' | 'bottom')}
+                    className="w-full border border-slate-400 rounded-lg px-2.5 py-1.5 bg-white"
+                  >
+                    <option value="top">Top layer</option>
+                    <option value="bottom">Bottom layer</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Mirror buttons placed right before Text fall back */}
+              <div className="flex items-center gap-1.5 pt-1">
                 <button
-                  key={vs.name}
                   type="button"
-                  onClick={() => {
-                    setSelectedName(vs.name);
-                    setOuterMm(vs.outerMm);
-                    setDrillMm(vs.drillMm);
-                  }}
-                  onDoubleClick={() => onApply(vs)}
-                  className={`w-full px-3 py-2 rounded-lg border text-left flex items-center justify-between cursor-pointer transition ${
-                    active
-                      ? 'bg-sky-50 border-sky-600 text-sky-950 font-bold'
-                      : 'border-slate-200 hover:bg-slate-50 text-slate-800'
+                  onClick={() => setMirrorX(m => !m)}
+                  title="Mirror sideways"
+                  className={`flex-1 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                    mirrorX
+                      ? 'bg-sky-100 border-sky-600 text-sky-900'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <span>{vs.name}</span>
-                  <span className="font-mono text-[11px] text-slate-500">
-                    {vs.outerMm} / {vs.drillMm}mm
-                  </span>
+                  ⇄ Mirror X
                 </button>
-              );
-            })}
-          </div>
+                <button
+                  type="button"
+                  onClick={() => setMirrorY(m => !m)}
+                  title="Mirror top-bottom"
+                  className={`flex-1 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer ${
+                    mirrorY
+                      ? 'bg-sky-100 border-sky-600 text-sky-900'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  ⇅ Mirror Y
+                </button>
+              </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Outer Size (mm)
+              <label
+                className={`flex items-center gap-2 text-[11px] font-medium pt-0.5 ${
+                  isSchematic ? 'opacity-40 pointer-events-none' : 'cursor-pointer'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  disabled={isSchematic}
+                  checked={textFallBack}
+                  onChange={e => setTextFallBack(e.target.checked)}
+                  className="w-4 h-4 accent-[#2e63b8] rounded-full cursor-pointer"
+                />
+                <span>Apply Text fall back</span>
               </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0.25"
-                max="8"
-                value={outerMm}
-                onChange={e => {
-                  setSelectedName('Custom Via');
-                  setOuterMm(Number(e.target.value) || 0.8);
-                }}
-                className="w-full px-2.5 py-1 border border-slate-400 rounded font-mono text-xs"
-              />
+
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  className="text-[#ef4444] hover:text-red-700 text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Delete
+                </button>
+              )}
             </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                Drill Hole (mm)
-              </label>
-              <input
-                type="number"
-                step="0.05"
-                min="0.1"
-                max="6"
-                value={drillMm}
-                onChange={e => {
-                  setSelectedName('Custom Via');
-                  setDrillMm(Number(e.target.value) || 0.4);
-                }}
-                className="w-full px-2.5 py-1 border border-slate-400 rounded font-mono text-xs"
-              />
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={onCancel}
+                className="flex-1 py-1.5 rounded-lg border border-slate-400 bg-white hover:bg-slate-50 text-[12px] font-medium cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-1.5 rounded-lg bg-[#2e63b8] hover:bg-[#24519a] text-white text-[12px] font-bold cursor-pointer shadow-xs"
+              >
+                OK
+              </button>
             </div>
           </div>
-        </div>
-
-        <div className="px-4 py-2.5 bg-slate-100 border-t flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white text-xs font-bold cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="px-4 py-1.5 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-bold cursor-pointer"
-          >
-            Apply Style
-          </button>
         </div>
       </form>
     </div>

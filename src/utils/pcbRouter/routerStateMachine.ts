@@ -108,7 +108,7 @@ export class PcbRouterStateMachine {
   }
 
   shouldSkipPointerMove(clientX: number, clientY: number): boolean {
-    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 1.0) {
+    if (Math.hypot(clientX - this.lastClientX, clientY - this.lastClientY) <= 0.5) {
       return true;
     }
     this.lastClientX = clientX;
@@ -197,7 +197,7 @@ export class PcbRouterStateMachine {
     if (
       segResult.blocked &&
       Math.hypot(rawTarget.x - tail.x, rawTarget.y - tail.y) > 0.25 &&
-      nowMs - this.lastRescueComputeMs >= 40
+      nowMs - this.lastRescueComputeMs >= 18
     ) {
       this.lastRescueComputeMs = nowMs;
       const weave = computeWeavingGhostPath(
@@ -272,12 +272,46 @@ export class PcbRouterStateMachine {
         : null;
 
     if (ghostTarget && Math.hypot(ghostTarget.x - tail.x, ghostTarget.y - tail.y) > 0.25) {
-      if (
+      const targetCand =
+        ghostTarget.label !== '__cursor__'
+          ? snapCandidates.find(
+              c =>
+                c.label === ghostTarget.label &&
+                Math.hypot(c.x - ghostTarget.x, c.y - ghostTarget.y) < 0.2
+            )
+          : null;
+      const targetOnOtherLayer = Boolean(
+        targetCand &&
+          targetCand.layer &&
+          targetCand.layer !== 'all' &&
+          targetCand.layer !== this.activeLayer
+      );
+      const hasSameNetVia = Boolean(
+        hasSpecificNet &&
+          snapCandidates.some(
+            c => c.kind === 'via' && isSameNetName(this.activeNet, c.netName)
+          )
+      );
+
+      if (targetOnOtherLayer && !hasSameNetVia) {
+        this.ghostPath = {
+          points: [
+            { x: tail.x, y: tail.y },
+            { x: ghostTarget.x, y: ghostTarget.y },
+          ],
+          target: ghostTarget,
+          valid: false,
+          retriesUsed: 0,
+          crossLayerNoVia: true,
+        };
+        this.lastGhostComputeMs = nowMs;
+      } else if (
         !this.ghostPath ||
+        this.ghostPath.crossLayerNoVia ||
         !this.ghostPath.target ||
-        (Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.08 &&
-          nowMs - this.lastGhostComputeMs >= 36) ||
-        nowMs - this.lastGhostComputeMs >= 90
+        (Math.hypot(this.ghostPath.target.x - ghostTarget.x, this.ghostPath.target.y - ghostTarget.y) > 0.06 &&
+          nowMs - this.lastGhostComputeMs >= 16) ||
+        nowMs - this.lastGhostComputeMs >= 45
       ) {
         this.ghostPath = computeWeavingGhostPath(
           tail,
